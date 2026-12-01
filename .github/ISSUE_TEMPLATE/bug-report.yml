@@ -1,0 +1,22 @@
+name: Bug report
+description: Something in the harness, an auditor or the website is wrong.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: A page URL, a command, or a file path.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Logs, a snapshot file name, a screenshot.
+      render: text

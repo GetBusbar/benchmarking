@@ -1,0 +1,69 @@
+# Publish onthebench.ai from main: every push that changes results, gateways or the site, nightly
+# (which is also what keeps the GitHub star counts current), and on demand.
+#
+# One pass, one artifact: gen-data.mjs builds site/data.json from gateways/*/definition.json and
+# results/**, the checks below gate that exact bundle, and site/publish.mjs builds, tests and
+# deploys the Worker with static assets declared in site/wrangler.jsonc.
+#
+# Requires the CLOUDFLARE_API_TOKEN secret on the `production` environment, with Workers Scripts,
+# Workers Routes and Workers KV write permissions for the account and zone in site/wrangler.jsonc.
+name: deploy-website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "results/**"
+      - "gateways/**"
+      - "site/**"
+      - ".github/workflows/deploy-website.yml"
+  schedule:
+    - cron: "0 11 * * *" # 03:00 America/Los_Angeles (PST)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onthebench-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://onthebench.ai
+    env:
+      # Publish what the current engine measured and n/a for what it has not reached, never a
+      # board mixing two instruments.
+      OTB_SINGLE_ENGINE: "1"
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: main
+          # Full history: exact raw run versions are recovered from Git history.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      # Live at build time. fetch-stars.mjs throws before writing on any API failure, so a failed
+      # refresh publishes the committed snapshot with its own (older) as_of date, never stale data
+      # labelled fresh.
+      - name: Refresh GitHub star counts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node gateways/fetch-stars.mjs || echo "::warning::star refresh failed; publishing the committed snapshot"
+      - run: npm ci --prefix site --ignore-scripts
+      - run: node site/gen-data.mjs
+      - run: node site/check-consistency.mjs site/data.json
+      - run: node site/test-coverage.mjs
+      - run: node site/test.mjs
+      - name: Build, check and publish
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          OTB_BUILD_ROOT: ${{ runner.temp }}
+        run: node --max-old-space-size=2048 site/publish.mjs

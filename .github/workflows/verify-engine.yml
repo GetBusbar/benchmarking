@@ -1,0 +1,60 @@
+# Build and test the measuring instrument at one exact commit, on request only. The board is
+# measured by the frozen engine named in ENGINE_PIN; nothing here runs on push, so a gateway, site
+# or results change never rebuilds the engine. The rig artifact this produces is what a new
+# rig/frozen/<commit>/ is made from when the engine itself deliberately changes.
+name: verify-engine
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Full 40-character commit SHA to verify
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    container: rust:1.98-bookworm
+    steps:
+      - name: Require a full commit SHA
+        env:
+          REF: ${{ inputs.ref }}
+        run: echo "$REF" | grep -Eq '^[0-9a-f]{40}$' || { echo "ref must be a full commit SHA"; exit 1; }
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Library qualification tests spawn the CLI; clippy does not build that executable.
+      - run: cargo build --workspace --bins --locked
+      # Two tests (read-only directory, fd limits) assume an unprivileged user.
+      - name: Tests (unprivileged)
+        run: |
+          useradd --create-home ci
+          chown -R ci:ci "$GITHUB_WORKSPACE"
+          su ci -s /bin/bash -c "export PATH='$PATH' CARGO_HOME='$CARGO_HOME' RUSTUP_HOME='$RUSTUP_HOME'; cd '$GITHUB_WORKSPACE' && RUST_TEST_THREADS=1 OTB_TEST_ENGINE_BIN='$GITHUB_WORKSPACE/target/debug/otb' cargo test --workspace --locked"
+      - name: Build the static arm64 rig
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          rustup target add aarch64-unknown-linux-musl
+          # The mock's TLS (rustls with ring) compiles C for the static musl target.
+          apt-get update -qq && apt-get install -y -qq musl-tools
+          export CC_aarch64_unknown_linux_musl=musl-gcc
+          OTB_BUILD_COMMIT="$REF" cargo build --release --locked --workspace --target aarch64-unknown-linux-musl
+          mkdir -p rig-out/rig
+          cp target/aarch64-unknown-linux-musl/release/otb rig-out/rig/otb-arm64
+          cp target/aarch64-unknown-linux-musl/release/mock rig-out/rig/mock-arm64
+          printf '%s\n' "$REF" > rig-out/rig/engine-commit
+          (cd rig-out && sha256sum rig/otb-arm64 rig/mock-arm64 > rig/SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rig-${{ inputs.ref }}
+          path: rig-out/rig/
+          retention-days: 90

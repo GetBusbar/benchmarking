@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/GetBusbar/benchmarking/discussions
+    about: Ask about methodology, results or running the benchmark yourself.
+  - name: Report a vulnerability
+    url: https://github.com/GetBusbar/benchmarking/security/advisories/new
+    about: Please report security problems privately.
