@@ -1,0 +1,39 @@
+name: Add a gateway
+description: Propose a self-hostable AI gateway for the board.
+labels: [new-gateway]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: Gateway
+      placeholder: Project name
+    validations:
+      required: true
+  - type: input
+    id: repo
+    attributes:
+      label: Source repository
+      placeholder: https://github.com/...
+    validations:
+      required: true
+  - type: input
+    id: artifact
+    attributes:
+      label: Official artifact to measure
+      description: An official image (with tag), a published binary, or a release commit.
+    validations:
+      required: true
+  - type: textarea
+    id: protocols
+    attributes:
+      label: Protocols
+      description: Which ingress and upstream APIs it serves (OpenAI Chat, Responses, Anthropic Messages, Gemini, Cohere, Bedrock Converse), with links to its docs or source.
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Rules
+      options:
+        - label: It runs self-hosted on a single box, with no hosted control plane required.
+          required: true
+        - label: I have read gateways/README.md.
+          required: true

@@ -1,0 +1,28 @@
+# Weekly grouped updates, targeting dev. Lockfile bumps under engine/ and mock/ change the
+# instrument's build inputs: they ship with the next deliberate engine refresh, not mid-field.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    target-branch: dev
+    groups:
+      all:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /site
+    schedule:
+      interval: weekly
+    target-branch: dev
+    groups:
+      all:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    target-branch: dev
+    groups:
+      all:
+        patterns: ["*"]

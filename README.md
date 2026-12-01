@@ -329,9 +329,9 @@ node site/serve.mjs /path/to/empty/build-directory
 ```
 
 Production is built from `main`, including its committed results and full Git history.
-The GitLab workflow on `dev` is the production controller: trigger it with
-`DEPLOY_WEBSITE=1` (also scheduled nightly, which alone refreshes GitHub stars). It clones `main`,
-runs checks, and invokes `site/publish.mjs`. The publisher deploys a Worker with static assets
+The `deploy-website` GitHub workflow publishes it on every push to `main` that changes results,
+gateways or the site, nightly (which also refreshes the GitHub star counts), and on demand. It
+checks out `main`, runs the checks, and invokes `site/publish.mjs`. The publisher deploys a Worker with static assets
 on `onthebench.ai/*`; it does not deploy a JavaScript-only Pages shell. The existing analytics
 relay routes remain separate. `site/wrangler.jsonc` declares the route and the `PUBLICATIONS`
 KV namespace, which retains immutable dataset versions across deployments. Exact raw run
@@ -341,10 +341,11 @@ For an explicit release, `OTB_BUILD_ROOT=/path/to/scratch node site/publish.mjs`
 build and targeted HTTP checks before deploying with Wrangler's configured credentials.
 Use `--dry-run` to build and bundle without publishing. The token needs Workers Scripts,
 Workers Routes and Workers KV write permissions for the declared account and zone.
-CI runs the existing full site suites; local verification should use the targeted publishing
-tests and the actual generated artifact. Website changes pushed to `dev` run verification
-automatically. An API or web pipeline on `dev` with `VERIFY_WEBSITE_REF` set to a full commit
-SHA checks that release candidate without publishing it. Production promotion still follows
+The `verify` workflow runs the full site suites against the generated artifact, validates every
+gateway with the frozen engine and runs the auditors on every push and pull request; local
+verification should use the targeted publishing tests and the actual generated artifact. The
+engine itself is built and tested only on request, by the `verify-engine` workflow at an exact
+commit. Production promotion still follows
 the repository's protected-branch approval policy.
 
 Default comparison pages and their JSON are also built ahead of time. Arbitrary dashboard
