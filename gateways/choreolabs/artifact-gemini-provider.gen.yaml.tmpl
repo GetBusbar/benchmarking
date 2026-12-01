@@ -1,0 +1,13 @@
+apiVersion: gateway.api-platform.wso2.com/v1
+kind: LlmProvider
+metadata:
+  name: gemini-provider
+spec:
+  displayName: gemini-provider
+  version: v1.0
+  template: gemini
+  context: /gemini
+  upstream:
+    url: http://127.0.0.1:{MOCK_PORT}
+  accessControl:
+    mode: allow_all
