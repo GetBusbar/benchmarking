@@ -39,3 +39,10 @@ ROUTER_CONCURRENCY={NCORE} bind
 
 port 8080 bind
   The runtime's default HTTP listener.
+
+defaults retained
+  Access logs, analytics, policy-engine metrics and info-level logging stay at their shipped
+  defaults, as for every entrant. WSO2's own 4-core perf runs (gateway/perf/performance-test-
+  scripts/api-gateway/config.perf-overlay.toml) turn all four off; their published numbers are
+  therefore a tuned configuration, not this one. Cores, ROUTER_CONCURRENCY and GOMAXPROCS (4/4/4)
+  match that perf setup exactly.
