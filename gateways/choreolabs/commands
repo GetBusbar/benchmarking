@@ -1,0 +1,3 @@
+# The router answers on its port before the controller's routes have reached it; wait until the
+# OpenAI provider route serves, so the first probe measures a configured gateway.
+for i in $(seq 120); do curl --fail --silent --max-time 2 -o /dev/null http://127.0.0.1:8080/openai/chat/completions -H 'content-type: application/json' -d '{"model":"gpt-4o-mini","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}' && exit 0; sleep 0.5; done; exit 1

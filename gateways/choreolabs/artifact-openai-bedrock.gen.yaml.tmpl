@@ -1,0 +1,16 @@
+apiVersion: gateway.api-platform.wso2.com/v1
+kind: LlmProxy
+metadata:
+  name: openai-bedrock
+spec:
+  displayName: openai-bedrock
+  version: v1.0
+  context: /openai-bedrock
+  provider:
+    id: bedrock-provider
+  policies:
+    - name: openai-to-bedrock-transformer
+      version: v0
+      paths:
+        - path: /chat/completions
+          methods: [POST]

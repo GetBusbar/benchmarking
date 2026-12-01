@@ -1,0 +1,5 @@
+# Both halves run in one tree on one box, so the runtime reaches the controller on loopback instead
+# of the compose service name. ROUTER_CONCURRENCY is Envoy's worker count, the runtime's own
+# differently-named thread knob, set to the cores the harness pinned.
+GATEWAY_CONTROLLER_HOST=127.0.0.1
+ROUTER_CONCURRENCY={NCORE}

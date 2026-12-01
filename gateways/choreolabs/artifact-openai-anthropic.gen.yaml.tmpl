@@ -1,0 +1,16 @@
+apiVersion: gateway.api-platform.wso2.com/v1
+kind: LlmProxy
+metadata:
+  name: openai-anthropic
+spec:
+  displayName: openai-anthropic
+  version: v1.0
+  context: /openai-anthropic
+  provider:
+    id: anthropic-provider
+  policies:
+    - name: openai-to-anthropic-transformer
+      version: v0
+      paths:
+        - path: /chat/completions
+          methods: [POST]
