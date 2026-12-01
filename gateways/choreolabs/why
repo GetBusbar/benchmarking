@@ -1,0 +1,41 @@
+# Minimal immutable-mode deployment of the official GA release; unchanged performance defaults.
+
+images controller+runtime 2026.09.24
+  WSO2 API Platform AI Gateway (Choreo Labs), GA release ai-gateway/v2026.09.24, source commit
+  ae2a5addc986a465390c9c406138dbafb475a881. The project ships this gateway as two official images
+  that run side by side (gateway-controller: xDS control plane; gateway-runtime: Envoy router, Go
+  policy engine, Python policy executor) and publishes no single-container build. build.sh pulls
+  both multi-arch images by digest and unpacks them unchanged; apip-gateway.sh starts each image's
+  own entrypoint, ENV and WORKDIR inside its unpacked filesystem as one process tree on the pinned
+  cores. Nothing is rebuilt. Memory and CPU are measured over controller, router, policy engine and
+  executor together, as a container would be. Launched natively rather than through Docker only
+  because the harness runs one container per gateway.
+
+[immutable_gateway] enabled, artifacts_dir upstream
+  The project's documented file-based configuration: the controller loads the provider and proxy
+  resources from a directory at startup instead of receiving them through its management API.
+
+artifact-*-provider upstream
+  One LlmProvider per upstream wire, each pointing its template's native API at the mock under a
+  context path. accessControl.mode is a required field; allow_all is one of its two values.
+
+artifact-openai-* ingress
+  LlmProxy resources applying the release's bundled openai-to-anthropic/gemini/bedrock transformer
+  policies, which is how this gateway exposes OpenAI Chat ingress to those upstreams.
+
+aesgcm key, listener certificate boot
+  The controller refuses to start without its at-rest encryption key and cannot publish any
+  listener without the HTTPS listener certificate it enables by default. The project's
+  scripts/setup.sh generates both before first start (32 random bytes; a self-signed certificate);
+  build.sh does the same. The rig drives the plain HTTP listener.
+
+GATEWAY_CONTROLLER_HOST=127.0.0.1 bind
+  The runtime reaches the controller on loopback instead of the compose service name.
+
+ROUTER_CONCURRENCY={NCORE} bind
+  Envoy's worker count, this runtime's own thread knob (default 0 = every host core, ignoring the
+  pin). Set to the four pinned cores, as the methodology does for every entrant. No other worker,
+  buffer, connection-pool or timeout setting is changed.
+
+port 8080 bind
+  The runtime's default HTTP listener.

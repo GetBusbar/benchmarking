@@ -1,0 +1,71 @@
+{
+  "auth": "dummy",
+  "cell_paths": {
+    "anthropic>anthropic": "/anthropic/v1/messages",
+    "bedrock>bedrock": "/bedrock/model/{APIP_BEDROCK_MODEL}/converse",
+    "gemini>gemini": "/gemini/v1beta/models/{APIP_GEMINI_MODEL}:generateContent",
+    "openai-responses>openai-responses": "/openai/responses",
+    "openai>anthropic": "/openai-anthropic/chat/completions",
+    "openai>bedrock": "/openai-bedrock/chat/completions",
+    "openai>gemini": "/openai-gemini/chat/completions",
+    "openai>openai": "/openai/chat/completions"
+  },
+  "class": "AI gateway",
+  "config": [],
+  "config_files": [
+    { "output": "config.gen.toml", "template": "config.gen.toml.tmpl" },
+    { "output": "artifact-openai-provider.gen.yaml", "template": "artifact-openai-provider.gen.yaml.tmpl" },
+    { "output": "artifact-anthropic-provider.gen.yaml", "template": "artifact-anthropic-provider.gen.yaml.tmpl" },
+    { "output": "artifact-gemini-provider.gen.yaml", "template": "artifact-gemini-provider.gen.yaml.tmpl" },
+    { "output": "artifact-bedrock-provider.gen.yaml", "template": "artifact-bedrock-provider.gen.yaml.tmpl" },
+    { "output": "artifact-openai-anthropic.gen.yaml", "template": "artifact-openai-anthropic.gen.yaml.tmpl" },
+    { "output": "artifact-openai-gemini.gen.yaml", "template": "artifact-openai-gemini.gen.yaml.tmpl" },
+    { "output": "artifact-openai-bedrock.gen.yaml", "template": "artifact-openai-bedrock.gen.yaml.tmpl" }
+  ],
+  "constants": {
+    "APIP_BEDROCK_MODEL": "anthropic.claude-3-sonnet-20240229-v1:0",
+    "APIP_GEMINI_MODEL": "gemini-1.5-pro"
+  },
+  "display": "Choreo Labs AI Gateway",
+  "egress": [
+    "openai",
+    "openai-responses",
+    "anthropic",
+    "gemini",
+    "bedrock"
+  ],
+  "egress_models": {
+    "anthropic": "claude-3-5-sonnet",
+    "bedrock": "anthropic.claude-3-sonnet-20240229-v1:0",
+    "gemini": "gemini-1.5-pro",
+    "openai": "gpt-4o-mini",
+    "openai-responses": "gpt-4o-mini"
+  },
+  "lang": "Go",
+  "launch": {
+    "args": [],
+    "binary": [
+      "apip-gateway.sh"
+    ],
+    "build": "build.sh",
+    "kind": "native"
+  },
+  "model": "gpt-4o-mini",
+  "name": "choreolabs",
+  "path": "/openai/chat/completions",
+  "port": 8080,
+  "repo": "https://github.com/wso2/api-platform",
+  "runtime": {
+    "kind": "native",
+    "proc_match": "choreolabs/apip-gateway.sh"
+  },
+  "matrix": [
+    "101101",
+    "010000",
+    "001000",
+    "000100",
+    "000000",
+    "000001"
+  ],
+  "matrix_note": "WSO2 API Platform AI Gateway GA release ai-gateway/v2026.09.24 (source ae2a5addc986a465390c9c406138dbafb475a881), official gateway-controller and gateway-runtime images pinned by digest. LlmProvider resources (openai, anthropic, gemini, awsbedrock templates) proxy their native wire under a context path: OpenAI Chat and Responses, Anthropic Messages, Gemini generateContent and Bedrock Converse. LlmProxy resources with the bundled openai-to-anthropic/gemini/bedrock transformer policies translate OpenAI Chat to the other three. No Cohere template ships, and no transformer translates from a non-OpenAI ingress or into Responses. Eight exact pairs passed a local single-request check against the frozen mock with upstream recording. Evidence: results/diagnostics/refresh-configuration/choreolabs-2026.09.24-correctness-preflight.json"
+}

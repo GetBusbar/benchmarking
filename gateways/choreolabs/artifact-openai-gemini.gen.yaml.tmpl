@@ -1,0 +1,16 @@
+apiVersion: gateway.api-platform.wso2.com/v1
+kind: LlmProxy
+metadata:
+  name: openai-gemini
+spec:
+  displayName: openai-gemini
+  version: v1.0
+  context: /openai-gemini
+  provider:
+    id: gemini-provider
+  policies:
+    - name: openai-to-gemini-transformer
+      version: v0
+      paths:
+        - path: /chat/completions
+          methods: [POST]
