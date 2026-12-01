@@ -1,77 +1,82 @@
 {
  "agentgateway": {
-  "stars": 6036,
+  "stars": 6576,
   "first_commit": "2025-03-18",
-  "as_of": "2026-11-08"
+  "as_of": "2026-12-01"
  },
  "aisix": {
-  "stars": 215,
+  "stars": 243,
   "first_commit": "2026-04-17",
-  "as_of": "2026-11-08"
+  "as_of": "2026-12-01"
  },
  "apisix": {
-  "stars": 17304,
+  "stars": 17392,
   "first_commit": "2019-04-10",
-  "as_of": "2026-11-08"
+  "as_of": "2026-12-01"
  },
  "bifrost": {
-  "stars": 9433,
+  "stars": 10146,
   "first_commit": "2025-03-19",
-  "as_of": "2026-11-08"
+  "as_of": "2026-12-01"
  },
  "busbar": {
-  "stars": 216,
+  "stars": 241,
   "first_commit": "2026-05-29",
-  "as_of": "2026-11-08"
+  "as_of": "2026-12-01"
+ },
+ "choreolabs": {
+  "stars": 85,
+  "first_commit": "2024-08-22",
+  "as_of": "2026-12-01"
  },
  "gomodel": {
-  "stars": 1310,
+  "stars": 1389,
   "first_commit": "2025-12-13",
-  "as_of": "2026-11-08"
+  "as_of": "2026-12-01"
  },
  "helicone": {
-  "stars": 644,
+  "stars": 649,
   "first_commit": "2025-04-01",
-  "as_of": "2026-11-08"
+  "as_of": "2026-12-01"
  },
  "higress": {
-  "stars": 9727,
+  "stars": 9897,
   "first_commit": "2022-10-27",
-  "as_of": "2026-11-08"
+  "as_of": "2026-12-01"
  },
  "kong": {
-  "stars": 44366,
+  "stars": 44437,
   "first_commit": "2014-11-17",
-  "as_of": "2026-11-08"
+  "as_of": "2026-12-01"
  },
  "litellm-python": {
-  "stars": 62911,
+  "stars": 64273,
   "first_commit": "2023-07-27",
-  "as_of": "2026-11-08"
+  "as_of": "2026-12-01"
  },
  "litellm-rust": {
-  "stars": 62911,
+  "stars": 64273,
   "first_commit": "2023-07-27",
-  "as_of": "2026-11-08"
+  "as_of": "2026-12-01"
  },
  "one-api": {
-  "stars": 37360,
+  "stars": 37500,
   "first_commit": "2023-04-22",
-  "as_of": "2026-11-08"
+  "as_of": "2026-12-01"
  },
  "plano": {
-  "stars": 7111,
+  "stars": 7131,
   "first_commit": "2024-07-09",
-  "as_of": "2026-11-08"
+  "as_of": "2026-12-01"
  },
  "portkey": {
-  "stars": 13343,
+  "stars": 13471,
   "first_commit": "2023-08-23",
-  "as_of": "2026-11-08"
+  "as_of": "2026-12-01"
  },
  "tensorzero": {
-  "stars": 11705,
+  "stars": 11701,
   "first_commit": "2024-07-16",
-  "as_of": "2026-11-08"
+  "as_of": "2026-12-01"
  }
 }
