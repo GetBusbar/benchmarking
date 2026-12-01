@@ -62,6 +62,9 @@ unpack() { # unpack <image> <rootfs>
   sudo -n mount -o remount,bind,ro "$root/sys" 2>/dev/null || true
 }
 
+# tini roots the measured process tree (apip-gateway.sh).
+sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q tini >/dev/null
+
 sudo -n mkdir -p "$BASE"
 sudo -n chown "$ME" "$BASE"
 unpack "$CONTROLLER_IMAGE" "$BASE/controller"

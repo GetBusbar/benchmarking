@@ -57,7 +57,7 @@
   "repo": "https://github.com/wso2/api-platform",
   "runtime": {
     "kind": "native",
-    "proc_match": "choreolabs/apip-gateway.sh"
+    "proc_match": "choreolabs/apip-tree.sh"
   },
   "matrix": [
     "101101",
