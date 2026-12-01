@@ -1358,7 +1358,7 @@ bench_gateway_once() {
     glog_echo "FETCH FAILED: commit ${BENCH_COMMIT:0:12} contains no gateways/$gw - refusing to measure"
     return 1
   fi
-  # Transfer exact committed sources over SSH; private GitLab credentials never reach a box.
+  # Transfer exact committed sources over SSH; no repository credentials ever reach a box.
   (set -o pipefail; git -C "$HERE" archive "$BENCH_COMMIT" "gateways/$gw" lib/rig.sh lib/gateway_build_provenance.py | \
     ssh "${SSHOPT[@]}" ubuntu@"$ip" 'set -e; rm -rf ~/benchmarking; mkdir -p ~/benchmarking; tar -xf - -C ~/benchmarking')
   local _up_rc=$?

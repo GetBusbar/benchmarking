@@ -1,0 +1,66 @@
+# Checks every push and pull request: the website suites against the generated artifact, every
+# gateway manifest against the frozen engine named in ENGINE_PIN (its committed binary, not a
+# rebuild), and the Python auditors' self-tests.
+name: verify
+
+on:
+  push:
+    branches: [dev, qa, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  website:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      OTB_SINGLE_ENGINE: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      - run: npm ci --prefix site --ignore-scripts
+      - run: node site/gen-data.mjs
+      - run: node site/check-consistency.mjs site/data.json
+      - run: node site/test-coverage.mjs
+      - run: node site/test.mjs
+      - name: Build the publication and test it
+        run: |
+          out="$RUNNER_TEMP/publication"
+          node --max-old-space-size=2048 site/build.mjs "$PWD" "$out"
+          OTB_TEST_ARTIFACT="$out" node --test site/publishing.test.mjs site/history.test.mjs site/retention-upload.test.mjs site/run-reviews.test.mjs site/withdrawal.test.mjs
+
+  gateways:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Validate every gateway with the frozen engine
+        run: |
+          pin="$(head -1 ENGINE_PIN | cut -d' ' -f1)"
+          gunzip -c "rig/frozen/$pin/otb-arm64.gz" > "$RUNNER_TEMP/otb-arm64"
+          sed 's| rig/| |' "rig/frozen/$pin/SHA256SUMS" | grep otb-arm64 | (cd "$RUNNER_TEMP" && sha256sum -c -)
+          chmod +x "$RUNNER_TEMP/otb-arm64"
+          "$RUNNER_TEMP/otb-arm64" validate
+
+  auditors:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: python3 bench-audit_test.py
+      - run: python3 bench-dashboard_test.py
+      - run: python3 bench-dashboard_coverage_test.py
+      - run: python3 bench-cost_test.py
+      - run: python3 verify_tools_test.py
