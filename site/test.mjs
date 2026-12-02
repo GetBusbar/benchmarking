@@ -7290,3 +7290,13 @@ test("ranked log bars are to scale: the leader gets its own length, not a sliver
   app.drawRankedBars(canvas, [{ name: "X", v: 100, g: {} }, { name: "Y", v: 1000, g: {} }], { log: true, unit: "µs" });
   assert.ok(rects[0] > 0.4 * rects[1], "a minimum exactly on a decade still steps one decade down");
 });
+test("ranked bars default to linear: bar length is proportional to value", () => {
+  const rects = [];
+  const ctx = new Proxy({ fillRect: (x, y, w) => rects.push(w), measureText: () => ({ width: 0 }) },
+    { get: (t, k) => (k in t ? t[k] : () => {}), set: () => true });
+  const canvas = { width: 900, height: 300, getContext: () => ctx };
+  app.drawRankedBars(canvas, [{ name: "A", v: 383499, g: {} }, { name: "B", v: 48517, g: {} }], { log: false, unit: "req/s per $/hr" });
+  assert.ok(Math.abs(rects[0] / rects[1] - 383499 / 48517) < 0.05, `7.9x the value draws 7.9x the length (${rects[0]} vs ${rects[1]})`);
+  const src = readFileSync(join(HERE, "app.js"), "utf8");
+  assert.doesNotMatch(src, /\{ id: "(cpu|rpsdollar|permillion|lat)", [^\n]*log: true/, "no ranked chart metric is drawn on a log scale");
+});
