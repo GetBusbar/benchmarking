@@ -7300,3 +7300,30 @@ test("ranked bars default to linear: bar length is proportional to value", () =>
   const src = readFileSync(join(HERE, "app.js"), "utf8");
   assert.doesNotMatch(src, /\{ id: "(cpu|rpsdollar|permillion|lat)", [^\n]*log: true/, "no ranked chart metric is drawn on a log scale");
 });
+test("charts clip an outlier by default and draw everything to scale on Full range", () => {
+  // The live CPU board: thirteen gateways under 1.5 ms, then 8.6 ms and 182.2 ms.
+  const cpu = [69, 153, 186, 189, 221, 259, 273, 439, 459, 647, 709, 865, 1500, 8600, 182200];
+  const field = app.chartAxis(cpu, "field");
+  assert.equal(field.max, 1500, "the axis covers the field: values within 10x the median (459 µs)");
+  assert.equal(field.clipAbove, 1500, "8.6 ms and 182.2 ms are clipped");
+  assert.equal(app.chartAxis(cpu, "full").clipAbove, Infinity, "Full range clips nothing");
+  assert.equal(app.chartAxis([1, 2], "field").clipAbove, Infinity, "too few values to define a field are never clipped");
+  assert.equal(app.chartAxis([383499, 196642, 48517, 717], "field").clipAbove, Infinity, "a spread without an outlier is untouched");
+
+  const draw = (range) => {
+    const rects = [];
+    const ctx = new Proxy({ fillRect: (x, y, w) => rects.push(w), measureText: () => ({ width: 0 }) },
+      { get: (t, k) => (k in t ? t[k] : () => {}), set: () => true });
+    const rows = cpu.map((v, i) => ({ name: `g${i}`, v, g: {} }));
+    const out = app.drawRankedBars({ width: 900, height: 600, getContext: () => ctx }, rows, { log: false, unit: "µs" }, {}, range);
+    return { rects, out };
+  };
+  const f = draw("field");
+  assert.ok(Math.abs(f.rects[1] / f.rects[0] - 153 / 69) < 0.05, "in-field bars stay exactly to scale (2.2x)");
+  assert.deepEqual(f.out.clipped.map((r) => r.v), [8600, 182200], "the drawn chart reports what it clipped");
+  assert.equal(f.rects[13], f.rects[14], "clipped bars run to the same edge");
+  assert.ok(f.rects[13] > f.rects[12], "and past the largest in-field bar");
+  const full = draw("full");
+  assert.deepEqual(full.out.clipped, [], "Full range draws every bar to scale");
+  assert.ok(Math.abs(full.rects[14] / full.rects[12] - 182200 / 1500) < 0.5, "outlier drawn to its true length");
+});

@@ -5077,6 +5077,16 @@ function renderCharts() {
 
   const roster = applyFilters(state.data.gateways || [], state);
   const rows = chartRows(metric, roster, state);
+  // THE SCALE TOGGLE appears only when it changes something: a linear metric with values beyond the field.
+  const range = state.chartRange === "full" ? "full" : "field";
+  const canClip = !metric.log && Number.isFinite(chartAxis(rows.map((r) => r.v), "field").clipAbove);
+  if (canClip) {
+    controls.insertAdjacentHTML("beforeend",
+      ` <div class="seg chart-range" role="group" aria-label="Chart scale">${[["field", "Fit field"], ["full", "Full range"]].map(([v, l]) =>
+        `<button type="button" class="seg-btn${range === v ? " active" : ""}" data-range="${v}" aria-pressed="${range === v}">${l}</button>`).join("")}</div>`);
+    controls.querySelectorAll(".chart-range button").forEach((b) =>
+      b.addEventListener("click", () => { state.chartRange = b.dataset.range; renderCharts(); }));
+  }
   const missing = roster.filter((g) => !rows.some((r) => r.key === g.key));
 
   if (!rows.length) {
@@ -5092,9 +5102,14 @@ function renderCharts() {
     `<li><span class="sw" style="background:${LANG_COLORS[l]}"></span>${esc(l)}</li>`).join("")}</ul>`;
   panel.innerHTML = key + `<canvas id="chart-canvas" width="900" height="${Math.max(160, rows.length * 30 + 60)}" ` +
     `role="img" aria-label="${esc(alt.label)}" aria-describedby="chart-canvas-data"></canvas>` + alt.table;
-  drawRankedBars(document.getElementById("chart-canvas"), rows, metric, chartTheme());
+  const drawn = drawRankedBars(document.getElementById("chart-canvas"), rows, metric, chartTheme(), range);
+  const cut = (drawn && drawn.clipped) || [];
 
   note.innerHTML = esc(metric.note) + ` ${esc(chartBasis(metric, state))}` +
+    (cut.length
+      ? ` <strong>Bars with a break are cut off</strong> to keep the rest of the field to scale: ${cut.map((r) =>
+          `${esc(r.name)} ${esc(fmtChartValue(r.v, metric.unit))}`).join(", ")}. Choose Full range to draw them to scale.`
+      : "") +
     (metric.log ? " Drawn on a log scale: this metric spans orders of magnitude, and a linear axis would collapse most of the field into the width of a line." : "") +
     (missing.length
       ? `<br>Not shown (no value on the chosen cell): ${missing.map((g) => esc(g.display || g.key)).join(", ")}.`
@@ -5107,7 +5122,26 @@ function renderCharts() {
    twelve of fourteen gateways are a single pixel wide beside the slowest, which destroys the very
    comparison the chart exists to make. Gridlines fall on decades and are labelled in the metric's own
    units, so the scale is readable as "ten times" rather than as an unlabelled curve. */
-function drawRankedBars(canvas, rows, metric, theme = {}) {
+/* chartAxis(vals, range): the linear axis extent, and which values fall off it.
+
+   ONE OUTLIER MUST NOT ERASE THE FIELD. On a linear axis a single 182 ms entrant turns thirteen sub-
+   millisecond gateways into slivers, so the differences the chart exists to show vanish. "field" (the
+   default) scales the axis to the values within CHART_CLIP_FACTOR x the median; anything beyond is CLIPPED:
+   drawn to the edge with a visible break and its true value, and named in the note. Every unclipped bar is
+   exactly to scale. "full" draws everything to scale, outliers included. Fewer than three values cannot
+   define a field, so they are never clipped. */
+const CHART_CLIP_FACTOR = 10;
+function chartAxis(vals, range = "field") {
+  const pos = vals.filter((v) => v > 0).sort((a, b) => a - b);
+  const hi = pos.length ? pos[pos.length - 1] : 0;
+  if (range === "full" || pos.length < 3) return { max: hi, clipAbove: Infinity };
+  const median = pos[Math.floor((pos.length - 1) / 2)];
+  const inScale = pos.filter((v) => v <= median * CHART_CLIP_FACTOR);
+  const max = inScale.length ? inScale[inScale.length - 1] : hi;
+  return { max, clipAbove: max < hi ? max : Infinity };
+}
+
+function drawRankedBars(canvas, rows, metric, theme = {}, range = "full") {
   const ctx = canvas && canvas.getContext && canvas.getContext("2d");
   if (!ctx) return null;
   const { W, H } = hidpi(canvas, ctx);
@@ -5116,7 +5150,10 @@ function drawRankedBars(canvas, rows, metric, theme = {}) {
   const fg = theme.fg || "#9aa4b2", grid = theme.grid || "rgba(154,164,178,.18)";
   const ink = theme.ink || fg;
   const vals = rows.map((r) => r.v);
-  const hi = Math.max(...vals);
+  const axis = metric.log ? { max: Math.max(...vals), clipAbove: Infinity } : chartAxis(vals, range);
+  const clipping = Number.isFinite(axis.clipAbove);
+  // When clipping, the in-scale maximum ends short of the edge, so a clipped bar visibly runs past it.
+  const hi = metric.log ? Math.max(...vals) : axis.max * (clipping ? 1.12 : 1);
   // A log axis cannot plot 0 or a negative, and both are real states here (a measured zero rate).
   // Those rows draw at the axis floor with their value still labelled, rather than being dropped.
   //
@@ -5161,20 +5198,36 @@ function drawRankedBars(canvas, rows, metric, theme = {}) {
       ctx.fillText(fmtChartTick(Math.pow(10, d), metric.unit), x, H - padB + 10);
     }
   }
+  const clipped = [];
   rows.forEach((r, i) => {
     const y = padT + i * rowH + rowH / 2;
-    const w = Math.max(2, X(r.v) - padL);
+    const isClipped = clipping && r.v > axis.clipAbove;
+    if (isClipped) clipped.push(r);
+    const w = isClipped ? X(hi) - padL : Math.max(2, X(r.v) - padL);
     // The SAME language palette every other surface uses. Colour is a neutral property here:
     // never rank, never brand, so it cannot be read as favouring an entrant.
     ctx.fillStyle = LANG_COLORS[r.g.lang] || LANG_COLORS.Other;
     ctx.fillRect(padL, y - rowH * 0.32, w, rowH * 0.64);
+    if (isClipped) {
+      // THE BREAK: two slanted cuts through the bar near its end, punched out of the canvas so the page
+      // shows through. It says "this bar is longer than drawn", which its label then quantifies.
+      const top = y - rowH * 0.32, bot = y + rowH * 0.32, bx = padL + w - 18;
+      ctx.save();
+      ctx.globalCompositeOperation = "destination-out";
+      for (const dx of [0, 7]) {
+        ctx.beginPath();
+        ctx.moveTo(bx + dx, bot); ctx.lineTo(bx + dx + 3, bot); ctx.lineTo(bx + dx + 9, top); ctx.lineTo(bx + dx + 6, top);
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    }
     ctx.fillStyle = ink;
     ctx.textAlign = "right";
     ctx.fillText(r.name, padL - 8, y);
     ctx.textAlign = "left";
     ctx.fillText(fmtChartValue(r.v, metric.unit), padL + w + 6, y);
   });
-  return { X, padL };
+  return { X, padL, clipped };
 }
 
 /* A decade label in the metric's own units: "100 µs" reads, "0.0001 s" does not. */
@@ -5935,7 +5988,7 @@ if (NODE) {
     // F1-72: keyboard and screen-reader access (sortable headers, row -> drawer, dialog focus, chart text).
     isActivateKey, ariaSortFor, focusTrapNext, chartDataTable, rankedBarsAlt, sweepChartAlt, sweepChartsHtml,
     sweepRpsSeries, sweepP99Series,
-    drawRankedBars,
+    drawRankedBars, chartAxis,
   };
 } else {
   boot();
