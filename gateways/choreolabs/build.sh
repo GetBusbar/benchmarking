@@ -20,6 +20,8 @@ GW_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # PINNED to the multi-arch index digests of the GA release ai-gateway/v2026.09.24 (source commit
 # ae2a5addc986a465390c9c406138dbafb475a881), so ARCH=x86 pulls the same release for its own arch.
+# The release's source commit, recorded for provenance (and read by the site as this row's version).
+COMMIT="${APIP_COMMIT:-ae2a5addc986a465390c9c406138dbafb475a881}" # tag 2026.09.24
 CONTROLLER_IMAGE="${APIP_CONTROLLER_IMAGE:-ghcr.io/wso2/api-platform/gateway-controller:2026.09.24@sha256:17aaac2a9d7c601044f24a70f8cad41bca9e2923cc4a407279337eb56c4c3038}"
 RUNTIME_IMAGE="${APIP_RUNTIME_IMAGE:-ghcr.io/wso2/api-platform/gateway-runtime:2026.09.24@sha256:7a9be5d2cef1891ef811a290373747c3172e9c125669ee2a70087e670aba3671}"
 
