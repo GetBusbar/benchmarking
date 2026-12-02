@@ -70,8 +70,10 @@ test('built history lists only the August 2026 run and current-field runs, one r
   (byFamily.get(r.gateway_family)||byFamily.set(r.gateway_family,[]).get(r.gateway_family)).push(isAugust?'august':'current');
  }
  for(const [family,kinds] of byFamily){
-  assert.equal(kinds.filter(k=>k==='august').length,1,family);
+  // An entrant that joined after August 2026 has no August run; every family still publishes at least one.
+  assert.ok(kinds.filter(k=>k==='august').length<=1,family);
   assert.ok(kinds.filter(k=>k==='current').length<=1,family);
+  assert.ok(kinds.length>=1,family);
   const page=await (await get(`/api/v1/history?family=${family}`)).json();
   assert.equal(page.total,kinds.length,family);
   assert.equal(new Set(page.points.map(p=>p.run_id)).size,page.points.length,family);
