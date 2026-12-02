@@ -372,6 +372,8 @@ ABSENCE_CARRYING_FIELDS = {
         "cpu_us_per_request", "rps_per_cpu_second", "cost_window_conc", "cost_window_ok",
         "cost_window_rps", "cost_core_utilisation", "cost_threads",
         "cost_nonvol_ctxt_per_request", "cost_majflt",
+        # The sample counts behind the concurrency-1 p99s, so a reader can weigh each percentile.
+        "gateway_c1_samples", "direct_c1_samples",
     ],
     "stream": [
         # `cpu_fps` and `cpu_fps_concurrency` are deleted from `CellStream` (with `sweep_cpu_fps`), same
@@ -383,6 +385,8 @@ ABSENCE_CARRYING_FIELDS = {
         # and with a single survivor the p50 and p99 ranks collapse to the same index, which reads as a
         # coherent pair. These carry the count so a reader can weigh the percentile beside them.
         "ttft_gw_samples", "ttft_direct_samples",
+        # The same weight behind the two added-gap percentiles.
+        "gap_gw_samples", "gap_direct_samples",
     ],
     "memory": [
         "idle_rss_mib", "steady_state_rss_mib", "recovered_rss_mib", "peak_rss_mib",
