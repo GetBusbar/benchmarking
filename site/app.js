@@ -1276,21 +1276,21 @@ function rigResolutionPct(data = (typeof state !== "undefined" ? state.data : nu
    ONE REGISTRY, because the metrics are structurally identical: a number per gateway, a direction, a
    formatter. A chart per metric would be nine near-copies drifting apart. */
 const CHART_METRICS = [
-  { id: "cpu", label: "CPU per request", unit: "µs", log: true, desc: false,
+  { id: "cpu", label: "CPU per request", unit: "µs", log: false, desc: false,
     note: "Microseconds of gateway CPU per completed request, measured at one concurrency held identical for every gateway. Lower is better.",
     get: (g, st) => mval((chooserCellPerf(g, st) || {}).cpu_us_per_request) },
-  { id: "rpsdollar", label: "Requests per $/hr", unit: "req/s per $/hr", log: true, desc: true,
+  { id: "rpsdollar", label: "Requests per $/hr", unit: "req/s per $/hr", log: false, desc: true,
     // PRICED AT ONE FIXED BOUND, NOT THE SELECTED ONE. gen-data costLanes() computes both dollar lanes once,
     // from the frontier reading at DEFAULT_BOUND_MS (the record's `priced_at_bound_ms`); they do not follow
     // the bound selector, so the note must not say they do.
     note: `Requests per second per dollar of hourly instance cost, priced at the ${DEFAULT_BOUND_MS} ms tail bound whatever bound is selected. Higher is better.`,
     get: (g, st) => mval((chooserCellPerf(g, st) || {}).rps_per_dollar) },
-  { id: "permillion", label: "Cost per million requests", unit: "USD", log: true, desc: false,
+  { id: "permillion", label: "Cost per million requests", unit: "USD", log: false, desc: false,
     note: `Instance cost to serve a million requests, priced at the ${DEFAULT_BOUND_MS} ms tail bound whatever bound is selected. Lower is better.`,
     // NOT mval: mval ranks a below_resolution absence as 0, which on a lower-is-better DOLLAR axis is
     // "free", the cheapest bar on the chart. A cost with no resolvable rate is undefined, never $0.
     get: (g, st) => mcode((chooserCellPerf(g, st) || {}).cost_per_million_usd) },
-  { id: "lat", label: "Added latency (p99)", unit: "µs", log: true, desc: false,
+  { id: "lat", label: "Added latency (p99)", unit: "µs", log: false, desc: false,
     note: "Gateway p99 minus direct-to-mock p99 at concurrency 1. Lower is better.",
     get: (g, st) => mval((chooserCellPerf(g, st) || {}).added_latency_p99_us) },
   { id: "rps", label: "Throughput at the selected bound", unit: "req/s", log: false, desc: true,
@@ -5137,6 +5137,19 @@ function drawRankedBars(canvas, rows, metric, theme = {}) {
 
   ctx.font = "11px Inter, sans-serif";
   ctx.textBaseline = "middle";
+  // LINEAR AXES GET ROUND-NUMBER GRIDLINES FROM ZERO, so a to-scale bar can be read against the axis as
+  // well as against its label.
+  if (!metric.log && hi > 0) {
+    const step = niceStep(hi / 4);
+    ctx.textAlign = "center";
+    for (let t = 0; t <= hi * 1.0001; t += step) {
+      const x = X(t);
+      ctx.strokeStyle = grid;
+      ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, H - padB); ctx.stroke();
+      ctx.fillStyle = fg;
+      ctx.fillText(t === 0 ? "0" : fmtChartTick(t, metric.unit), x, H - padB + 10);
+    }
+  }
   if (metric.log && hi > 0) {
     ctx.textAlign = "center";
     for (let d = Math.floor(Math.log10(lo || 1)); d <= Math.ceil(Math.log10(hi)); d++) {
