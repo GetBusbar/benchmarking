@@ -5119,7 +5119,14 @@ function drawRankedBars(canvas, rows, metric, theme = {}) {
   const hi = Math.max(...vals);
   // A log axis cannot plot 0 or a negative, and both are real states here (a measured zero rate).
   // Those rows draw at the axis floor with their value still labelled, rather than being dropped.
-  const lo = metric.log ? Math.min(...vals.filter((v) => v > 0)) : 0;
+  //
+  // THE FLOOR IS THE DECADE BELOW THE SMALLEST VALUE, NEVER THE SMALLEST VALUE ITSELF. Anchoring the axis
+  // at the minimum gave the leader a zero-length bar (drawn as a 2px sliver) and made every other bar
+  // measure its distance from the leader: 69 µs against 153 µs read as nothing against something when
+  // the ratio is 2.2x. With a fixed decade floor every bar, the leader's included, has the length of its
+  // own value on the same log axis, so no entrant is flattered by happening to be first.
+  const minPos = metric.log ? Math.min(...vals.filter((v) => v > 0)) : 0;
+  const lo = metric.log && !Number.isFinite(minPos) ? 1 : metric.log ? Math.pow(10, Math.floor(Math.log10(minPos)) - (Number.isInteger(Math.log10(minPos)) ? 1 : 0)) : 0;
   const X = (v) => {
     if (!metric.log) return padL + (v / (hi || 1)) * (W - padL - padR);
     if (!(v > 0)) return padL;
@@ -5915,6 +5922,7 @@ if (NODE) {
     // F1-72: keyboard and screen-reader access (sortable headers, row -> drawer, dialog focus, chart text).
     isActivateKey, ariaSortFor, focusTrapNext, chartDataTable, rankedBarsAlt, sweepChartAlt, sweepChartsHtml,
     sweepRpsSeries, sweepP99Series,
+    drawRankedBars,
   };
 } else {
   boot();
