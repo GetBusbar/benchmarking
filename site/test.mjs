@@ -2320,10 +2320,10 @@ test("CHARTS: the tab draws from the live board, ranks by the metric's own direc
     assert.equal(typeof m.desc, "boolean", `${m.id} must declare which direction is better`);
   }
 
-  // COST IS ON A LOG AXIS AND THAT IS NOT A PREFERENCE. The real board spans 89us to 199,333us -
-  // 2,247x - and on a linear axis twelve of fourteen gateways are a single pixel beside the slowest.
+  // EVERY RANKED BAR IS DRAWN TO SCALE: a linear axis from zero, so bar length is proportional to value.
+  // A log axis showed a 7.9x lead as 1.25x; a wide range now shows as thin bars, each carrying its value.
   const cpu = app.CHART_METRICS.find((m) => m.id === "cpu");
-  assert.equal(cpu.log, true, "cost per request must be logarithmic");
+  assert.equal(cpu.log, false, "cost per request is drawn to scale, on a linear axis");
   assert.equal(cpu.desc, false, "less CPU per request is better");
 
   // Ranking uses the metric's direction, not a fixed order.
