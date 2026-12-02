@@ -37,6 +37,17 @@ try {
       run('kv','bulk','put',batch,'--binding','PUBLICATIONS','--remote');
     }
     run("deploy", "--outdir", join(scratch, "bundle"));
-    execFileSync(process.execPath, [join(here, "check-live.mjs")], { stdio: "inherit" });
+    // THE EDGE PROPAGATES FOR UP TO A MINUTE OR SO AFTER `deploy` RETURNS. Checked once, immediately, the
+    // live site can still serve the previous publication on some surfaces and this one on others, and the
+    // cross-surface consistency check fails a deploy that is fine. Re-check for up to three minutes; a
+    // site that is still inconsistent after that is a real failure and still fails the publish.
+    for (let attempt = 1; ; attempt++) {
+      try { execFileSync(process.execPath, [join(here, "check-live.mjs")], { stdio: "inherit" }); break; }
+      catch (e) {
+        if (attempt >= 18) throw e;
+        console.log(`check-live: attempt ${attempt} failed; re-checking in 10 s while the edge propagates`);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);
+      }
+    }
   }
 } finally { rmSync(scratch, { recursive: true, force: true }); }
