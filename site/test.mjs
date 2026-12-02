@@ -7273,3 +7273,20 @@ test("v1.1: API records and the evidence page carry the new evidence verbatim, a
   assert.equal("samples" in old.frontier[0], false);
   assert.equal("samples" in sealFrontier([{ p99_bound_us: null, rps: 10, concurrency: 1, p99_us: 5, lower_bound: false }])[0], false);
 });
+test("ranked log bars are to scale: the leader gets its own length, not a sliver", () => {
+  const rects = [];
+  const ctx = new Proxy({ fillRect: (x, y, w) => rects.push(w), measureText: () => ({ width: 0 }) },
+    { get: (t, k) => (k in t ? t[k] : () => {}), set: () => true });
+  const canvas = { width: 900, height: 300, getContext: () => ctx };
+  const rows = [{ name: "A", v: 69, g: {} }, { name: "B", v: 153, g: {} }, { name: "C", v: 182200, g: {} }];
+  app.drawRankedBars(canvas, rows, { log: true, unit: "µs" });
+  const [a, b, c] = rects;
+  // Floor is the decade below the minimum (10), so each length is proportional to log10(v / 10).
+  const expect = (v) => Math.log10(v / 10) / Math.log10(182200 / 10);
+  assert.ok(Math.abs(a / c - expect(69)) < 0.01, `leader drawn to scale (${a} of ${c})`);
+  assert.ok(Math.abs(b / c - expect(153)) < 0.01, `second drawn to scale (${b} of ${c})`);
+  assert.ok(a > 0.15 * c, "the smallest value is never reduced to a sliver");
+  rects.length = 0;
+  app.drawRankedBars(canvas, [{ name: "X", v: 100, g: {} }, { name: "Y", v: 1000, g: {} }], { log: true, unit: "µs" });
+  assert.ok(rects[0] > 0.4 * rects[1], "a minimum exactly on a decade still steps one decade down");
+});
