@@ -39,11 +39,15 @@ jobs:
 
   gateways:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      # Same order as the bench box (run-on-ec2.sh): a gateway's optional prefetch.sh produces files its
+      # manifest mounts, so validation runs after it, never against a tree the box would not have.
+      - name: Run each gateway's prefetch step
+        run: for p in gateways/*/prefetch.sh; do if [ -f "$p" ]; then bash "$p"; fi; done
       - name: Validate every gateway with the frozen engine
         run: |
           pin="$(head -1 ENGINE_PIN | cut -d' ' -f1)"
