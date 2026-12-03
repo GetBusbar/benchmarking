@@ -11,9 +11,9 @@
   },
   "devDependencies": {
     "ajv": "8.20.0",
-    "openapi-typescript": "7.10.1",
-    "typescript": "5.9.3",
-    "wrangler": "4.156.2"
+    "openapi-typescript": "7.13.0",
+    "typescript": "7.0.2",
+    "wrangler": "4.169.1"
   },
   "engines": {
     "node": ">=22"
