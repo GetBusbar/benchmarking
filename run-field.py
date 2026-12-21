@@ -55,10 +55,22 @@ def field_units(gateways, cells=None):
 
 def launch_region(sdk, region):
     client=sdk.client('ec2',region_name=region)
-    parameter='/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id'
-    ami=sdk.client('ssm',region_name=region).get_parameter(Name=parameter)['Parameter']['Value']
+    ami=os.environ.get('BENCH_AMI_ID','').strip()
+    if not ami:
+        parameter='/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id'
+        ami=sdk.client('ssm',region_name=region).get_parameter(Name=parameter)['Parameter']['Value']
     image=client.describe_images(ImageIds=[ami])['Images'][0]
     return client,{'ami_id':ami,'name':image['Name'],'owner_id':image['OwnerId']}
+
+
+def shared_network(zone):
+    vpc_id=os.environ.get('BENCH_VPC_ID','').strip()
+    subnet_id=os.environ.get('BENCH_SUBNET_ID','').strip()
+    if bool(vpc_id) != bool(subnet_id):
+        raise ValueError('BENCH_VPC_ID and BENCH_SUBNET_ID must be set together')
+    if vpc_id:
+        return {'vpc_id':vpc_id,'subnet_id':subnet_id,'zone':zone,'shared':True}
+    return None
 
 
 def main():
@@ -135,7 +147,11 @@ def per_gateway_field(args, gateways):
             images[region]=image
             plan['images']=images;save(directory/'plan.json',plan)
             journal=directory/f'network-{region}.json'
-            state=create(client,run_id,group[0]['zone'],journal);networks[region]=(client,state,journal)
+            pre=shared_network(group[0]['zone'])
+            if pre:
+                state=pre;save(journal,state)
+            else:
+                state=create(client,run_id,group[0]['zone'],journal);networks[region]=(client,state,journal)
             env=child_env(args,directory/region,region,image['ami_id'],state,run_id+'-'+region)
             log=(directory/f'run-{region}.log').open('w')
             # Own session: a terminal Ctrl-C reaches only this orchestrator, which then
@@ -248,7 +264,11 @@ def run_per_cell(args, sdk, region, units, max_boxes, cells, gateways, hour):
         plan['images']={region:image};save(directory/'plan.json',plan)
         zone=capacity(sdk,region,INSTANCE_TYPE)['zone']
         journal=directory/f'network-{region}.json'
-        state=create(client,run_id,zone,journal);networks[region]=(client,state,journal)
+        pre=shared_network(zone)
+        if pre:
+            state=pre;save(journal,state)
+        else:
+            state=create(client,run_id,zone,journal);networks[region]=(client,state,journal)
         n=0
         while remaining:
             n+=1
