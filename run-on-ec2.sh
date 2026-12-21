@@ -505,7 +505,11 @@ HW_LABEL="AWS ${ITYPE} (${CPU_LABEL}, ${_HW_SIZE}). Gateway-under-test pinned to
 # it fails exactly when the stakes are highest. $BENCH_STATE_DIR is overridable for CI or a sandbox.
 BENCH_STATE_DIR="${BENCH_STATE_DIR:-$HOME/.cache/gateway-bench}"
 mkdir -p "$BENCH_STATE_DIR" 2>/dev/null || true
-KEYNAME="gateway-bench-key"; KEYFILE="$BENCH_STATE_DIR/${KEYNAME}.pem"; SGNAME="gateway-bench-sg-$(date +%s)-$$-$RANDOM"
+KEYNAME="${BENCH_KEY_NAME:-gateway-bench-key}"
+case "$KEYNAME" in
+  ""|*[!A-Za-z0-9._-]*) echo "REFUSING: invalid BENCH_KEY_NAME='$KEYNAME' (allowed: A-Za-z0-9._-)" >&2; exit 2 ;;
+esac
+KEYFILE="$BENCH_STATE_DIR/${KEYNAME}.pem"; SGNAME="gateway-bench-sg-$(date +%s)-$$-$RANDOM"
 # Migrate a key from the old $TMPDIR location rather than silently minting a new one: a mint deletes
 # and recreates the AWS keypair, which would lock us out of any box a run in flight had launched.
 if [[ ! -s "$KEYFILE" && -s "${TMPDIR:-/tmp}/${KEYNAME}.pem" ]]; then
@@ -1122,8 +1126,10 @@ bench_gateway_once() {
   # same way more slowly while hiding the real reason. The provisioning block is idempotent (every
   # step is a wait, an install, or a retry loop), so repeating it after a lost connection is safe.
   local prov_rc=0
+  local _prebaked="${BENCH_PREBAKED_AMI:-0}"
+  case "$_prebaked" in 0|1) ;; *) _prebaked=0 ;; esac
   for _try in 1 2 3; do
-  ssh "${SSHOPT[@]}" ubuntu@"$ip" 'set -e
+  ssh "${SSHOPT[@]}" ubuntu@"$ip" "export BENCH_PREBAKED_AMI=${_prebaked};" 'set -e
     # WAIT FOR THE BOX TO FINISH BOOTING BEFORE ASKING IT FOR ROOT.
     #
     # sshd accepts connections before cloud-init has finished writing the sudoers drop-in that gives
@@ -1140,6 +1146,32 @@ bench_gateway_once() {
     # before relying on it, rather than discovering it three commands later.
     for _ in 1 2 3 4 5 6 7 8 9 10; do sudo -n true 2>/dev/null && break; sleep 3; done
     sudo -n true 2>/dev/null || { echo "PROVISION FAILED: passwordless sudo never became available"; exit 1; }
+
+    # Pre-baked AMI fast path (fail closed): skip apt/rustup/pip only when every required tool,
+    # daemon setting (nofile=1048576), psutil, and responsive dockerd are already verified on box.
+    _prebaked_ok=0
+    if [ "${BENCH_PREBAKED_AMI:-0}" = 1 ]; then
+      export PATH="$HOME/.cargo/bin:$PATH"
+      if command -v docker >/dev/null \
+        && command -v curl >/dev/null \
+        && command -v jq >/dev/null \
+        && command -v git >/dev/null \
+        && command -v gcc >/dev/null \
+        && command -v cargo >/dev/null \
+        && python3 -c "import psutil" 2>/dev/null \
+        && grep -q "1048576" /etc/docker/daemon.json 2>/dev/null; then
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+          if sudo -n docker info >/dev/null 2>&1; then _prebaked_ok=1; break; fi
+          sudo -n systemctl start docker >/dev/null 2>&1 || true
+          sleep 2
+        done
+      fi
+      if [ "$_prebaked_ok" = 1 ]; then
+        echo "pre-baked AMI verified (docker, jq, git, gcc, cargo, psutil, nofile=1048576 ready)"
+        exit 0
+      fi
+      echo "pre-baked AMI check incomplete; falling back to full provisioning"
+    fi
 
     # SUDO HERE IS INTERMITTENT, NOT MERELY LATE - AND A ONE-SHOT WAIT DOES NOT COVER THAT.
     #
@@ -1196,7 +1228,7 @@ bench_gateway_once() {
       sleep 10
     done
     # A box that came up without docker cannot measure most entrants, and every launch on it fails
-    # with \"failed to run docker: No such file or directory\", which reads as a broken gateway rather
+    # with "failed to run docker: No such file or directory", which reads as a broken gateway rather
     # than a box that never finished provisioning. Better to lose the box here than to publish its
     # verdicts.
     #
