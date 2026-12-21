@@ -22,7 +22,7 @@
   "launch": {
     "args": [],
     "binary": [
-      "src/litellm-rust/target/release/litellm-gateway"
+      "src/litellm/rust/target/release/litellm-gateway"
     ],
     "build": "build.sh",
     "kind": "native"
@@ -34,7 +34,7 @@
   "repo": "https://github.com/BerriAI/litellm",
   "runtime": {
     "kind": "native",
-    "proc_match": "src/litellm-rust/target/release/litellm-gateway"
+    "proc_match": "src/litellm/rust/target/release/litellm-gateway"
   },
   "egress_models": {
     "openai": "bench-openai",

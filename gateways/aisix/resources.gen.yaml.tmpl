@@ -1,53 +1,64 @@
-_format_version: "1"
+_format_version: "2"
 provider_keys:
-  - display_name: mock-openai
+  - id: 10000000-0000-4000-8000-000000000001
+    display_name: mock-openai
     provider: openai
     adapter: openai
     apis: {{}}
     api_base: "http://127.0.0.1:{MOCK_PORT}/v1"
     api_key: "sk-mock"
-  - display_name: mock-anthropic
+  - id: 10000000-0000-4000-8000-000000000002
+    display_name: mock-anthropic
     provider: anthropic
     adapter: anthropic
     api_base: "http://127.0.0.1:{MOCK_PORT}"
     api_key: "sk-mock"
-  - display_name: mock-vertex
+  - id: 10000000-0000-4000-8000-000000000003
+    display_name: mock-vertex
     provider: google
     adapter: vertex
     api_base: "http://127.0.0.1:{MOCK_PORT}"
-    api_key: '{{"access_token":"dummy","project":"mock","region":"us-central1"}}'
-  - display_name: mock-bedrock
+    api_key: '{{ "access_token":"dummy","project":"mock","region":"us-central1" }}'
+  - id: 10000000-0000-4000-8000-000000000004
+    display_name: mock-bedrock
     provider: bedrock
     adapter: bedrock
     api_base: "http://127.0.0.1:{MOCK_PORT}"
-    api_key: '{{"access_key_id":"AKIAMOCKACCESSKEY","secret_access_key":"mock-secret","region":"us-east-1"}}'
-  - display_name: mock-responses
+    api_key: '{{ "access_key_id":"AKIAMOCKACCESSKEY","secret_access_key":"mock-secret","region":"us-east-1" }}'
+  - id: 10000000-0000-4000-8000-000000000005
+    display_name: mock-responses
     provider: openai
     adapter: openai
     api_base: "http://127.0.0.1:{MOCK_PORT}/v1"
     api_key: "sk-mock"
 models:
-  - display_name: {GW_MODEL_OPENAI}
+  - id: 20000000-0000-4000-8000-000000000001
+    display_name: {GW_MODEL_OPENAI}
     provider: openai
     model_name: {GW_MODEL_OPENAI}
-    provider_key: mock-openai
-  - display_name: {GW_MODEL_ANTHROPIC}
+    provider_key_id: 10000000-0000-4000-8000-000000000001
+  - id: 20000000-0000-4000-8000-000000000002
+    display_name: {GW_MODEL_ANTHROPIC}
     provider: anthropic
     model_name: {GW_MODEL_ANTHROPIC}
-    provider_key: mock-anthropic
-  - display_name: gemini-1.5-pro
+    provider_key_id: 10000000-0000-4000-8000-000000000002
+  - id: 20000000-0000-4000-8000-000000000003
+    display_name: gemini-1.5-pro
     provider: google
     model_name: gemini-1.5-pro
-    provider_key: mock-vertex
-  - display_name: amazon.nova-micro-v1:0
+    provider_key_id: 10000000-0000-4000-8000-000000000003
+  - id: 20000000-0000-4000-8000-000000000004
+    display_name: amazon.nova-micro-v1:0
     provider: bedrock
     model_name: amazon.nova-micro-v1:0
-    provider_key: mock-bedrock
-  - display_name: mock-responses
+    provider_key_id: 10000000-0000-4000-8000-000000000004
+  - id: 20000000-0000-4000-8000-000000000005
+    display_name: mock-responses
     provider: openai
     model_name: {GW_MODEL_OPENAI}
-    provider_key: mock-responses
+    provider_key_id: 10000000-0000-4000-8000-000000000005
 api_keys:
-  - display_name: bench
-    key_env: BENCH_AISIX_KEY
+  - id: 30000000-0000-4000-8000-000000000001
+    display_name: bench
+    key_hash: 7137e16f75a1d75b6fd65930672814806cdc1a0d6e0aa38611afc996a402258b
     allowed_models: ["*"]
