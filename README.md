@@ -1,393 +1,195 @@
-# AI gateway benchmarks
+# On the Bench - AI Gateway Benchmarks
 
 [![Coverage](https://codecov.io/gh/GetBusbar/benchmarking/branch/dev/graph/badge.svg)](https://codecov.io/gh/GetBusbar/benchmarking)
 
-> **Browse the results:** [onthebench.ai](https://onthebench.ai) - sortable tables, protocol matrix, charts, methodology.
+> **Live board:** [onthebench.ai](https://onthebench.ai) - sortable tables, 6x6 protocol matrix, throughput frontiers, memory curves, methodology, and raw JSON/CSV downloads ([API docs](https://onthebench.ai/gateways/data)).
 
-A fair, reproducible benchmark for self-hostable AI gateways - **LiteLLM (Rust & Python), Bifrost,
-Portkey, Kong, Helicone, GoModel, Busbar, and whatever else you drop in.** Same box, same mock, same load,
-same cpu pin, for every gateway. One command runs it; the charts regenerate from raw results; every
-source ref is pinned in the open (container images by tag) and the built commit or image tag is
-stamped into the output.
+A fair, reproducible benchmark for self-hostable AI gateways. Every gateway runs on the same hardware class, against the same deterministic mock, under the same load generator and CPU pinning, using the same frozen measurement binaries. Every number on [onthebench.ai](https://onthebench.ai) regenerates directly from the committed JSON snapshots in [`results/snapshots/`](results/snapshots/).
 
-Chart bars are coloured by **implementation language** (a neutral property), never by rank or brand, so
-the colour can't be misread as favouring the sponsor. Every number regenerates from committed JSON. If a
-gateway can't serve the endpoint, the result says `served: false` with the evidence, instead of quietly
-dropping it. Add your gateway (or fix how we run yours) with a one-file [manifest](gateways/README.md).
+- **No silent drops:** If a gateway cannot serve an ingress/egress pairing, the snapshot records `served: false` (or a specific absence reason) with the HTTP status and response evidence.
+- **Neutral presentation:** Chart bars are coloured by implementation language, never by rank or vendor.
+- **Pinned provenance:** Container gateways pin both tag and `@sha256` digest in [`gateways/<name>/definition.json`](gateways/); source-built gateways pin exact commits in `build.sh`. The measured build ref and frozen engine commit are stamped into every snapshot.
+- **Open sponsorship:** On the Bench is built and maintained by the Busbar team, and Busbar is one of the entrants. Fairness is enforced structurally: one shared harness, zero per-gateway special-casing, full raw snapshots committed in the open. Read the code and re-run it yourself.
 
-On the Bench is built and operated by the Busbar team, and busbar is one of the entrants. It stays honest
-structurally: one shared harness with no per-gateway special-casing, every number from the committed JSON,
-fully open source. Don't take our word for it - read the code and re-run it.
+## The Field (16 Gateways, 207 Measured Cells)
 
-## Results
+Every gateway is evaluated across a **6x6 protocol matrix** (36 ingress/egress pairs across OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini `generateContent`, Cohere Chat, and Bedrock Converse). Unsupported or untestable pairs are recorded without spending a measurement run; every declared supported cell runs the full latency, throughput frontier, CPU cost, streaming, and memory suite.
 
-**Ran on:** AWS `m7g.4xlarge` Graviton3 (ARM64, 16 cores - Graviton does not hyperthread, so
-1 vCPU = 1 core), Ubuntu 24.04. The gateway under test is pinned to **4 cores** (an
-`m7g.xlarge`-class slice, the 4-vCPU class gateways commonly publish against); the **load generator
-gets 6** and the **mock gets 6**, so neither can starve the other or bottleneck the gateway. One
-dedicated box per gateway. The exact instance type, core split and arch are recorded in every
-snapshot and shown on the board.
+| Gateway | Language | Distribution | Measured Cells | Manifest |
+| :--- | :--- | :--- | ---: | :--- |
+| `agentgateway` | Rust | Container (digest-pinned) | 12 | [`gateways/agentgateway/`](gateways/agentgateway/) |
+| `aisix` | Rust | Container (digest-pinned) | 13 | [`gateways/aisix/`](gateways/aisix/) |
+| `apisix` | Other | Container (digest-pinned) | 5 | [`gateways/apisix/`](gateways/apisix/) |
+| `bifrost` | Go | Container (digest-pinned) | 34 | [`gateways/bifrost/`](gateways/bifrost/) |
+| `busbar` | Rust | Container (digest-pinned) | 36 | [`gateways/busbar/`](gateways/busbar/) |
+| `choreolabs` | Go | Source (commit-pinned) | 8 | [`gateways/choreolabs/`](gateways/choreolabs/) |
+| `gomodel` | Go | Container (digest-pinned) | 15 | [`gateways/gomodel/`](gateways/gomodel/) |
+| `helicone` | Rust | Source (commit-pinned) | 5 | [`gateways/helicone/`](gateways/helicone/) |
+| `higress` | Other | Container (digest-pinned) | 13 | [`gateways/higress/`](gateways/higress/) |
+| `kong` | Other | Container (digest-pinned) | 7 | [`gateways/kong/`](gateways/kong/) |
+| `litellm-python` | Python | Container (digest-pinned) | 26 | [`gateways/litellm-python/`](gateways/litellm-python/) |
+| `litellm-rust` | Rust | Source (commit-pinned) | 5 | [`gateways/litellm-rust/`](gateways/litellm-rust/) |
+| `one-api` | Go | Container (digest-pinned) | 5 | [`gateways/one-api/`](gateways/one-api/) |
+| `plano` | Rust | Container (digest-pinned) | 7 | [`gateways/plano/`](gateways/plano/) |
+| `portkey` | Node | Container (digest-pinned) | 11 | [`gateways/portkey/`](gateways/portkey/) |
+| `tensorzero` | Rust | Container (digest-pinned) | 5 | [`gateways/tensorzero/`](gateways/tensorzero/) |
+| **Total** | | | **207** | |
 
-**The board is at [onthebench.ai](https://onthebench.ai)** - the complete field, live, regenerated
-from the committed snapshots in [`results/snapshots/`](results/snapshots/). Every gateway that could
-not serve a pairing is marked there rather than hidden, and every absent number carries the reason it
-is absent.
+Add a gateway or update how yours is configured by opening a PR with a [`gateways/<name>/definition.json`](gateways/README.md) manifest.
 
-It ranks at any of the declared tail-latency bounds and re-sorts in front of you, which is the part a
-static page cannot do: the ranking depends on the bound you accept, and there is no single answer to
-bake in.
+## Hardware & Isolation Methodology
 
-> Numbers land as runs complete. Re-run `run-on-ec2.sh` and the board updates from the new snapshots.
+Every measurement runs on a dedicated AWS **`m7g.4xlarge`** Graviton3 instance (ARM64, 16 physical cores, no hyperthreading, Ubuntu 24.04). An `ARCH=x86` toggle also supports Intel `m7i.4xlarge`, and the architecture and instance type are stamped into every snapshot so results across architectures are never conflated.
 
-## Prerequisites
+| Core Pin | Component | Enforcement |
+| :--- | :--- | :--- |
+| **Cores `0-3`** (4 cores) | Gateway under test (`m7g.xlarge`-class slice) | Docker `--cpuset-cpus=0-3` / `taskset` |
+| **Cores `4-9`** (6 cores) | Load generator (`otb loadgen`) | `taskset` |
+| **Cores `10-15`** (6 cores) | Deterministic Rust mock (`mock/`) | `taskset` |
 
-**To run locally on your own box:**
-- **Rust** (`cargo`) - builds the mock (`mock/`, a hyper server that answers all six wire protocols; the runner checks its baseline against the frozen rig calibration), the engine (including its own `otb loadgen` load generator), plus the gateways compiled from source (LiteLLM-Rust, Helicone). Source builds also need `cmake`, `clang`, and `protobuf-compiler`.
-- **Docker** - for the container-based gateways (Bifrost, Kong, GoModel, One-API, …).
-- **Python 3** - runs the auditors and verifiers (`bench-audit.py`, `verify-*.py`). No plotting library is needed: the charts are drawn by the site in the browser (the static matplotlib pipeline was retired in 704fcf6).
-- Container gateways use official ARM64 images pinned by tag and digest. Native builds pin named release commits.
+- **Zero noisy-neighbor contention:** All traffic stays on loopback; the load generator and mock cannot starve the gateway or bottleneck it.
+- **Box qualification:** Before measuring any gateway, each fresh EC2 instance qualifies itself against the frozen rig calibration baseline. Out-of-band boxes are rejected rather than polluting the dataset.
+- **Clean teardown:** Runners terminate boxes after harvesting results and arm a maximum-lifetime shutdown backstop.
 
-Cloud runs use Python's AWS SDK, bash 4+, SSH and rsync. Install `lib/aws-sdk-requirements.txt` in a virtual environment and set `OTB_AWS_PYTHON` to that interpreter. Set `OTB_AWS_ACCOUNT_ID` explicitly and select `OTB_AWS_PROFILE`, standard SDK credentials, or an authorized workload role. No credentials belong in the repository. See [frozen rig and credential setup](rig/frozen/README.md).
+## What It Measures
 
-`run-field.py` queries current on-demand compute, gp3 and public IPv4 prices. `--placement cheapest` can distribute identical boxes across eligible regions; `--placement same-region` selects the cheapest region with enough quota for the whole field. Owned VPCs, subnets and routing are created and torn down with the run. Other workloads' networks are never adopted.
+Every served cell in the 6x6 matrix records:
+
+- **Protocol capability & translation honesty:** Each ingress/egress pair is probed against the deterministic 6-protocol mock (`mock/`). Any gateway that proxies an ingress path verbatim instead of translating is rejected by the untranslated-passthrough guard. Bedrock endpoints requiring AWS SigV4 that reply `401`/`403` to bearer probes record `"unprobed_auth"` rather than a false negative.
+- **Added latency (us):** `gateway p99 - direct-to-mock p99` at concurrency 1 against a zero-delay mock, reported in microseconds so sub-millisecond overhead stays visible.
+- **Throughput frontier (req/s):** Six monotone tail-latency bounds (**1 ms, 5 ms, 10 ms, 50 ms, 100 ms**, and **unbounded**) extracted from one concurrency sweep. Each bound reports the highest rate achieved while 99% of requests stayed under the bound with zero failed requests, alongside every raw sweep rung and the actual observed tail. Rig-side socket/descriptor limits are detected and discarded rather than blamed on the gateway.
+- **CPU cost per request (us CPU/req):** User plus system CPU time across the gateway's full process tree over a matched-concurrency load window, divided by completed requests, published alongside pinned-core utilization. Any window with request failures or major page faults withholds cost rather than publishing misleading numbers.
+- **Streaming overhead:** Against a paced SSE mock stream (role chunk, 64 content deltas at 20 ms intervals, finish + `[DONE]`):
+  - **Added TTFT (us):** First-event time minus direct-to-mock at concurrency 1.
+  - **Added inter-frame latency (us):** p50/p99 per-frame gap minus direct-to-mock.
+  - **Streams sustained:** Highest concurrency where every expected content frame arrives, no stream stalls past 10x the mock's pacing interval, and stream error rate stays under 0.1%. Gateways that buffer or cannot be streamed cleanly record an explicit `Absent` reason (such as `"untestable"` or `"rig_limited"`) instead of a bare `false`.
+- **Per-cell memory lifecycle:** Each served cell cold-starts the gateway, samples **cold idle RSS** before any traffic, runs an identical fixed load (concurrency 32 for 300 s) to measure **steady-state RSS** and trailing-60 s plateau status (or leak **growth rate in MiB/min** if not plateaued), then samples **recovered RSS** after load stops. Unreadable RSS is recorded as `null`, never fabricated as `0`.
+
+## Frozen Instrument (`ENGINE_PIN` & `rig/frozen/`)
+
+Every row on [onthebench.ai](https://onthebench.ai) is measured by the exact `otb` and `mock` binary commit pinned in [`ENGINE_PIN`](ENGINE_PIN) and archived in [`rig/frozen/`](rig/frozen/).
+
+- **Single-gateway reruns stay comparable:** Updating a gateway image digest, adding a gateway, or re-measuring one row uses the same frozen binaries without invalidating the rest of the field.
+- **Instrument changes are explicit:** `run-on-ec2.sh` refuses to launch if `engine/` or `mock/` diverges from `ENGINE_PIN`. Changing the measurement engine itself requires rebuilding the frozen rig and running a new field-wide sweep.
+
+Extract a frozen rig archive into a working directory (alongside `engine-commit` and `SHA256SUMS`) and verify it before running:
 
 ```sh
-export OTB_AWS_ACCOUNT_ID=YOUR_ACCOUNT_ID
-export OTB_AWS_PROFILE=YOUR_PROFILE
-export OTB_AWS_PYTHON=/path/to/venv/bin/python
-"$OTB_AWS_PYTHON" run-field.py --placement cheapest --state-dir /path/to/private-state --rig-dir /path/to/verified-rig
-# Later, run just one updated gateway with the same frozen rig:
-"$OTB_AWS_PYTHON" run-field.py busbar --placement same-region --state-dir /path/to/another-private-state --rig-dir /path/to/verified-rig
+python3 lib/verify_rig.py /path/to/rig "$(head -n1 ENGINE_PIN)" arm64
 ```
 
-## Run it - one command, every metric
+See [`rig/frozen/README.md`](rig/frozen/README.md) for full frozen-rig and AWS SDK credential setup details.
 
-Clone, then run one script. Everything is at the repo root, and **every gateway provisions itself**
-from the ref pinned in its own [`gateways/<name>/`](gateways/) directory - a Docker image tag in
-`definition.json`, or (for native gateways) a source commit in `build.sh`. Nothing to fetch
-by hand for any of them.
+## Running Benchmarks
+
+### Prerequisites
+
+- **Cloud runs:** Bash 4+, `ssh`, `rsync`, and a Python 3 virtual environment with [`lib/aws-sdk-requirements.txt`](lib/aws-sdk-requirements.txt) installed. Point `OTB_AWS_PYTHON` at that interpreter, set `OTB_AWS_ACCOUNT_ID` explicitly, and authenticate via `OTB_AWS_PROFILE`, standard AWS SDK environment credentials, or an authorized workload role. No credentials belong in the repo.
+- **Local / source runs:** Rust (`cargo`), Docker, Python 3, plus `cmake`, `clang`, and `protobuf-compiler` for source-built gateways (`choreolabs`, `helicone`, `litellm-rust`).
+
+### 1. Run One Box per Gateway (`run-field.py` / `run-on-ec2.sh`)
+
+`run-field.py` queries live on-demand EC2 prices, creates and tears down isolated run-owned networking, verifies STS account identity, and launches one dedicated `m7g.4xlarge` per gateway:
 
 ```sh
 git clone https://github.com/GetBusbar/benchmarking && cd benchmarking
 
-./run-on-ec2.sh                      # every gateway, one fresh box each, in parallel
-./run-on-ec2.sh litellm-rust bifrost # a subset
-./run-on-ec2.sh harvest              # pull results from boxes a dead run left behind
-./run-on-ec2.sh kill                 # terminate every box now
+export OTB_AWS_ACCOUNT_ID=YOUR_ACCOUNT_ID
+export OTB_AWS_PROFILE=YOUR_PROFILE
+export OTB_AWS_PYTHON=/path/to/venv/bin/python
+
+# Full 16-gateway field (one box per gateway)
+"$OTB_AWS_PYTHON" run-field.py --placement same-region \
+  --state-dir /path/to/private-state \
+  --rig-dir /path/to/verified-rig
+
+# Rerun one or more gateways on the same frozen instrument
+"$OTB_AWS_PYTHON" run-field.py busbar bifrost --placement same-region \
+  --state-dir /path/to/private-state \
+  --rig-dir /path/to/verified-rig
 ```
 
-The lower-level runner requires explicit SDK credentials, a verified rig, `ssh` and `rsync`. Every gateway gets its own fresh
-`m7g.4xlarge`, so no gateway inherits another's page cache or disk state, and the wall clock is
-the slowest single gateway rather than the sum of all of them.
-
-One run measures **latency, throughput, memory and cost** for every gateway on the same box. Out
-comes one snapshot per gateway in `results/snapshots/` - every rung of every sweep, every RSS sample,
-and the engine commit that measured it - which is what the board is generated from.
-
-### On a fresh cloud box (nothing to install)
-
-`run-on-ec2.sh` launches a Graviton box, installs everything, runs the full suite, pulls results
-back, and **terminates the box**. Use `run-field.py` above for credential verification and automatic network management.
+You can also invoke the lower-level launcher directly when managing your own region/network:
 
 ```sh
-./run-on-ec2.sh                     # every gateway, one-click (Graviton/arm64)
-./run-on-ec2.sh litellm-rust bifrost   # a subset
-ARCH=x86 ./run-on-ec2.sh            # the whole field on Intel instead - one flip
+BENCH_RIG_DIR=/path/to/verified-rig ./run-on-ec2.sh busbar          # one gateway
+BENCH_RIG_DIR=/path/to/verified-rig ./run-on-ec2.sh                 # all gateways
+BENCH_RIG_DIR=/path/to/verified-rig ./run-on-ec2.sh harvest         # harvest leftover boxes
+BENCH_RIG_DIR=/path/to/verified-rig ./run-on-ec2.sh kill            # terminate all boxes
 ```
 
-**Architecture is one knob.** `ARCH=arm64` (default) runs the field on Graviton (`m7g`); `ARCH=x86`
-runs the same field on Intel (`m7i`). One switch picks the instance family *and* the matching Ubuntu
-AMI; every gateway builds/pulls for that arch on its own box, and the arch is recorded in each result
-so runs from different arches never get conflated. Every gateway here runs natively on **both** -
-including Helicone and One-API, which publish x86-only images (we build Helicone from source and pin
-One-API to its arm64 tag), so nothing is quietly arm64-only or x86-only.
+### 2. Run Parallel Per-Cell (`--placement per-cell` & `OTB_CELLS`)
 
-A gateway that can't be stood up (unreachable, or needs infra a single container can't provide) is
-recorded `served: false` and shown as such - never silently dropped. To pin a different build of any
-gateway, edit `launch.image` in its own `gateways/<name>/definition.json`, or for a source-built one the
-`COMMIT` in its `build.sh` (which also reads a `<NAME>_COMMIT` override); the image tag or built commit
-is stamped into every result.
-
-### How long it takes
-
-The current suite checks **36 ingress/upstream protocol pairs** for each gateway.
-Served pairs can each run throughput searches, memory soaks, streaming checks,
-added-latency windows and CPU measurements. A single gateway can therefore take
-several hours; unsupported pairs finish much sooner. The number of supported
-pairs and search convergence matter more than build time alone.
-
-The full field runs on separate boxes in parallel, so its elapsed time follows
-the slowest gateway. A later single-gateway rerun avoids repeating the other
-entrants, but still runs that gateway's full protocol matrix on a fresh box.
-Follow the per-gateway phase logs and the completed-result list for progress;
-recorded phase durations provide evidence for future estimates.
-
-The runner terminates each box after harvesting its results and arms a separate
-maximum-lifetime shutdown as a backstop. Keep the frozen rig and calibration
-when rerunning one gateway; changing the instrument calls for a new field-wide
-experiment.
-
-## What it measures
-
-**Passthrough perf** (folded into `matrix/`) - what the system can *do* (the metrics that matter most):
-
-- **added latency (µs)** - p99 the gateway adds over the upstream at concurrency 1
-  (gateway p99 − direct-to-mock p99). Microseconds, because at this scale ms hides the story.
-- **the throughput frontier** - requests/sec at each tail latency you are willing to accept:
-  **1 ms, 5 ms, 10 ms, 50 ms, 100 ms**, plus one reading with no latency bound at all. Each is the
-  most req/s the cell carried while 99% of requests finished under that bound AND it failed none it
-  accepted. Read as: *"18,995 req/s while 99% of requests finished under 10 ms."*
-
-  This replaced a single "RPS ceiling with p99 under a chosen bar", and the reason is that a scalar
-  cannot express a tradeoff. Throughput and tail latency rise together with concurrency, so "the
-  throughput" is a POINT ON A CURVE and picking the point for the reader hides the shape. Two real
-  cells from the same board: agentgateway carries 23,630 req/s at a **1 ms** tail and gains only 7%
-  by dropping the bound entirely, while apisix nearly DOUBLES between 1 ms and 5 ms. Published as one
-  number those looked comparable; they are not the same machine.
-
-  All six readings come off ONE concurrency sweep, published in full beside them, so every reading is
-  re-derivable from the rungs rather than taken on trust. The sequence is monotone by construction:
-  relaxing a bound only adds rungs to the set the maximum is taken over.
-
-- **cost per request (µs of CPU)** - user plus system time across the gateway's whole process tree,
-  sampled as the difference across one load window and divided by the requests that window completed.
-  Measured at ONE concurrency held identical for every gateway, published beside it, because matched
-  load is impossible across a field spanning double digits to five figures of req/s.
-
-  This exists because peak throughput is a SATURATION number: once a gateway fills the cores it was
-  given, the ladder stops describing the gateway and starts describing the box, and two gateways at
-  that wall read the same however different they are. Cost per request has no such ceiling - at
-  saturation both serve the same rate by definition, and the one doing less work per request still
-  reads lower. It is also the figure that maps to money. On the current board it spans **89 µs to
-  199,333 µs per request**, a range peak throughput cannot express.
-
-  Published with it: the utilisation of the pinned cores over that same window, which is what makes a
-  peak interpretable. Near 100% the peak is the gateway's own CPU wall; well below it, something else
-  is holding it and more CPU would not help. A window with any failure publishes no cost at all (CPU
-  divided by only the successes would describe the failures, not the work), and a window on a box
-  taking major page faults has its cost flagged as a harness fault, because what was timed is the disk.
-
-The matrix's best same-dialect diagonal cell IS this passthrough measurement (the retired standalone
-`perf/` suite is gone; gen-data projects the board's headline perf from the matrix cell).
-
-**`stream/`** (opt-in: `SUITES="stream matrix" ./run-on-ec2.sh`) - what the gateway adds to a
-token stream. The mock answers `stream:true` with a valid SSE stream: a role chunk, then 64
-content deltas paced at 20 ms, then finish + `[DONE]` (Anthropic event shape on `/messages`).
-Against that fixed pace, per gateway:
-
-- **added TTFT (µs)** - time to the first SSE event through the gateway (not necessarily a content
-  token: a role chunk or other scaffolding event counts) minus direct-to-mock, at concurrency 1.
-- **added inter-frame latency (µs)** - p50/p99 of the gateway's inter-event gap over every SSE event
-  of the stream (scaffolding events included) minus the direct-to-mock gap. Both sides carry the mock's 20 ms pace and the same timer jitter, so the
-  subtraction isolates the gateway's per-frame overhead.
-- **streams sustained** - the highest concurrent stream count where every expected content frame
-  arrives, no stream stalls past 10x the mock's pacing interval, and the stream error rate stays
-  under 0.1%; plus the frames/sec carried there. A proxy that drops a frame has dropped a user's
-  token, so the sustained ceiling is the last concurrency before anything is lost. Beside it, the
-  mock's own frames/sec at the operating concurrency (derived from its declared pacing) is published
-  as `streams_sustained_mock_ceiling`, with `streams_sustained_headroom` = carried / ceiling (a ratio
-  that may exceed 1.0); nothing is flagged or withheld on it.
-
-A gateway that answers 200 but buffers the stream (never frames) is recorded with its
-`stream_served` naming the absence reason (`"untestable"`, `"rig_limited"`, and the rest of the
-`Absent` vocabulary), not with a bare `false` - this engine never writes `false` here, since that
-would assert the gateway does not stream, which no observation establishes. `false` is still
-representable in `results/stream/<gateway>.json` only so older artifacts predating this vocabulary
-still parse. The `stream_*` fields are additive; existing result files stay valid. Knobs: `STREAM_CHUNKS`,
-`STREAM_INTERVAL_MS`, `STREAM_CHUNK_BYTES`, `STALL_X`, `SWEEP`, `SWEEP_DUR`.
-
-**`xlate/`** (opt-in: `SUITES="xlate matrix" ./run-on-ec2.sh`) measures protocol translation.
-The client speaks Anthropic (POST `/v1/messages`, a Messages body, `anthropic-version` and
-`x-api-key` headers) while the upstream mock speaks OpenAI on the manifest's `GW_PATH`, so the
-gateway must translate the request out and the response back. The mock is untouched; that is the
-point. The lane repeats the c1 added-latency measurement and the sustained-RPS-@20ms sweep on the
-translation path and writes `results/xlate/<gateway>.json` (`xlate_added_latency_p99_us`, and the
-translation cell's own throughput frontier). One honest asymmetry, recorded in the JSON as
-`xlate_baseline_shape: openai`: the mock does not translate, so the direct baseline is the OpenAI
-shape straight to the mock, and the added-latency figure therefore includes the translation work,
-which is exactly what this lane exists to price. Many gateways cannot serve Anthropic ingress
-against an OpenAI upstream at all; one probe decides, and a non-2xx, a non-Anthropic body, or the
-mock's own canned `/messages` body (proof the path was proxied verbatim, not translated) is
-recorded `xlate_served: false` with the probe status and body snippet as evidence, never a crash.
-Manifests may override `GW_ANTHROPIC_PATH` (default `/v1/messages`) and add
-`GW_ANTHROPIC_AUTH_HEADER`; the load generator sends the token as both `Authorization: Bearer` and
-`x-api-key`, so most manifests need nothing.
-
-**`matrix/`** (opt-in: `GATEWAY=<name> matrix/run.sh`) is the protocol support matrix, a
-capability suite rather than a latency suite. One gateway is probed across six ingress protocol
-shapes (OpenAI chat completions, OpenAI Responses, Anthropic Messages, Gemini `generateContent`,
-Cohere v2 chat with a v1 fallback, Bedrock Converse) while the upstream mock stays fixed on the
-OpenAI shape, so every non-OpenAI cell is a translation claim: the gateway must convert the request
-out and the response back. One probe per cell decides it: the engine's probe accepts any 2xx status
-and does NOT validate the reply envelope (it does not check for `choices[0].message`, a Responses
-envelope, an Anthropic content array, `candidates[0].content` and so on), so a served cell means "the
-gateway answered 2xx on that pairing", not "the reply was a well-formed translation". The xlate passthrough guard
-generalizes to every cell: the mock answers all six protocols by path, so a gateway that proxies an
-ingress path verbatim gets a plausible 200 from the mock's canned constant; every translation cell
-rejects that canned body as untranslated passthrough. Bedrock gets one extra honesty rule: real
-Bedrock clients sign with AWS SigV4, and a gateway that answers 401/403 to the probe's bearer token
-records `"unprobed_auth"` (distinct from false) with the evidence, because the harness does not
-forge signatures and a red it did not earn would be a lie. Each cell writes
-`{served, status, verdict_note, body_snippet}` to `results/matrix/<gateway>.json`, valid JSON
-always, exit 0 always. The full grid is no longer future work: every served cell now carries its own
-added latency, its own throughput frontier, its own memory window and its own cost, measured against
-every upstream dialect - which is why busbar, the only entrant serving all 36 pairings, takes about
-ten hours while a gateway serving one takes minutes. Manifests may override `GW_MATRIX_PATH_OPENAI`,
-`GW_MATRIX_PATH_RESPONSES`, `GW_MATRIX_PATH_ANTHROPIC` (defaults to the shared
-`GW_ANTHROPIC_PATH`), `GW_MATRIX_PATH_GEMINI`, `GW_MATRIX_PATH_COHERE`, `GW_MATRIX_PATH_BEDROCK`;
-most need nothing. The same guard (rejecting an untranslated passthrough body as a false positive) is
-covered directly against the mock's own `request_shape_ok` in `mock/src/main.rs`'s test suite, gated
-in CI by the `mock-shape` job.
-
-**Memory** (folded into `matrix/`) - resident memory across a request's life (matters most at GB scale):
-
-- **idle RSS** - the MEDIAN over the cold-idle window on a freshly restarted process, sampled *before*
-  it serves any request (a warm post-sweep process would measure "recovered", not "idle").
-- **steady-state RSS** - the level the RSS settles at while the identical fixed load runs on that cell.
-  A cell whose RSS is not steady over the trailing window when the fixed load ends has no steady
-  state, and publishes its **growth rate** (MiB/min over the final window) instead: that rate IS the
-  leak rate.
-- **plateaued / time to plateau / growth rate** - whether the RSS was steady over the trailing window at
-  the END of the load, when it first read flat (recorded only; it does not end the load), and how fast
-  it was still moving. The growth rate is published whether or not the cell
-  plateaued, because any threshold admits a leak slower than itself.
-- **recovered RSS** - the RSS at the END of the recovery window after the load stops: does it release,
-  or stay pinned? A gateway that pools memory and never returns it looks bounded on a boot-time
-  `docker stats` but stays pinned at peak under sustained load. (`post_load_rss_mib` is a back-compat
-  alias of this field.)
-
-## Methodology - the choices, explained
-
-**Machine.** `m7g.4xlarge` - 16 real Graviton3 cores (Graviton doesn't hyperthread: 1 vCPU = 1
-core). The **gateway under test is pinned to 4 cores** (= an `m7g.xlarge`, the 4-vCPU class gateways
-commonly publish against); the **load generator gets 6** and the **mock gets 6**, each isolated on
-its own cores. That is stricter than a co-located 4-vCPU run where the load tool steals cycles from
-the gateway - here the gateway gets a clean 4 cores and neither the harness nor the upstream can
-bottleneck it. The pinning is enforced with `--cpuset-cpus` (containers) and `taskset` (native), and
-verified: a container inspects as `CpusetCpus: 0-3` with a matching host affinity. All loopback; no
-network noise.
-
-**The mock.** A deterministic Rust server (`mock/`) that answers all six wire protocols by path and
-holds hundreds of thousands of concurrent requests so it's never the limit. One knob: `MOCK_TTFT_MS`,
-a per-request delay simulating the model doing work.
-
-**Latency - instant mock.** Added latency is `gateway p99 − direct-to-mock p99` at concurrency 1
-against a **zero-delay** mock. Zero base keeps the overhead a clean microsecond delta; a 20 ms base
-would just add noise to a sub-millisecond number.
-
-**Throughput - a frontier, not a number.** A single throughput figure invites "you picked the
-flattering metric", and it deserved the accusation: whichever tail latency you allow decides the
-answer, and any one choice is arbitrary. So every cell reports its rate at **six declared bounds**
-(1/5/10/50/100 ms and unbounded) off one sweep, and the reader ranks at whichever bound matters to
-them. Nothing is suppressed and nothing is chosen on the reader's behalf.
-
-This replaced two scalars that were the same sweep summarised twice under a chosen ceiling - and
-which could **invert against each other**, because two different algorithms read one set of windows:
-the "maximum" came out BELOW the "sustained" figure on real cells (aisix 16,232 vs 16,610; bifrost
-5,113 vs 5,174). A maximum another reading of the same windows beats is not a maximum. Six maxima
-over sets that only grow makes that unrepresentable rather than merely policed.
-
-Each reading carries its own evidence: the concurrency it was observed at, the tail it **actually**
-produced (never the bound - 4 ms under a 100 ms bound is a different finding from 99 ms), and the
-concurrency above it that stopped qualifying. When nothing above it was probed at all, the rate is a
-**floor** and says so, rather than being discarded for failing to prove maximality.
-
-A rig limit is never charged to the gateway: connections **this host** could not open (ephemeral
-ports or descriptors exhausted) are counted separately and the window is discarded unmeasured, so our
-own port range can never be published as
-the gateway's ceiling.
-
-**Memory.** A **per-cell memory window**, not a synthetic burst (the old standalone 150 KB x 1500c
-suite is deleted - it mislabelled itself as 6x6 provenance). **Every served cell gets its own window**
-and no cell is selected: the gateway is **cold-started for that cell**, its **cold idle RSS** is sampled
-before it serves a single request, then the **identical fixed load** (same concurrency and payload for
-every gateway and every cell, c=32) runs for a **fixed `MEMORY_LOAD_S` (300 s) on every cell**, and RSS
-is sampled through a recovery window after the load stops. The **plateau verdict is taken at the end**
-of that load, over the trailing 60 s (drift and range both under their thresholds); the first flat
-trailing minute is only recorded, as `time_to_plateau_s`, and never shortens the load - a load whose
-length depended on how settled a gateway looked would ask different gateways different questions. Not
-plateaued at the end is a **published result** (`plateaued: false` plus the growth rate), not an error.
-One process lifecycle per cell, so the idle -> steady -> recovered arc is a real curve. The idle,
-load, recovery and plateau windows and the load concurrency are engine constants (not environment
-tunables); the protocol string and the window lengths travel in the result, so every published label
-renders the durations the run actually used. Any RSS the sampler cannot obtain is **null, never a fabricated 0**, and a rig that
-cannot read RSS at all withholds the plateau verdict as **null** rather than asserting `false`.
-
-## Website publishing
-
-The website and engine share this repository. `site/gen-data.mjs` projects the measured
-snapshots; `site/build.mjs` validates that bundle and renders the existing dashboard into
-complete HTML with the same renderer the browser uses. It also publishes gateway evidence,
-Markdown, CSV, JSON, schemas, a sitemap, and immutable raw runs. No benchmark rerun is needed
-for a website-only change. The API documentation is at `/gateways/data`.
+A single gateway serving all 36 cells takes several hours sequentially on one box. Per-cell mode gives every measured cell its own fresh `m7g.4xlarge` box, schedules batches within your regional EC2 vCPU quota (`L-1216C47A`), and merges each gateway's pieces back into a single snapshot via [`lib/merge_cells.py`](lib/merge_cells.py). See [`docs/per-cell-boxes.md`](docs/per-cell-boxes.md) for full methodology and disclosure notes.
 
 ```sh
+# Dry-run the per-cell batch schedule and estimated cost without calling AWS
+python3 run-field.py --placement per-cell --dry-run --quota-vcpus 1024 --hour-usd 0.68
+
+# Run all 207 measured cells across 16 gateways in quota-sized batches
+"$OTB_AWS_PYTHON" run-field.py --placement per-cell \
+  --state-dir /path/to/private-state \
+  --rig-dir /path/to/verified-rig
+
+# Test a candidate container image on selected cells (writes to results/candidates/, never results/snapshots/)
+"$OTB_AWS_PYTHON" run-field.py busbar --placement per-cell \
+  --cells "openai>openai,anthropic>openai" \
+  --candidate-image getbusbar/busbar:latest \
+  --state-dir /path/to/private-state \
+  --rig-dir /path/to/verified-rig
+```
+
+To run one cell directly on a standalone worker and merge afterward:
+
+```sh
+BENCH_RIG_DIR=/path/to/verified-rig \
+OTB_CELLS="openai>openai" \
+  ./run-on-ec2.sh busbar
+
+python3 lib/merge_cells.py results/snapshots/result_busbar_*.json -o results/snapshots/result_busbar_merged.json
+```
+
+### 3. Parallel Orchestrator & Fast-Boot Environment Knobs
+
+When fanning out concurrent workers (for example from a CI matrix or parallel batch runner) in the same AWS account and region, `run-on-ec2.sh` and `run-field.py` accept these optional environment overrides:
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `BENCH_KEY_NAME` | `gateway-bench-key` | Per-worker EC2 SSH keypair name so parallel boxes never overwrite each other's keypair. Allowed chars: `A-Za-z0-9._-`. |
+| `BENCH_AMI_ID` | Canonical Ubuntu 24.04 SSM AMI | Pin a custom AMI ID (for example a pre-baked ARM64 AMI with Docker and build dependencies preinstalled). |
+| `BENCH_PREBAKED_AMI` | `0` | Set to `1` alongside `BENCH_AMI_ID` to skip `apt` / Docker bootstrap on boot (fails closed if required tools are missing). |
+| `BENCH_VPC_ID` / `BENCH_SUBNET_ID` | Run-owned VPC per invocation | Place concurrent workers into a pre-created shared VPC and subnet instead of allocating a VPC per box. |
+| `OTB_CELLS` | Unset (all declared cells) | Comma-separated `ingress>egress` cells to execute on this box (e.g. `openai>openai`). |
+| `ARCH` | `arm64` | Target architecture: `arm64` (`m7g.4xlarge`) or `x86` (`m7i.4xlarge`). |
+
+## Website, Data & Local Verification
+
+The website at [onthebench.ai](https://onthebench.ai) is generated directly from this repository (`site/gen-data.mjs` projects committed snapshots; `site/build.mjs` validates the bundle and renders static HTML, Markdown, CSV, JSON, schemas, and immutable raw runs). No benchmark rerun is needed for website-only changes.
+
+```sh
+# Build, verify, and preview the website locally
 npm ci --prefix site --ignore-scripts
-node site/build.mjs "$PWD" /path/to/empty/build-directory
-OTB_TEST_ARTIFACT=/path/to/empty/build-directory node --test site/publishing.test.mjs
-node site/serve.mjs /path/to/empty/build-directory
+node site/build.mjs "$PWD" /tmp/otb-site
+OTB_TEST_ARTIFACT=/tmp/otb-site node --test site/publishing.test.mjs
+node site/serve.mjs /tmp/otb-site
+
+# Run Python harness and auditor tests
+for t in \
+  bench-audit_test.py \
+  bench-cost_test.py \
+  bench-dashboard_test.py \
+  bench-dashboard_coverage_test.py \
+  verify_tools_test.py \
+  lib/ci_parallel_test.py \
+  lib/merge_cells_test.py \
+  lib/per_cell_test.py; do
+  python3 "$t"
+done
 ```
 
-Production is built from `main`, including its committed results and full Git history.
-The `deploy-website` GitHub workflow publishes it on every push to `main` that changes results,
-gateways or the site, nightly (which also refreshes the GitHub star counts), and on demand. It
-checks out `main`, runs the checks, and invokes `site/publish.mjs`. The publisher deploys a Worker with static assets
-on `onthebench.ai/*`; it does not deploy a JavaScript-only Pages shell. The existing analytics
-relay routes remain separate. `site/wrangler.jsonc` declares the route and the `PUBLICATIONS`
-KV namespace, which retains immutable dataset versions across deployments. Exact raw run
-versions are recovered from Git history and addressed by SHA-256.
+## Contributing & Licenses
 
-For an explicit release, `OTB_BUILD_ROOT=/path/to/scratch node site/publish.mjs` runs the same
-build and targeted HTTP checks before deploying with Wrangler's configured credentials.
-Use `--dry-run` to build and bundle without publishing. The token needs Workers Scripts,
-Workers Routes and Workers KV write permissions for the declared account and zone.
-The `verify` workflow runs the full site suites against the generated artifact, validates every
-gateway with the frozen engine and runs the auditors on every push and pull request; local
-verification should use the targeted publishing tests and the actual generated artifact. The
-engine itself is built and tested only on request, by the `verify-engine` workflow at an exact
-commit. Production promotion still follows
-the repository's protected-branch approval policy.
-
-Default comparison pages and their JSON are also built ahead of time. Arbitrary dashboard
-query combinations use the shared renderer at request time and can exceed Workers Free's
-CPU allowance; production should use Workers Paid for reliable dynamic requests. The
-Cloudflare zone must permit automated clients (including Browser Integrity Check settings).
-Deploy authorization alone does not grant permission to edit those zone settings. A release
-must check both ordinary crawler user agents and a default HTTP-library client against the
-live domain. A descriptive user agent can work even when a default library user agent is
-blocked before the Worker executes.
-`site/publish.mjs` runs `site/check-live.mjs` after deployment and reports a failed release
-check if the CDN blocks an agent or changes the raw evidence bytes. This is a post-deployment
-check: an error does not mean that the previous deployment remains active.
-
-## Add a gateway
-
-Drop a directory under [`gateways/`](gateways/) with a `definition.json` manifest. The runners are
-gateway-agnostic; there is nothing else to edit. See [`gateways/README.md`](gateways/README.md).
-
-## Honesty notes (the receipts)
-
-- **Source refs are config, not defaults buried in a script.** Each gateway's ref is pinned in its
-  own directory, next to its disclosure of what it deviates from and why: a container image tag in
-  `definition.json` (tag only, not a digest), or a source commit in `build.sh` (overridable from the
-  environment). The image tag, or the *actual* commit built, is written into each result's `build`
-  field. "You used an old branch" is answerable by pointing at the manifest and the recorded build.
-- **Each gateway is launched the only way it actually serves the endpoint.** For example,
-  LiteLLM-Rust's `/v1/messages` route only serves the `azure_ai` provider *and* only serves at all
-  under its `python-config` reader (the lean env config returns `400`) - verified against its own
-  source. We launch it that way and record what it costs, rather than quoting an idle number from a
-  config that doesn't serve. The reasoning is in
-  [`gateways/litellm-rust/definition.json`](gateways/litellm-rust/definition.json) (`matrix_note`) and
-  [`gateways/litellm-rust/why`](gateways/litellm-rust/why).
-- **The mock is deterministic and dumb** - it answers any path with a fixed small body (OpenAI shape,
-  or Anthropic shape for `/messages`), so the number is the *gateway's* cost, not the upstream's.
-- **The chart colors by language, not by name or rank.** Every bar takes its gateway's
-  implementation-language colour, the same palette every other surface uses, so no colour marks a
-  winner and none marks the sponsor; order and length carry the measurement.
-
-## Why this exists
-
-Published gateway numbers are often hard to reproduce - the hardware isn't disclosed, the config may
-not actually serve the endpoint, and the chart can't be regenerated from raw data. This repo is built
-to be the opposite: disclosed hardware, configs that serve (or are recorded as not serving), and every
-number regenerating from committed JSON. Clone it, run it, and check the work - including ours.
+- **Add or fix a gateway:** See [`gateways/README.md`](gateways/README.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
+- **Security disclosures:** See [`SECURITY.md`](SECURITY.md).
+- **Code license:** [`LICENSE`](LICENSE) (Apache 2.0).
+- **Benchmark dataset license:** [`DATA-LICENSE.md`](DATA-LICENSE.md).
