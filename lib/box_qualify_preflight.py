@@ -5,8 +5,9 @@ Runs BEFORE any gateway prefetch, container pull, or benchmark sweep so a noisy
 AWS instance fails fast in ~3 minutes instead of burning a full 16+ minute
 gateway run. Uses the exact same direct mock loadgen command that calibrated
 results/calibrations/2026-11-10-d240badd-arm64.json (3 x 8s windows at c=32)
-and applies a two-sided +-band_pct gate (default +-8%) against the median of
-the 3 window readings.
+and applies a one-sided degradation floor (>= -band_pct, matching
+engine/src/qualify.rs), a generous upper sanity bound (+30%), and an
+intra-window spread guard (<= 15%) against the median of the 3 window readings.
 """
 import argparse
 import json
@@ -21,6 +22,8 @@ DEFAULT_CONCURRENCY = 32
 DEFAULT_DURATION_S = 8
 DEFAULT_WINDOWS = 3
 DEFAULT_BAND_PCT = 8.0
+DEFAULT_UPPER_SANITY_PCT = 30.0
+DEFAULT_MAX_SPREAD_PCT = 15.0
 DEFAULT_PATH = '/v1/chat/completions'
 BQ_RC_REPLACE = 75
 
@@ -60,7 +63,8 @@ def parse_loadgen_line(output):
 
 
 def evaluate_windows(observations, baseline_rps, band_pct=DEFAULT_BAND_PCT,
-                     concurrency=DEFAULT_CONCURRENCY, duration_s=DEFAULT_DURATION_S):
+                     concurrency=DEFAULT_CONCURRENCY, duration_s=DEFAULT_DURATION_S,
+                     upper_sanity_pct=DEFAULT_UPPER_SANITY_PCT, max_spread_pct=DEFAULT_MAX_SPREAD_PCT):
     """Evaluate a sequence of qualification window observations using their median."""
     if not isinstance(band_pct, (int, float)) or isinstance(band_pct, bool) or not math.isfinite(band_pct) or not (0.0 < band_pct <= 20.0):
         raise ValueError(f'band_pct must be in (0, 20], got {band_pct!r}')
@@ -112,12 +116,15 @@ def evaluate_windows(observations, baseline_rps, band_pct=DEFAULT_BAND_PCT,
     verdict = {
         'outcome': 'fail',
         'band_pct': float(band_pct),
-        'band_mode': 'two_sided',
+        'band_mode': 'one_sided_floor',
+        'upper_sanity_pct': float(upper_sanity_pct),
+        'max_spread_pct': float(max_spread_pct),
         'method': f'median_of_{window_count}',
         'concurrency': int(concurrency),
         'duration_seconds': int(duration_s),
         'window_count': window_count,
         'windows_rps': windows_rps,
+        'window_spread_pct': None,
         'observed_rps': None,
         'observed_absent_reason': None,
         'observed_absent_detail': None,
@@ -135,6 +142,16 @@ def evaluate_windows(observations, baseline_rps, band_pct=DEFAULT_BAND_PCT,
 
     median_rps = float(statistics.median(clean_rpss))
     verdict['observed_rps'] = median_rps
+    spread_pct = ((max(clean_rpss) - min(clean_rpss)) / median_rps * 100.0) if len(clean_rpss) > 1 else 0.0
+    verdict['window_spread_pct'] = round(spread_pct, 4)
+
+    if spread_pct > float(max_spread_pct) + 1e-9:
+        verdict['outcome'] = 'fail'
+        verdict['observed_absent_reason'] = 'unstable_windows'
+        verdict['observed_absent_detail'] = f'window spread {spread_pct:.2f}% exceeds {max_spread_pct:g}% ceiling'
+        if base is not None:
+            verdict['drift_pct'] = (median_rps - base) / base * 100.0
+        return verdict
 
     if base is None:
         verdict['outcome'] = 'seed'
@@ -143,7 +160,7 @@ def evaluate_windows(observations, baseline_rps, band_pct=DEFAULT_BAND_PCT,
 
     drift_pct = (median_rps - base) / base * 100.0
     verdict['drift_pct'] = drift_pct
-    if abs(drift_pct) <= float(band_pct) + 1e-9:
+    if -(float(band_pct) + 1e-9) <= drift_pct <= float(upper_sanity_pct) + 1e-9:
         verdict['outcome'] = 'pass'
     else:
         verdict['outcome'] = 'fail'
@@ -214,8 +231,9 @@ def run_preflight(otb_bin, mock_addr, path=DEFAULT_PATH, concurrency=DEFAULT_CON
     if verdict['outcome'] == 'pass':
         print(
             f"[qualify] PASS: {verdict['method']} observed={verdict['observed_rps']:.0f} rps "
-            f"(windows=[{win_str}]) vs baseline={verdict['baseline_rps']:.0f} rps "
-            f"(drift={verdict['drift_pct']:+.2f}%, band=+-{verdict['band_pct']:g}%)",
+            f"(windows=[{win_str}], spread={verdict.get('window_spread_pct', 0.0):.2f}%) "
+            f"vs baseline={verdict['baseline_rps']:.0f} rps "
+            f"(drift={verdict['drift_pct']:+.2f}%, floor=-{verdict['band_pct']:g}%, upper=+{verdict.get('upper_sanity_pct', DEFAULT_UPPER_SANITY_PCT):g}%)",
             flush=True,
         )
         return 0, verdict
@@ -246,12 +264,15 @@ def build_stamped_box_qualify(existing, verdict):
     stamped = {
         'outcome': verdict['outcome'],
         'band_pct': verdict['band_pct'],
-        'band_mode': verdict.get('band_mode', 'two_sided'),
+        'band_mode': verdict.get('band_mode', 'one_sided_floor'),
+        'upper_sanity_pct': verdict.get('upper_sanity_pct', DEFAULT_UPPER_SANITY_PCT),
+        'max_spread_pct': verdict.get('max_spread_pct', DEFAULT_MAX_SPREAD_PCT),
         'method': verdict.get('method', f"median_of_{verdict.get('window_count', DEFAULT_WINDOWS)}"),
         'concurrency': verdict.get('concurrency', DEFAULT_CONCURRENCY),
         'duration_seconds': verdict.get('duration_seconds', DEFAULT_DURATION_S),
         'window_count': verdict.get('window_count', len(verdict.get('windows_rps') or ())),
         'windows_rps': verdict.get('windows_rps'),
+        'window_spread_pct': verdict.get('window_spread_pct'),
         'observed_rps': verdict.get('observed_rps'),
         'observed_absent_reason': verdict.get('observed_absent_reason'),
         'observed_absent_detail': verdict.get('observed_absent_detail'),

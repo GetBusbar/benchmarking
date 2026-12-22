@@ -84,11 +84,11 @@ class Band(unittest.TestCase):
             observed = baseline * (1.0 + drift / 100.0)
         return {'rig': {'box_qualify': {'outcome': outcome, 'drift_pct': drift, 'observed_rps': observed, 'baseline_rps': baseline}}}
 
-    def test_two_sided_band(self):
+    def test_one_sided_floor_with_upper_sanity(self):
         self.assertIsNone(box_band.check(self.snap(-7.9), 8))
-        self.assertIsNone(box_band.check(self.snap(+7.9), 8))
+        self.assertIsNone(box_band.check(self.snap(+11.33), 8))
         self.assertIn('outside', box_band.check(self.snap(-9.58), 8))
-        self.assertIn('outside', box_band.check(self.snap(+11.33), 8))
+        self.assertIn('outside', box_band.check(self.snap(+35.0), 8))
 
     def test_absent_reading_or_engine_fail_is_refused(self):
         self.assertIn('no drift', box_band.check(self.snap(None, 'seed'), 8))

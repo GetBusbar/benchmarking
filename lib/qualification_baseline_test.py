@@ -1,5 +1,6 @@
-import unittest
-from qualification_baseline import median_for
+import hashlib, json, tempfile, unittest
+from pathlib import Path
+from qualification_baseline import calibration_file, median_for
 
 class BaselineTests(unittest.TestCase):
     def record(self,engine='new',mock='mock',rate=100,outcome='pass'):
@@ -10,4 +11,16 @@ class BaselineTests(unittest.TestCase):
         self.assertIsNone(median_for(rows,'unknown','mock'))
     def test_absence_is_not_zero_or_a_valid_reference(self):
         self.assertIsNone(median_for([self.record(rate=None),self.record(rate=True),self.record(rate=0)],'new','mock'))
+    def test_calibration_file_prefers_newest_matching_calibration(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'results' / 'calibrations').mkdir(parents=True)
+            rig = root / 'rig'; rig.mkdir()
+            (rig / 'mock-arm64').write_bytes(b'm'); (rig / 'otb-arm64').write_bytes(b'o')
+            msha = hashlib.sha256(b'm').hexdigest(); osha = hashlib.sha256(b'o').hexdigest()
+            base = {'engine_commit': 'eng1', 'mock_sha256': msha, 'load_generator_sha256': osha, 'instance_type': 'm7g.4xlarge'}
+            (root / 'results' / 'calibrations' / '2026-11-10-eng1-arm64.json').write_text(json.dumps({**base, 'observations': [{'rps': 96199, 'fail': 0}]}))
+            (root / 'results' / 'calibrations' / '2026-12-22-eng1-arm64.json').write_text(json.dumps({**base, 'observations': [{'rps': 105000, 'fail': 0}]}))
+            picked = calibration_file(root, rig, 'eng1', 'arm64', 'm7g.4xlarge')
+            self.assertEqual(picked.name, '2026-12-22-eng1-arm64.json')
 if __name__=='__main__':unittest.main()

@@ -24,6 +24,43 @@ def parse_options(args):
     return options
 
 
+def _parse_market_options(raw):
+    """Parse --instance-market-options (JSON or AWS CLI shorthand for EC2 Spot)."""
+    text = raw.strip()
+    if text.startswith('{'):
+        val = json.loads(text)
+        if not isinstance(val, dict):
+            raise ValueError('invalid instance-market-options')
+        return val
+    # Shorthand form: MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}
+    out = {}
+    spot_match = re.search(r'SpotOptions=\{([^}]*)\}', text)
+    rest = text
+    if spot_match:
+        spot_opts = {}
+        for pair in spot_match.group(1).split(','):
+            pair = pair.strip()
+            if not pair:
+                continue
+            k, sep, v = pair.partition('=')
+            if not sep or not k.strip() or not v.strip():
+                raise ValueError('invalid SpotOptions entry')
+            spot_opts[k.strip()] = v.strip()
+        out['SpotOptions'] = spot_opts
+        rest = (text[:spot_match.start()] + text[spot_match.end():]).strip(',')
+    for pair in rest.split(','):
+        pair = pair.strip()
+        if not pair:
+            continue
+        k, sep, v = pair.partition('=')
+        if not sep or not k.strip() or not v.strip():
+            raise ValueError('invalid instance-market-options entry')
+        out[k.strip()] = v.strip()
+    if not out:
+        raise ValueError('empty instance-market-options')
+    return out
+
+
 def request(operation, options):
     """Translate only the small vocabulary used by run-on-ec2.sh."""
     mapping = {'instance-id': 'InstanceId', 'instance-ids': 'InstanceIds', 'image-id': 'ImageId', 'instance-type': 'InstanceType',
@@ -51,6 +88,10 @@ def request(operation, options):
             if len(values) != 1:
                 raise ValueError(f'{key} requires one JSON array')
             result[{'tag-specifications': 'TagSpecifications', 'block-device-mappings': 'BlockDeviceMappings'}[key]] = json.loads(values[0])
+        elif key == 'instance-market-options':
+            if len(values) != 1:
+                raise ValueError('instance-market-options requires one value')
+            result['InstanceMarketOptions'] = _parse_market_options(values[0])
         elif key == 'latest':
             if values: raise ValueError('latest takes no value')
             result['Latest'] = True

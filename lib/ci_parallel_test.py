@@ -60,6 +60,25 @@ class CiParallelSupportTests(unittest.TestCase):
         self.assertEqual(off.stdout, '0')
         self.assertEqual(on.stdout, '2')
 
+    def test_aws_sdk_parses_instance_market_options_spot(self):
+        import aws_sdk
+        opts = aws_sdk.parse_options([
+            '--image-id', 'ami-123',
+            '--instance-type', 'm7g.4xlarge',
+            '--instance-market-options', 'MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}',
+        ])
+        params = aws_sdk.request('run-instances', opts)
+        self.assertEqual(params['InstanceMarketOptions'], {
+            'MarketType': 'spot',
+            'SpotOptions': {'SpotInstanceType': 'one-time', 'InstanceInterruptionBehavior': 'terminate'},
+        })
+        opts_json = aws_sdk.parse_options([
+            '--image-id', 'ami-123',
+            '--instance-market-options', '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time"}}',
+        ])
+        params_json = aws_sdk.request('run-instances', opts_json)
+        self.assertEqual(params_json['InstanceMarketOptions']['MarketType'], 'spot')
+
     def test_run_field_launch_region_honors_bench_ami_id(self):
         rf = load_run_field()
         ec2 = mock.Mock()

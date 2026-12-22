@@ -24,7 +24,7 @@ def calibration_file(root, rig_dir, engine, arch, instance_type):
     arch={"aarch64":"arm64","graviton":"arm64","x86":"amd64","x86_64":"amd64"}.get(arch,arch)
     mock=hashlib.sha256((rig_dir/f'mock-{arch}').read_bytes()).hexdigest()
     loadgen=hashlib.sha256((rig_dir/f'otb-{arch}').read_bytes()).hexdigest()
-    for path in sorted((root/'results/calibrations').glob('*.json')):
+    for path in sorted((root/'results/calibrations').glob('*.json'), reverse=True):
         c=json.loads(path.read_text())
         if (c.get('engine_commit'),c.get('mock_sha256'),c.get('load_generator_sha256'),c.get('instance_type')) == (engine,mock,loadgen,instance_type):return path
     return None

@@ -64,6 +64,10 @@ export function projectMeasurements(gateway, archivesByFile) {
       const raw = archive?.snapshot;
       const rawCell = raw?.matrix?.upstreams?.[egress]?.cells?.[ingress];
       const rig = raw?.rig ?? null;
+      const cellKey = `${ingress}>${egress}`;
+      const isPerCell = Array.isArray(raw?.cell_runs) && raw.cell_runs.length > 0;
+      const cellRun = isPerCell ? raw.cell_runs.find(cr => Array.isArray(cr?.cells) && cr.cells.includes(cellKey)) : null;
+      const boxQualify = cellRun?.rig?.box_qualify ?? rig?.box_qualify ?? null;
       const measuredAt = cell.__run?.measured_at ?? matrix.measured_at ?? null;
       const metrics = {};
       for (const section of ["perf", "stream", "memory"]) {
@@ -91,7 +95,8 @@ export function projectMeasurements(gateway, archivesByFile) {
           harness_dirty: rig?.engine?.dirty ?? null,
           mock_sha256: rig?.mock?.sha256 ?? null,
           load_generator_sha256: rig?.ugen?.sha256 ?? null,
-          qualification: rig?.box_qualify ?? null,
+          placement_mode: raw ? (isPerCell ? "per-cell" : "per-gateway") : null,
+          qualification: boxQualify,
           // Definitions are recorded by the engine; do not invent absent knobs.
           definitions: raw?.definitions ?? {},
           sweep_duration_s: raw?.matrix?.sweep_dur ?? null,
@@ -161,6 +166,9 @@ export function compareMeasurements(measurements, query) {
   // Streaming has no single universal concurrency. Until the public record
   // establishes its metric-specific workload, leave the raw readings available.
   if (x?.section === "stream") c.reasons.push("stream_workload_equivalence_not_established");
+  if (left.test.placement_mode && right.test.placement_mode && left.test.placement_mode !== right.test.placement_mode) {
+    c.warnings.push(`Measurements used different placement modes (${left.test.placement_mode} vs ${right.test.placement_mode}).`);
+  }
   if (left.measured_at !== right.measured_at) c.warnings.push("Measurements were made at different times on independently provisioned machines.");
   c.status = c.reasons.some(r => r.startsWith("different_") || r.endsWith("not_served")) ? "incomparable" : c.reasons.length ? "insufficient_evidence" : "comparable";
   if (c.status === "comparable" && x.value > 0 && y.value >= 0) result.results.gateway_b_over_a = y.value / x.value;
