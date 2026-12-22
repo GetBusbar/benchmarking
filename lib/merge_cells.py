@@ -39,7 +39,10 @@ MATRIX_DERIVED = {'served', 'upstreams'}
 # Upstream column fields: `served` is the OR over its cells; everything else is gateway-level.
 UPSTREAM_DERIVED = {'served', 'cells'}
 # rig fields that belong to one box's own observation.
-QUALIFY_PER_BOX = {'observed_rps', 'drift_pct', 'observed_absent_reason', 'observed_absent_detail', 'attempts'}
+QUALIFY_PER_BOX = {
+    'observed_rps', 'drift_pct', 'observed_absent_reason', 'observed_absent_detail',
+    'attempts', 'windows_rps', 'observations', 'engine_single_window',
+}
 
 METHOD_NOTE = ('Per-cell placement: every measured cell ran on its own fresh box, each qualified against '
                'the same control calibration. Box-to-box variance enters comparisons between cells of '
