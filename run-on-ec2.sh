@@ -790,8 +790,14 @@ if [[ ! -s "$KEYFILE" || -z "$_aws_keyid" || "$_aws_keyid" == "None" || "$_local
   bench-aws ec2 describe-key-pairs --key-names "$KEYNAME" --query 'KeyPairs[0].KeyPairId' --output text > "$KEYID_FILE" 2>/dev/null \
     || echo "WARNING: could not record the key pair id in $KEYID_FILE - the next run will rebuild the pair" >&2
 fi
-# Each invocation owns its security group and its sole SSH /32. Reusing a group
-# accumulates old caller addresses and makes revocation race with concurrent runs.
+# Reuse a caller-supplied tagged security group when BENCH_SG_ID is set (avoids per-cell SG
+# create/authorize/delete churn in parallel CI suites); otherwise create one run-local SG.
+if [ -n "${BENCH_SG_ID:-}" ]; then
+  case "$BENCH_SG_ID" in
+    sg-[0-9a-f]*) SG="$BENCH_SG_ID" ;;
+    *) echo "REFUSING: invalid BENCH_SG_ID=$BENCH_SG_ID" >&2; exit 1 ;;
+  esac
+else
 SG=$(OTB_BENCH_RUN_ID="$RUN_ID" bench-aws ec2 create-security-group --group-name "$SGNAME" --description "gateway bench run-local SSH" ${BENCH_VPC_ID:+--vpc-id "$BENCH_VPC_ID"} --query GroupId --output text) || exit 1
 [[ "$SG" == sg-* ]] || { echo "FATAL: create-security-group returned no group id" >&2; exit 1; }
 CREATED_SG=1
@@ -817,6 +823,7 @@ _sg_err=$(bench-aws ec2 authorize-security-group-ingress --group-id "$SG" --prot
             echo "       (SG rule cap reached, or malformed CIDR - refusing to launch boxes into an SG the current IP cannot reach)" >&2
             exit 1 ;;
        esac; }
+fi
 
 
 AMI="${BENCH_AMI_ID:-}"
@@ -1082,8 +1089,13 @@ bench_gateway_once() {
   # therefore bleed cost for at most BENCH_MAX_MIN, never indefinitely. It is also the ONLY ceiling the
   # run has - the engine caps nothing - so it must sit ABOVE the slowest grid the field measures, never
   # at it. See the BENCH_MAX_MIN block at the top of this file for the run it killed when it did not.
+  local _spot_args=()
+  if [ "${BENCH_SPOT:-0}" = 1 ]; then
+    _spot_args=(--instance-market-options 'MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}')
+  fi
   iid=$(bench-aws ec2 run-instances --image-id "$AMI" --instance-type "$ITYPE" --key-name "$KEYNAME" \
     --security-group-ids "$SG" ${BENCH_SUBNET_ID:+--subnet-id "$BENCH_SUBNET_ID"} \
+    "${_spot_args[@]}" \
     --instance-initiated-shutdown-behavior terminate \
     --user-data "$(printf '#!/bin/bash\nshutdown -h +%s\n' "$BENCH_MAX_MIN")" \
     --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":200,"VolumeType":"gp3","DeleteOnTermination":true}}]' \
