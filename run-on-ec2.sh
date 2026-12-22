@@ -790,8 +790,14 @@ if [[ ! -s "$KEYFILE" || -z "$_aws_keyid" || "$_aws_keyid" == "None" || "$_local
   bench-aws ec2 describe-key-pairs --key-names "$KEYNAME" --query 'KeyPairs[0].KeyPairId' --output text > "$KEYID_FILE" 2>/dev/null \
     || echo "WARNING: could not record the key pair id in $KEYID_FILE - the next run will rebuild the pair" >&2
 fi
-# Each invocation owns its security group and its sole SSH /32. Reusing a group
-# accumulates old caller addresses and makes revocation race with concurrent runs.
+# Reuse a caller-supplied tagged security group when BENCH_SG_ID is set (avoids per-cell SG
+# create/authorize/delete churn in parallel CI suites); otherwise create one run-local SG.
+if [ -n "${BENCH_SG_ID:-}" ]; then
+  case "$BENCH_SG_ID" in
+    sg-[0-9a-f]*) SG="$BENCH_SG_ID" ;;
+    *) echo "REFUSING: invalid BENCH_SG_ID=$BENCH_SG_ID" >&2; exit 1 ;;
+  esac
+else
 SG=$(OTB_BENCH_RUN_ID="$RUN_ID" bench-aws ec2 create-security-group --group-name "$SGNAME" --description "gateway bench run-local SSH" ${BENCH_VPC_ID:+--vpc-id "$BENCH_VPC_ID"} --query GroupId --output text) || exit 1
 [[ "$SG" == sg-* ]] || { echo "FATAL: create-security-group returned no group id" >&2; exit 1; }
 CREATED_SG=1
@@ -817,6 +823,7 @@ _sg_err=$(bench-aws ec2 authorize-security-group-ingress --group-id "$SG" --prot
             echo "       (SG rule cap reached, or malformed CIDR - refusing to launch boxes into an SG the current IP cannot reach)" >&2
             exit 1 ;;
        esac; }
+fi
 
 
 AMI="${BENCH_AMI_ID:-}"

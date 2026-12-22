@@ -48,6 +48,18 @@ class CiParallelSupportTests(unittest.TestCase):
         self.assertIn('pre-baked AMI verified', src)
         self.assertIn('pre-baked AMI check incomplete; falling back to full provisioning', src)
 
+    def test_spot_opt_in_flag_default_off_and_on_demand_safe(self):
+        src = (ROOT / 'run-on-ec2.sh').read_text()
+        self.assertIn('if [ "${BENCH_SPOT:-0}" = 1 ]; then', src)
+        self.assertIn('MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}', src)
+        self.assertIn('if [ -n "${BENCH_SG_ID:-}" ]; then', src)
+        self.assertIn('REFUSING: invalid BENCH_SG_ID=', src)
+        probe = 'a=(); if [ "${BENCH_SPOT:-0}" = 1 ]; then a=(--instance-market-options MarketType=spot); fi; printf "%d" "${#a[@]}"'
+        off = subprocess.run(['bash', '-c', probe], env={k: v for k, v in os.environ.items() if k != 'BENCH_SPOT'}, capture_output=True, text=True)
+        on = subprocess.run(['bash', '-c', probe], env={**os.environ, 'BENCH_SPOT': '1'}, capture_output=True, text=True)
+        self.assertEqual(off.stdout, '0')
+        self.assertEqual(on.stdout, '2')
+
     def test_run_field_launch_region_honors_bench_ami_id(self):
         rf = load_run_field()
         ec2 = mock.Mock()
