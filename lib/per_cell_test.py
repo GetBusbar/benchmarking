@@ -79,17 +79,20 @@ class Schedule(unittest.TestCase):
 
 
 class Band(unittest.TestCase):
-    def snap(self, drift, outcome='pass'):
-        return {'rig': {'box_qualify': {'outcome': outcome, 'drift_pct': drift, 'observed_rps': 1, 'baseline_rps': 1}}}
+    def snap(self, drift, outcome='pass', observed=None, baseline=100.0):
+        if observed is None and isinstance(drift, (int, float)):
+            observed = baseline * (1.0 + drift / 100.0)
+        return {'rig': {'box_qualify': {'outcome': outcome, 'drift_pct': drift, 'observed_rps': observed, 'baseline_rps': baseline}}}
 
-    def test_one_sided_tighter_band(self):
-        self.assertIsNone(box_band.check(self.snap(-1.9), 2))
-        self.assertIsNone(box_band.check(self.snap(+9.0), 2))
-        self.assertIn('outside', box_band.check(self.snap(-2.1), 2))
+    def test_two_sided_band(self):
+        self.assertIsNone(box_band.check(self.snap(-7.9), 8))
+        self.assertIsNone(box_band.check(self.snap(+7.9), 8))
+        self.assertIn('outside', box_band.check(self.snap(-9.58), 8))
+        self.assertIn('outside', box_band.check(self.snap(+11.33), 8))
 
     def test_absent_reading_or_engine_fail_is_refused(self):
-        self.assertIn('no drift', box_band.check(self.snap(None, 'seed'), 2))
-        self.assertIn('outcome', box_band.check(self.snap(-1, 'fail'), 2))
+        self.assertIn('no drift', box_band.check(self.snap(None, 'seed'), 8))
+        self.assertIn('outcome', box_band.check(self.snap(-1, 'fail'), 8))
 
 
 if __name__ == '__main__':
