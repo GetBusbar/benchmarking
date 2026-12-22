@@ -17,6 +17,20 @@ class PublicationTests(unittest.TestCase):
    record['rig']['engine']['commit']='old';path.write_text(json.dumps(record));self.assertEqual(m.collect(root,root,[listing]),[])
    record['rig']['engine']['commit']='new';record['rig']['box_qualify']['outcome']='fail';path.write_text(json.dumps(record))
    with self.assertRaises(ValueError):m.collect(root,root,[listing])
+   record['rig']['box_qualify']={'outcome':'seed','drift_pct':0.0};path.write_text(json.dumps(record))
+   with self.assertRaises(ValueError):m.collect(root,root,[listing])
+   record['rig']['box_qualify']={'outcome':'pass','baseline_rps':96199.0,'observed_rps':78777.0,'drift_pct':-18.11};path.write_text(json.dumps(record))
+   with self.assertRaises(ValueError):m.collect(root,root,[listing])
+   record['rig']['box_qualify']={'outcome':'pass','baseline_rps':96199.0,'observed_rps':107100.0,'drift_pct':11.33};path.write_text(json.dumps(record))
+   self.assertEqual(len(m.collect(root,root,[listing])),1)
+ def test_write_immutable_refuses_overwrite_with_different_bytes(self):
+  with tempfile.TemporaryDirectory() as temporary:
+   target=Path(temporary)/'result_busbar.json'
+   m._write_immutable(target,b'first',m.hashlib.sha256(b'first').hexdigest())
+   m._write_immutable(target,b'first',m.hashlib.sha256(b'first').hexdigest())
+   with self.assertRaises(ValueError):
+    m._write_immutable(target,b'second',m.hashlib.sha256(b'second').hexdigest())
+   self.assertEqual(target.read_bytes(),b'first')
  def test_two_batches_publish_together_once(self):
   with tempfile.TemporaryDirectory() as temporary:
    root=Path(temporary);publication=root/'publication';(publication/'results').mkdir(parents=True)

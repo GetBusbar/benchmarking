@@ -181,15 +181,83 @@ def _same_instrument(sha, engine, imap):
     return any(mine == inst for c, inst in imap.items() if c.startswith(engine))
 
 
+def check_box_qualify_bounds(gw, d):
+    """Enforce one-sided qualification floor ([-8%, +30%], spread <= 15%) on all new snapshots (>= 2026-12-22 or one_sided_floor)."""
+    measured_at = str(d.get("measured_at") or "")
+    crs = d.get("cell_runs")
+    qs = [((c or {}).get("rig") or {}).get("box_qualify") for c in crs] if isinstance(crs, list) and crs else [((d.get("rig") or {}).get("box_qualify"))]
+    strict = measured_at >= "2026-12-22T00:00:00Z" or any(isinstance(q, dict) and q.get("band_mode") == "one_sided_floor" for q in qs)
+    for idx, q in enumerate(qs):
+        if not isinstance(q, dict):
+            if strict:
+                yield f"{gw} box#{idx + 1}: missing rig.box_qualify"
+            continue
+        outcome = q.get("outcome")
+        if strict:
+            if outcome != "pass":
+                yield f"{gw} box#{idx + 1}: box_qualify outcome={outcome!r} (expected 'pass')"
+                continue
+            drift = q.get("drift_pct")
+            if isinstance(drift, bool) or not isinstance(drift, (int, float)):
+                yield f"{gw} box#{idx + 1}: missing numeric drift_pct"
+                continue
+            band = q.get("band_pct")
+            floor_pct = float(band) if isinstance(band, (int, float)) and not isinstance(band, bool) and 0 < band <= 20 else 8.0
+            upper_pct = float(q.get("upper_sanity_pct", 30.0))
+            if drift < -(floor_pct + 1e-9) or drift > (upper_pct + 1e-9):
+                yield f"{gw} box#{idx + 1}: drift {drift:+.2f}% outside [-{floor_pct:g}%, +{upper_pct:g}%]"
+            spread = q.get("window_spread_pct")
+            if isinstance(spread, (int, float)) and not isinstance(spread, bool) and spread > 15.0 + 1e-9:
+                yield f"{gw} box#{idx + 1}: window_spread_pct {spread:.2f}% exceeds 15%"
+        else:
+            if outcome not in ("pass", "seed", None):
+                yield f"{gw} box#{idx + 1}: box_qualify outcome={outcome!r}"
+
+
+def _snapshot_cell_coords(m):
+    coords = set()
+    if not isinstance(m, dict):
+        return coords
+    for egress, up in (m.get("upstreams") or {}).items():
+        if isinstance(up, dict):
+            for ingress in (up.get("cells") or {}).keys():
+                coords.add(f"{egress}|{ingress}")
+    if not coords:
+        for ingress in (m.get("cells") or {}).keys():
+            coords.add(f"v1|{ingress}")
+    return coords
+
+
+def _is_scoped_relative_to(a, b):
+    return len(a) < len(b) and bool(a & b)
+
+
+def _layer_scoped_snapshot(base, scoped):
+    import copy
+    out = copy.deepcopy(base)
+    out_ups = (out.get("matrix") or {}).get("upstreams") or {}
+    for egress, up in ((scoped.get("matrix") or {}).get("upstreams") or {}).items():
+        if not isinstance(up, dict):
+            continue
+        target = (out_ups.get(egress) or {}).get("cells")
+        if not isinstance(target, dict):
+            continue
+        for ingress, cell in (up.get("cells") or {}).items():
+            target[ingress] = copy.deepcopy(cell)
+    return out
+
+
 def load(engine=None, gateway=None):
-    """The newest snapshot per gateway, pinned to one INSTRUMENT so a board is audited as a board."""
+    """The resolved snapshot per gateway (newest full base + any newer scoped layers), pinned to one INSTRUMENT."""
     imap = _instrument_map()
-    by_gw = {}
+    by_gw_list = {}
     for f in snapshot_paths():
         try:
             d = json.load(open(f))
         except Exception as e:
             print(f"  unreadable snapshot {f}: {e}", file=sys.stderr)
+            continue
+        if d.get("candidate") is True:
             continue
         gw = d.get("gateway")
         sha = ((d.get("rig") or {}).get("engine") or {}).get("commit") or ""
@@ -197,7 +265,24 @@ def load(engine=None, gateway=None):
             continue
         if not _same_instrument(sha, engine, imap):
             continue
-        by_gw[gw] = (f, d, sha)
+        by_gw_list.setdefault(gw, []).append((f, d, sha))
+    by_gw = {}
+    for gw, entries in by_gw_list.items():
+        entries.sort(key=lambda item: (str(item[1].get("measured_at") or ""), item[0]))
+        widest = max(entries, key=lambda item: len(_snapshot_cell_coords(item[1].get("matrix"))))
+        widest_coords = _snapshot_cell_coords(widest[1].get("matrix"))
+        fulls = [e for e in entries if not _is_scoped_relative_to(_snapshot_cell_coords(e[1].get("matrix")), widest_coords)]
+        base_f, base_d, base_sha = fulls[-1] if fulls else entries[-1]
+        base_coords = _snapshot_cell_coords(base_d.get("matrix"))
+        base_ts = str(base_d.get("measured_at") or "")
+        merged_d = base_d
+        for f, d, _sha in entries:
+            if f == base_f:
+                continue
+            c = _snapshot_cell_coords(d.get("matrix"))
+            if _is_scoped_relative_to(c, base_coords) and str(d.get("measured_at") or "") >= base_ts:
+                merged_d = _layer_scoped_snapshot(merged_d, d)
+        by_gw[gw] = (base_f, merged_d, base_sha)
     return by_gw
 
 
@@ -1775,6 +1860,8 @@ def main():
                     violations[check.__name__].append(v)
         for v in check_declaration_matches_what_we_measured(gw):
             violations["check_declaration_matches_what_we_measured"].append(v)
+        for v in check_box_qualify_bounds(gw, d):
+            violations["check_box_qualify_bounds"].append(v)
 
     # An input we could not parse is a board-level violation: see the note where `unreadable` is built.
     for gw, why in sorted(unreadable.items()):

@@ -307,6 +307,12 @@ function resolvedSnapshot(key) {
         `is a local smoke run, not a measurement, and its cells would replace measured ones.\n` +
         `  Fix: delete or move that snapshot out of results/snapshots/.`);
     }
+    if (sc.salvaged === true || sc.complete === false || sc.aborted === true) {
+      throw new Error(
+        `gen-data: REFUSING to layer an INCOMPLETE/SALVAGED snapshot into ${key}. ${sc.__file} ` +
+        `(measured_at ${sc.measured_at}) is marked incomplete/salvaged and must not overwrite a full run.\n` +
+        `  Fix: delete or withdraw ${sc.__file} from results/snapshots/.`);
+    }
     m = layerScopedMatrix(m, sc.matrix, sc);
   }
   out.matrix = m;
