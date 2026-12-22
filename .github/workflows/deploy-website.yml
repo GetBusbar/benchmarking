@@ -51,12 +51,19 @@ jobs:
         with:
           node-version: 22
       # Live at build time. fetch-stars.mjs throws before writing on any API failure, so a failed
-      # refresh publishes the committed snapshot with its own (older) as_of date, never stale data
-      # labelled fresh.
+      # refresh on push publishes the committed snapshot with its own (older) as_of date, never
+      # stale data labelled fresh. Scheduled and manual runs fail loudly so star-refresh breakages
+      # are never masked behind a green checkmark.
       - name: Refresh GitHub star counts
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node gateways/fetch-stars.mjs || echo "::warning::star refresh failed; publishing the committed snapshot"
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ]; then
+            node gateways/fetch-stars.mjs || echo "::warning::star refresh failed; publishing the committed snapshot"
+          else
+            node gateways/fetch-stars.mjs
+          fi
       - run: python3 bench-audit.py
       - run: npm ci --prefix site --ignore-scripts
       - run: node site/gen-data.mjs
