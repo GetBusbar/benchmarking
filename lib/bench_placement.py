@@ -62,15 +62,35 @@ def capacity(sdk, region, instance_type):
     return {'slots':max(0,int((quota-sum(cores[t] for t in types))//vcpus)),'zone':sorted(z['Location'] for z in zones)[0],'quota_vcpus':quota}
 
 
-def select(gateways, prices, capacities, mode):
+def pick_next_region(prices, capacities, exclude_regions=(), min_slots=1):
+    """Pick the cheapest reachable region with >= min_slots, preferring regions not in exclude_regions.
+
+    Only falls back to an already-tried region in exclude_regions when all reachable regions with
+    sufficient slots have been exhausted.
+    """
+    excluded = set(exclude_regions or ())
+    fresh = [p for p in prices if p['region'] not in excluded and capacities.get(p['region'], {}).get('slots', 0) >= min_slots]
+    if fresh:
+        return fresh[0]
+    fallback = [p for p in prices if p['region'] in excluded and capacities.get(p['region'], {}).get('slots', 0) >= min_slots]
+    if fallback:
+        return fallback[0]
+    raise ValueError('No priced region has quota for the requested boxes')
+
+
+def select(gateways, prices, capacities, mode, exclude_regions=()):
+    excluded = set(exclude_regions or ())
+    preferred_prices = [p for p in prices if p['region'] not in excluded]
+    fallback_prices = [p for p in prices if p['region'] in excluded]
+    ordered_prices = preferred_prices + fallback_prices
     remaining={region:data['slots'] for region,data in capacities.items()}
     if mode=='same-region':
-        eligible=next((p for p in prices if remaining.get(p['region'],0)>=len(gateways)),None)
+        eligible=next((p for p in ordered_prices if remaining.get(p['region'],0)>=len(gateways)),None)
         if eligible is None:raise ValueError('No priced region has quota for the complete field')
-        prices=[eligible]
+        ordered_prices=[eligible]
     assignments=[]
     for gateway in gateways:
-        best=next((p for p in prices if remaining.get(p['region'],0)>0),None)
+        best=next((p for p in ordered_prices if remaining.get(p['region'],0)>0),None)
         if best is None:raise ValueError('Insufficient eligible on-demand quota for the field')
         remaining[best['region']]-=1
         assignments.append({**best,'gateway':gateway,'zone':capacities[best['region']]['zone'],'placement_mode':mode})

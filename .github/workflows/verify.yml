@@ -68,3 +68,9 @@ jobs:
       - run: python3 bench-dashboard_coverage_test.py
       - run: python3 bench-cost_test.py
       - run: python3 verify_tools_test.py
+      - run: PYTHONPATH=lib python3 lib/box_qualify_preflight_test.py
+      - run: PYTHONPATH=lib python3 lib/per_cell_test.py
+      - run: PYTHONPATH=lib python3 lib/merge_cells_test.py
+      - run: PYTHONPATH=lib python3 lib/bench_cloud_test.py
+      - run: PYTHONPATH=lib python3 lib/ci_parallel_test.py
+      - run: PYTHONPATH=lib python3 lib/qualification_baseline_test.py
