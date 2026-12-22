@@ -182,36 +182,40 @@ def _same_instrument(sha, engine, imap):
 
 
 def check_box_qualify_bounds(gw, d):
-    """Enforce one-sided qualification floor ([-8%, +30%], spread <= 15%) on all new snapshots (>= 2026-12-22 or one_sided_floor)."""
-    measured_at = str(d.get("measured_at") or "")
-    crs = d.get("cell_runs")
-    qs = [((c or {}).get("rig") or {}).get("box_qualify") for c in crs] if isinstance(crs, list) and crs else [((d.get("rig") or {}).get("box_qualify"))]
-    strict = measured_at >= "2026-12-22T00:00:00Z" or any(isinstance(q, dict) and q.get("band_mode") == "one_sided_floor" for q in qs)
-    for idx, q in enumerate(qs):
-        if not isinstance(q, dict):
+    """Enforce one-sided qualification floor ([-8%, +30%], spread <= 15%) on all new snapshots (>= 2026-12-22 or one_sided_floor), including layered reruns."""
+    targets = [(gw, d)]
+    for sc_f, sc_d in (d.get("__layered_snapshots") or ()):
+        targets.append((f"{gw} (layered {os.path.basename(sc_f)})", sc_d))
+    for label, snap in targets:
+        measured_at = str(snap.get("measured_at") or "")
+        crs = snap.get("cell_runs")
+        qs = [((c or {}).get("rig") or {}).get("box_qualify") for c in crs] if isinstance(crs, list) and crs else [((snap.get("rig") or {}).get("box_qualify"))]
+        strict = measured_at >= "2026-12-22T00:00:00Z" or any(isinstance(q, dict) and q.get("band_mode") == "one_sided_floor" for q in qs)
+        for idx, q in enumerate(qs):
+            if not isinstance(q, dict):
+                if strict:
+                    yield f"{label} box#{idx + 1}: missing rig.box_qualify"
+                continue
+            outcome = q.get("outcome")
             if strict:
-                yield f"{gw} box#{idx + 1}: missing rig.box_qualify"
-            continue
-        outcome = q.get("outcome")
-        if strict:
-            if outcome != "pass":
-                yield f"{gw} box#{idx + 1}: box_qualify outcome={outcome!r} (expected 'pass')"
-                continue
-            drift = q.get("drift_pct")
-            if isinstance(drift, bool) or not isinstance(drift, (int, float)):
-                yield f"{gw} box#{idx + 1}: missing numeric drift_pct"
-                continue
-            band = q.get("band_pct")
-            floor_pct = float(band) if isinstance(band, (int, float)) and not isinstance(band, bool) and 0 < band <= 20 else 8.0
-            upper_pct = float(q.get("upper_sanity_pct", 30.0))
-            if drift < -(floor_pct + 1e-9) or drift > (upper_pct + 1e-9):
-                yield f"{gw} box#{idx + 1}: drift {drift:+.2f}% outside [-{floor_pct:g}%, +{upper_pct:g}%]"
-            spread = q.get("window_spread_pct")
-            if isinstance(spread, (int, float)) and not isinstance(spread, bool) and spread > 15.0 + 1e-9:
-                yield f"{gw} box#{idx + 1}: window_spread_pct {spread:.2f}% exceeds 15%"
-        else:
-            if outcome not in ("pass", "seed", None):
-                yield f"{gw} box#{idx + 1}: box_qualify outcome={outcome!r}"
+                if outcome != "pass":
+                    yield f"{label} box#{idx + 1}: box_qualify outcome={outcome!r} (expected 'pass')"
+                    continue
+                drift = q.get("drift_pct")
+                if isinstance(drift, bool) or not isinstance(drift, (int, float)):
+                    yield f"{label} box#{idx + 1}: missing numeric drift_pct"
+                    continue
+                band = q.get("band_pct")
+                floor_pct = float(band) if isinstance(band, (int, float)) and not isinstance(band, bool) and 0 < band <= 20 else 8.0
+                upper_pct = float(q.get("upper_sanity_pct", 30.0))
+                if drift < -(floor_pct + 1e-9) or drift > (upper_pct + 1e-9):
+                    yield f"{label} box#{idx + 1}: drift {drift:+.2f}% outside [-{floor_pct:g}%, +{upper_pct:g}%]"
+                spread = q.get("window_spread_pct")
+                if isinstance(spread, (int, float)) and not isinstance(spread, bool) and spread > 15.0 + 1e-9:
+                    yield f"{label} box#{idx + 1}: window_spread_pct {spread:.2f}% exceeds 15%"
+            else:
+                if outcome not in ("pass", "seed", None):
+                    yield f"{label} box#{idx + 1}: box_qualify outcome={outcome!r}"
 
 
 def _snapshot_cell_coords(m):
@@ -276,12 +280,16 @@ def load(engine=None, gateway=None):
         base_coords = _snapshot_cell_coords(base_d.get("matrix"))
         base_ts = str(base_d.get("measured_at") or "")
         merged_d = base_d
+        layered_snaps = []
         for f, d, _sha in entries:
             if f == base_f:
                 continue
             c = _snapshot_cell_coords(d.get("matrix"))
             if _is_scoped_relative_to(c, base_coords) and str(d.get("measured_at") or "") >= base_ts:
                 merged_d = _layer_scoped_snapshot(merged_d, d)
+                layered_snaps.append((f, d))
+        if layered_snaps:
+            merged_d["__layered_snapshots"] = layered_snaps
         by_gw[gw] = (base_f, merged_d, base_sha)
     return by_gw
 

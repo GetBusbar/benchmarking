@@ -313,6 +313,14 @@ function resolvedSnapshot(key) {
         `(measured_at ${sc.measured_at}) is marked incomplete/salvaged and must not overwrite a full run.\n` +
         `  Fix: delete or withdraw ${sc.__file} from results/snapshots/.`);
     }
+    const isModernScoped = typeof sc.measured_at === "string" && sc.measured_at >= "2026-12-22T00:00:00Z";
+    const explicitlyScoped = sc.scoped_rerun === true || (Array.isArray(sc.cells_filter) && sc.cells_filter.length > 0);
+    if (isModernScoped && !explicitlyScoped) {
+      throw new Error(
+        `gen-data: REFUSING to layer an unmarked partial snapshot into ${key}. ${sc.__file} ` +
+        `(measured_at ${sc.measured_at}) covers fewer cells than the base run without scoped_rerun=true or cells_filter.\n` +
+        `  Fix: mark intentional scoped reruns explicitly or remove ${sc.__file} from results/snapshots/.`);
+    }
     m = layerScopedMatrix(m, sc.matrix, sc);
   }
   out.matrix = m;

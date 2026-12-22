@@ -575,6 +575,13 @@ if [[ "${1:-}" == "harvest" ]]; then
     # point of running this at all. rc=23 is rsync's "source absent" - a box with nothing written yet.
     # The SNAPSHOT pull's status is kept, though: it is the data this command exists to rescue, and a
     # failed pull must be reported as one, not counted as a box "pulled from".
+    # Check .run-done BEFORE pulling into results/snapshots/: an unfinished box's mid-run checkpoint
+    # must go into results/snapshots-salvage/ so it can never be mistaken for a scoped re-run.
+    done_rc=$(ssh -n "${SSHOPT[@]}" ubuntu@"$ip" 'cat ~/benchmarking/.run-done 2>/dev/null' 2>/dev/null || true)
+    if [ "$snapdest" = "$HERE/results/snapshots" ] && [ "$done_rc" != "0" ]; then
+      snapdest="$HERE/results/snapshots-salvage/$gw"
+      mkdir -p "$snapdest"
+    fi
     _snap_rc=0
     rsync -az --timeout=60 -e "$RSYNC_SSH" \
       "ubuntu@$ip:~/benchmarking/results/snapshots/result_${gw}_*.json" \
@@ -587,9 +594,6 @@ if [[ "${1:-}" == "harvest" ]]; then
     rsync -az --timeout=60 -e "$RSYNC_SSH" \
       "ubuntu@$ip:~/benchmarking/.run.log" "$HERE/results/history/${gw}.run.log" 2>/dev/null || true
     n=$(ls -1 "$snapdest"/result_"$gw"_*.json 2>/dev/null | wc -l | tr -d ' ')
-    # `ssh -n`: this loop reads its box list from stdin, and a plain ssh inherits that stdin and
-    # swallows the remaining rows - so harvest rescued the FIRST box and silently skipped every other.
-    done_rc=$(ssh -n "${SSHOPT[@]}" ubuntu@"$ip" 'cat ~/benchmarking/.run-done 2>/dev/null' 2>/dev/null || true)
     # `grep -c` prints 0 AND exits 1 on no match, so a local `|| echo 0` appended a second 0. Keep
     # grep's own count; "?" only when the box could not be asked at all.
     cells=$(ssh -n "${SSHOPT[@]}" ubuntu@"$ip" 'grep -cE "^\[cell " ~/benchmarking/.run.log 2>/dev/null; true' 2>/dev/null | head -1 | tr -d '\r\n ')
