@@ -2236,6 +2236,10 @@
     "e1970318de8934076256f5f37dbf5d7fb6019f1dd5bb339bd959ac71a0a1a8e1": {
       "gateway": "tensorzero",
       "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "f33ab405e1e3320b04c6d207e0d48da369ad61390abd0ca745605162c0bf4363": {
+      "gateway": "choreolabs",
+      "reason": "Metadata-only record of the superseded field otb-20261110T173446Z on engine d240badd; withdrawn with its run."
     }
   }
 }
