@@ -108,7 +108,7 @@ test("published HTTP interface works without JavaScript", { skip: !artifact }, a
   // Both path and query select the actual rendered facts, not just a title.
   const md = await (await call("/gateways/performance.md?mode=same&d=anthropic")).text();
   assert.match(md, /Anthropic.*Anthropic/);
-  assert.ok(!md.includes("Protocol support matrix (6x6)"));
+  assert.ok(!md.includes("Protocol support matrix (8x6)"));
   const pair = await call(`/gateways/compare/${first}-vs-${pub.gateways[1].id}.md`);
   assert.equal(pair.status, 200); assert.match(await pair.text(), /Comparability:/);
   const comparison = await (await call(`/api/v1/compare?a=${first}&b=${pub.gateways[1].id}`)).json();

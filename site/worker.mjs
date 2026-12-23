@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { renderDashboard, renderArticle, htmlToMarkdown, ORIGIN } from "./render.mjs";
-import { compareMeasurements, measurementsCsv, compactSummary, PROTOCOLS } from "./public-data.mjs";
+import { compareMeasurements, measurementsCsv, compactSummary, INGRESS_PROTOCOLS, PROTOCOLS } from "./public-data.mjs";
 import { historyPoints, historyArticle, historySummary, historicalComparison, fieldRankings, expandHistorical } from "./history.mjs";
 import { comparisonArticle } from "./evidence.mjs";
 
@@ -46,7 +46,7 @@ function filterQuery(url, publication, allowed) {
   const q = parameters(url, allowed);
   if (Object.values(q).some(v => v === "")) throw new RangeError("Query values must not be empty");
   for (const key of ["gateway", "a", "b"]) if (q[key] && !publication.gateways.some(g => g.id === q[key])) throw new URIError(`Unknown gateway: ${q[key]}`);
-  for (const key of ["ingress", "egress"]) if (q[key] && !PROTOCOLS.includes(q[key])) throw new RangeError(`Unknown protocol: ${q[key]}`);
+  for (const [key, known] of [["ingress", INGRESS_PROTOCOLS], ["egress", PROTOCOLS]]) if (q[key] && !known.includes(q[key])) throw new RangeError(`Unknown protocol: ${q[key]}`);
   if (q.metric && q.metric !== "throughput_rps" && !publication.metrics.includes(q.metric)) throw new RangeError(`Unknown metric: ${q.metric}`);
   if (q.bound && (q.metric !== "throughput_rps" || !["1", "5", "10", "50", "100", "none"].includes(q.bound))) throw new RangeError("bound requires throughput_rps and a published bound: 1, 5, 10, 50, 100, none");
   return q;
@@ -98,7 +98,7 @@ async function route(request, env) {
     const q = parameters(url, ['family','ingress','egress','metric','bound','from','to','limit','offset','catalog','a','b']);
     if (historyMatch) q.family = historyMatch[1];
     q.ingress ||= 'openai'; q.egress ||= 'openai'; q.metric ||= 'added_latency_p99_us';
-    if (!PROTOCOLS.includes(q.ingress) || !PROTOCOLS.includes(q.egress)) throw new RangeError('Unknown protocol');
+    if (!INGRESS_PROTOCOLS.includes(q.ingress) || !PROTOCOLS.includes(q.egress)) throw new RangeError('Unknown protocol');
     let catalog = await input('/_publication/history/catalog.json');
     const archivedRevision = q.catalog && q.catalog !== catalog.catalog_id;
     if (archivedRevision && /^catalog-[a-f0-9]{64}$/.test(q.catalog)) {
@@ -162,7 +162,7 @@ async function route(request, env) {
   if (fieldRanks) {
     const q=parameters(url,['ingress','egress','metric','bound']);
     q.ingress ||= 'openai'; q.egress ||= 'openai'; q.metric ||= 'added_latency_p99_us';
-    if (!PROTOCOLS.includes(q.ingress) || !PROTOCOLS.includes(q.egress)) throw new RangeError('Unknown protocol');
+    if (!INGRESS_PROTOCOLS.includes(q.ingress) || !PROTOCOLS.includes(q.egress)) throw new RangeError('Unknown protocol');
     const fields=await input('/_publication/history/fields.json');
     const collection=fields.some(f=>f.field_id===fieldRanks[1]) ? await input(`/_publication/history/fields/${fieldRanks[1]}.json`) : JSON.parse(await env.PUBLICATIONS?.get(`field-evidence/${fieldRanks[1]}`) || 'null');
     if(!collection) throw new URIError('Unknown field');

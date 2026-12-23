@@ -238,8 +238,10 @@ pub struct Manifest {
     /// to serve at all, researched against its own source/docs rather than guessed. Six rows
     /// (ingress) of six characters (egress), axis order `["openai", "openai-responses",
     /// "anthropic", "gemini", "cohere", "bedrock"]` both ways - the same order `Dialect::all()`
-    /// walks. `'1'` = declared capable, `'0'` = declared not. Empty (the default) means undeclared:
-    /// every cell is probed with no cell skipped on this basis.
+    /// walks. `load` appends one more row per inbound-only dialect (`Dialect::INBOUND_ONLY`) from the
+    /// gateway's `inbound.json`, so a loaded grid has eight. `'1'` = declared capable, `'0'` =
+    /// declared not. Empty (the default) means undeclared: every cell is probed with no cell skipped
+    /// on this basis.
     ///
     /// A `'0'` cell is NEVER PROBED AT ALL, published `not_configurable` directly. Probing it anyway
     /// and trusting the returned status would be the exact defect this field exists to prevent: a
@@ -257,6 +259,9 @@ pub struct Manifest {
     /// instead of a bare grey square.
     #[serde(default)]
     pub matrix_note: String,
+    /// The same reasoning for the inbound-only rows, from the `inbound.json` sidecar (see `load`).
+    #[serde(default, skip)]
+    pub inbound_note: String,
     /// Cells the RIG cannot pose at all, distinct from a declared incapability: the gateway serves
     /// this pairing in production, but the harness's own mock cannot stand in for the real upstream
     /// (e.g. a channel that signs requests straight to a fixed real hostname with no override).
@@ -672,17 +677,19 @@ fn pinned_parallelism(ncore: u32) -> Vec<(String, String)> {
 
 /// Why a declared `matrix` is not the documented grid, or `None` if it is (or is undeclared).
 ///
-/// Empty means undeclared. Otherwise it must be one row per `Dialect::ALL` ingress, each exactly one
-/// '0'/'1' per egress: `matrix_declared_capable` reads every other byte as a declared '0', and a
-/// short row as undeclared, so a malformed grid would silently skip or probe the wrong cells.
+/// Empty means undeclared. Otherwise it must be one row per `Dialect::ALL` ingress, or one per
+/// `Dialect::INGRESS` once the inbound-only rows are in, each exactly one '0'/'1' per egress:
+/// `matrix_declared_capable` reads every other byte as a declared '0', and a short row as undeclared,
+/// so a malformed grid would silently skip or probe the wrong cells.
 fn matrix_shape_problem(matrix: &[String]) -> Option<String> {
     let n = crate::ingress::Dialect::ALL.len();
     if matrix.is_empty() {
         return None;
     }
-    if matrix.len() != n {
+    let full = crate::ingress::Dialect::INGRESS.len();
+    if matrix.len() != n && matrix.len() != full {
         return Some(format!(
-            "has {} rows; it must have {n} (one per ingress dialect)",
+            "has {} rows; it must have {n} (one per provider dialect), or {full} with the inbound-only rows",
             matrix.len()
         ));
     }
@@ -696,12 +703,12 @@ fn matrix_shape_problem(matrix: &[String]) -> Option<String> {
     None
 }
 
-/// This cell's declared capability, from a manifest's `matrix` (six rows of six `'0'`/`'1'` chars,
-/// axis order `Dialect::ALL` both ways). `None` means undeclared (probe normally - backward
+/// This cell's declared capability, from a manifest's `matrix` (rows in `Dialect::INGRESS` order,
+/// each of six `'0'`/`'1'` chars in `Dialect::ALL` order). `None` means undeclared (probe normally - backward
 /// compatible with a manifest that sets no `matrix` at all); `Some(bool)` is the declared answer,
 /// and a `Some(false)` cell must never be probed - see `Manifest::matrix`'s own doc for why.
 pub fn matrix_declared_capable(matrix: &[String], ingress: &str, egress: &str) -> Option<bool> {
-    let ing_i = crate::ingress::Dialect::ALL
+    let ing_i = crate::ingress::Dialect::INGRESS
         .iter()
         .position(|d| d.as_str() == ingress)?;
     let eg_i = crate::ingress::Dialect::ALL
@@ -716,6 +723,43 @@ pub fn is_untestable_cell(untestable: &[String], ingress: &str, egress: &str) ->
     untestable
         .iter()
         .any(|pair| pair.as_str() == format!("{ingress}/{egress}"))
+}
+
+/// The `inbound.json` sidecar: which upstreams this gateway answers an inbound-only dialect from.
+///
+/// A file of its own, like `headers.json`, rather than two more rows in definition.json: the frozen
+/// engine in ENGINE_PIN refuses a grid that is not six rows and ignores a sidecar it does not know, so
+/// the same tree validates under both it and this engine.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InboundDeclaration {
+    /// One entry per `Dialect::INBOUND_ONLY` name, each a row in the same format as `matrix`'s.
+    matrix: std::collections::BTreeMap<String, String>,
+    /// The cited reasoning, shown to a reader on the `'0'` cells.
+    note: String,
+}
+
+impl InboundDeclaration {
+    /// The rows in `Dialect::INBOUND_ONLY` order. Every inbound-only dialect must be named, and
+    /// nothing else may be: a missing one would shift the rows, a misspelled one would be ignored.
+    fn rows(&self) -> Result<Vec<String>, String> {
+        let names = crate::ingress::Dialect::INBOUND_ONLY.map(|d| d.as_str());
+        if let Some(extra) = self.matrix.keys().find(|k| !names.contains(&k.as_str())) {
+            return Err(format!(
+                "matrix names {extra:?}, which is not one of {}",
+                names.join(", ")
+            ));
+        }
+        names
+            .iter()
+            .map(|n| {
+                self.matrix
+                    .get(*n)
+                    .cloned()
+                    .ok_or_else(|| format!("matrix has no row for {n}"))
+            })
+            .collect()
+    }
 }
 
 impl Manifest {
@@ -1321,6 +1365,32 @@ impl Manifest {
                     why: e.to_string(),
                 })?;
         }
+
+        let inbound_path = dir.join("inbound.json");
+        if inbound_path.is_file() {
+            let malformed = |why: String| ManifestLoadError::Malformed {
+                path: inbound_path.clone(),
+                why,
+            };
+            let raw = std::fs::read_to_string(&inbound_path).map_err(|e| {
+                ManifestLoadError::Unreadable {
+                    path: inbound_path.clone(),
+                    why: e.to_string(),
+                }
+            })?;
+            let inbound: InboundDeclaration =
+                serde_json::from_str(&raw).map_err(|e| malformed(e.to_string()))?;
+            // The rows are positional, so they can only follow a complete six-row grid.
+            if m.matrix.len() != crate::ingress::Dialect::ALL.len() {
+                return Err(malformed(format!(
+                    "extends definition.json's matrix, which has {} rows instead of {}",
+                    m.matrix.len(),
+                    crate::ingress::Dialect::ALL.len()
+                )));
+            }
+            m.matrix.extend(inbound.rows().map_err(malformed)?);
+            m.inbound_note = inbound.note;
+        }
         Ok(m)
     }
 
@@ -1352,10 +1422,10 @@ impl Manifest {
     /// The name list is DERIVED from `Dialect::auth_headers` via `rig_owned_header_names`, over
     /// every dialect, so it cannot go stale when a dialect changes how it authenticates. Every
     /// dialect's, not just the ones this gateway declares: `egress` is a wiring declaration, the
-    /// matrix probes all six ingress dialects regardless, and a header in `headers` is sent on every
+    /// matrix probes every ingress dialect regardless, and a header in `headers` is sent on every
     /// one of them.
     pub fn rig_owned_headers_declared(&self) -> Vec<String> {
-        let owned: std::collections::BTreeSet<String> = crate::ingress::Dialect::ALL
+        let owned: std::collections::BTreeSet<String> = crate::ingress::Dialect::INGRESS
             .iter()
             .flat_map(|d| d.rig_owned_header_names())
             .collect();
@@ -1595,6 +1665,7 @@ pub(crate) fn test_fixture() -> Manifest {
         egress: vec!["openai".into()],
         matrix: vec![],
         matrix_note: String::new(),
+        inbound_note: String::new(),
         untestable: vec![],
         untestable_note: String::new(),
         commands: vec![],
@@ -1714,6 +1785,67 @@ mod tests {
             matrix_declared_capable(&matrix, "gemini", "openai"),
             Some(false)
         );
+    }
+
+    // The rows after the sixth are the inbound-only dialects', and a six-row grid leaves them undeclared
+    // rather than reading some other row for them.
+    #[test]
+    fn the_inbound_only_rows_follow_the_six_and_are_never_a_column() {
+        let mut matrix = vec!["111111".to_string(); 6];
+        assert_eq!(matrix_declared_capable(&matrix, "ag-ui", "openai"), None);
+        matrix.push("100000".to_string());
+        matrix.push("000001".to_string());
+        assert_eq!(matrix_shape_problem(&matrix), None);
+        for (ing, eg, want) in [
+            ("ag-ui", "openai", Some(true)),
+            ("ag-ui", "bedrock", Some(false)),
+            ("ui-message-stream", "bedrock", Some(true)),
+            ("ui-message-stream", "openai", Some(false)),
+            ("bedrock", "openai", Some(true)),
+            ("openai", "ag-ui", None),
+        ] {
+            assert_eq!(
+                matrix_declared_capable(&matrix, ing, eg),
+                want,
+                "{ing}>{eg}"
+            );
+        }
+        matrix.pop();
+        assert!(matrix_shape_problem(&matrix).is_some_and(|w| w.contains("7 rows")));
+    }
+
+    #[test]
+    fn an_inbound_declaration_must_name_both_dialects_and_nothing_else() {
+        let rows = |json: &str| {
+            serde_json::from_str::<InboundDeclaration>(json)
+                .map_err(|e| e.to_string())
+                .and_then(|d| d.rows())
+        };
+        assert_eq!(
+            rows(r#"{"matrix":{"ui-message-stream":"000001","ag-ui":"100000"},"note":"n"}"#),
+            Ok(vec!["100000".to_string(), "000001".to_string()])
+        );
+        for (json, needle) in [
+            (
+                r#"{"matrix":{"ag-ui":"100000"},"note":"n"}"#,
+                "ui-message-stream",
+            ),
+            (
+                r#"{"matrix":{"ag-ui":"1","ui-message-stream":"1","agui":"1"},"note":"n"}"#,
+                "agui",
+            ),
+            (
+                r#"{"matrix":{"ag-ui":"1","ui-message-stream":"1"}}"#,
+                "note",
+            ),
+            (
+                r#"{"matrix":{"ag-ui":"1","ui-message-stream":"1"},"note":"n","x":1}"#,
+                "x",
+            ),
+        ] {
+            let e = rows(json).expect_err("must be refused");
+            assert!(e.contains(needle), "{json}: {e}");
+        }
     }
 
     // Empty matrix means undeclared: every cell probes normally, unchanged from before this field
@@ -2327,6 +2459,18 @@ mod real_field_tests {
         out
     }
 
+    // EVERY ENTRANT DECLARES BOTH INBOUND-ONLY ROWS, WITH A REASON. Without the declaration the cells
+    // would be probed, and a gateway's front-door auth answer on a route it never offered would be
+    // published as a failed translation.
+    #[test]
+    fn every_gateway_declares_its_inbound_only_rows_with_a_reason() {
+        for (name, m) in &field() {
+            assert_eq!(m.matrix.len(), 8, "{name} has no inbound.json");
+            assert_eq!(matrix_shape_problem(&m.matrix), None, "{name}");
+            assert!(!m.inbound_note.trim().is_empty(), "{name} gives no reason");
+        }
+    }
+
     // ENGINE v1.2: the gateways that pin a cloud host carry no hand-written untestable list any more.
     // Their pinned upstreams are declared, configured and probed like every other cell; the
     // catch-all DNS and the mock's TLS listener are what make them reachable.
@@ -2610,9 +2754,9 @@ mod real_field_tests {
                     )
                     .and_then(Result::ok)
                     .unwrap_or_else(|| panic!("{name} must build a spec"));
-                let crate::launch::LaunchKind::Docker { env, .. } = &spec.kind else {
-                    panic!("{name} is a container entrant")
-                };
+                // Containers and native processes alike: the pin applies to whatever is launched.
+                let (crate::launch::LaunchKind::Docker { env, .. }
+                | crate::launch::LaunchKind::Native { env, .. }) = &spec.kind;
                 let v = env
                     .iter()
                     .find(|(k, _)| k == "GOMAXPROCS")
@@ -2638,19 +2782,17 @@ mod real_field_tests {
     #[test]
     fn a_native_entrant_can_require_that_a_variable_is_absent_not_merely_unset_by_us() {
         use std::time::Duration;
-        let f = field();
-        let scrubbing: Vec<_> = f
-            .iter()
-            .filter(|(_, m)| {
-                m.launch.as_ref().is_some_and(
-                    |l| matches!(l, LaunchDecl::Native { env_unset, .. } if !env_unset.is_empty()),
-                )
-            })
-            .collect();
-        assert!(
-            !scrubbing.is_empty(),
-            "at least one entrant must scrub the environment it is launched with; that requirement is why this field exists"
-        );
+        // Declared on every real native entrant rather than found on one: which entrant needs a removal
+        // changes with its version, and today none does.
+        let mut scrubbing = field();
+        scrubbing.retain(|_, m| match &mut m.launch {
+            Some(LaunchDecl::Native { env_unset, .. }) => {
+                env_unset.push("EXAMPLE_REPO".to_string());
+                true
+            }
+            _ => false,
+        });
+        assert!(!scrubbing.is_empty(), "the field has native entrants");
 
         for (name, m) in scrubbing {
             let spec = m
@@ -2753,10 +2895,17 @@ mod real_field_tests {
             let gw_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../gateways")
                 .join(name);
+            // A prefetch.sh produces files the manifest mounts, on the box and before validation, so
+            // in a bare checkout a mount it would have made is the one problem that is not one.
+            let prefetches = gw_dir.join("prefetch.sh").is_file();
+            let problems: Vec<String> = real
+                .problems(&gw_dir)
+                .into_iter()
+                .filter(|p| !(prefetches && p.starts_with("launch mounts")))
+                .collect();
             assert!(
-                real.problems(&gw_dir).is_empty(),
-                "{name} is a real entrant and must validate clean: {:?}",
-                real.problems(&gw_dir)
+                problems.is_empty(),
+                "{name} is a real entrant and must validate clean: {problems:?}"
             );
         }
         let _ = std::fs::remove_dir_all(&dir);

@@ -55,14 +55,20 @@
 // shape check and its allocations OUTSIDE the critical section, so the lock is held for a handful of
 // moves rather than for a substring scan over the body plus two heap allocations.
 //
-// STREAMING: when (and only when) the request body says "stream":true, the OpenAI and Anthropic
-// paths answer a valid SSE stream instead - role/message_start, then N content deltas paced at a
-// fixed interval, then finish + [DONE] (message_stop for Anthropic). The pacing is the "model
-// generating tokens"; the stream suite measures what a gateway ADDS on top of it. Knobs:
+// STREAMING: every provider dialect streams in that provider's own framing - an opening, then N
+// content deltas paced at a fixed interval, then the closing events. A request asks for it the way the
+// provider's API does: `"stream":true` in the body for OpenAI, Responses, Anthropic and Cohere, and the
+// PATH for the other two (`:streamGenerateContent?alt=sse`, `/converse-stream`,
+// `/invoke-with-response-stream`). OpenAI, Responses, Anthropic, Gemini and Cohere v2 are SSE; Cohere v1
+// is newline-delimited JSON; Bedrock is AWS's binary event stream (eventstream.rs), which is not SSE.
+// The pacing is the "model generating tokens" and is identical in all of them; the stream suite
+// measures what a gateway ADDS on top of it. Knobs:
 //   MOCK_STREAM_CHUNKS=64        content-delta frames per stream
 //   MOCK_STREAM_INTERVAL_MS=20   pause before each content delta after the first
 //   MOCK_STREAM_CHUNK_BYTES=16   text payload bytes per content delta
-// Other protocols (Gemini/Bedrock/Cohere) ignore stream:true and answer their normal JSON.
+// No client-only dialect (AG-UI, the Vercel UI Message Stream) is served: this stands in for model
+// providers, and a gateway that forwarded one here unchanged must not be answered as if it had
+// translated it.
 //
 // HTTPS AND CATCH-ALL DNS (engine v1.2, opt-in by flag): `--tls-port 443` adds a TLS 1.3 listener
 // serving these same handlers (tls.rs), and `--dns 127.0.0.1:53` answers every A query with that
@@ -70,6 +76,7 @@
 // certificate so the engine can make the gateway trust it.
 
 mod dns;
+mod eventstream;
 mod tls;
 
 use std::convert::Infallible;
@@ -86,16 +93,13 @@ use hyper_util::server::conn::auto;
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::ReceiverStream;
 
-// Streaming dispatch compares these two response allocations by identity. Static storage keeps
-// that identity stable across codegen units; const values may be instantiated separately.
-static OPENAI: &[u8] = br#"{"id":"chatcmpl-x","object":"chat.completion","created":1,"model":"mock","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}"#;
+const OPENAI: &[u8] = br#"{"id":"chatcmpl-x","object":"chat.completion","created":1,"model":"mock","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}"#;
 const RESPONSES: &[u8] = br#"{"id":"resp_x","object":"response","created_at":1,"status":"completed","model":"mock","output":[{"type":"message","id":"msg_x","status":"completed","role":"assistant","content":[{"type":"output_text","text":"ok","annotations":[]}]}],"usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":12},"error":null,"incomplete_details":null,"instructions":null,"parallel_tool_calls":true,"tools":[],"tool_choice":"auto","temperature":1.0,"top_p":1.0,"metadata":{},"previous_response_id":null,"truncation":"disabled","max_output_tokens":null,"store":false}"#;
-static ANTHROPIC: &[u8] = br#"{"id":"msg_x","type":"message","role":"assistant","model":"mock","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":2}}"#;
+const ANTHROPIC: &[u8] = br#"{"id":"msg_x","type":"message","role":"assistant","model":"mock","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":2}}"#;
 const GEMINI: &[u8] = br#"{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2,"totalTokenCount":12}}"#;
 // InvokeModel for an Anthropic model on Bedrock answers the Anthropic Messages document as its raw
-// body. Its own static, not ANTHROPIC: the stream dispatch below compares by identity, and an
-// InvokeModel stream is AWS event-stream framing, never Anthropic SSE.
-static BEDROCK_INVOKE: &[u8] = br#"{"id":"msg_bdrk_x","type":"message","role":"assistant","model":"mock","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":2}}"#;
+// body.
+const BEDROCK_INVOKE: &[u8] = br#"{"id":"msg_bdrk_x","type":"message","role":"assistant","model":"mock","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":2}}"#;
 const BEDROCK: &[u8] = br#"{"output":{"message":{"role":"assistant","content":[{"text":"ok"}]}},"stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":2,"totalTokens":12}}"#;
 const COHERE: &[u8] = br#"{"id":"x","finish_reason":"COMPLETE","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]},"usage":{"tokens":{"input_tokens":10,"output_tokens":2}}}"#;
 // Cohere v1 adapters read top-level text and meta.tokens, not the v2 message envelope.
@@ -126,10 +130,17 @@ fn models_for(path: &str) -> &'static [u8] {
 }
 
 /// Bedrock InvokeModel (`POST /model/{modelId}/invoke`), as opposed to Converse on the same prefix.
-/// The streaming variant answers the same JSON, like every non-SSE dialect here.
+/// The streaming variant is the same request, answered as an event stream (`stream_lane`).
 fn is_bedrock_invoke(path: &str) -> bool {
     path.contains("/model/")
         && (path.ends_with("/invoke") || path.ends_with("/invoke-with-response-stream"))
+}
+
+/// Gemini's generate routes, streaming or not (`:streamGenerateContent` capitalises the G).
+fn is_gemini(path: &str) -> bool {
+    path.contains("generateContent")
+        || path.contains("streamGenerateContent")
+        || path.contains("/v1beta/")
 }
 
 /// Pick the response body from the request path - protocol detection, ordered so specific paths win.
@@ -144,7 +155,7 @@ fn body_for(path: &str) -> &'static [u8] {
         RESPONSES
     } else if path.contains("/messages") {
         ANTHROPIC
-    } else if path.contains("generateContent") || path.contains("/v1beta/") {
+    } else if is_gemini(path) {
         GEMINI
     } else if path.contains("/converse") || path.contains("/model/") || path.contains("/invoke") {
         BEDROCK
@@ -175,7 +186,7 @@ fn dialect_for(path: &str) -> &'static str {
         "openai-responses"
     } else if path.contains("/messages") {
         "anthropic"
-    } else if path.contains("generateContent") || path.contains("/v1beta/") {
+    } else if is_gemini(path) {
         "gemini"
     } else if path.contains("/converse") || path.contains("/model/") || path.contains("/invoke") {
         "bedrock"
@@ -380,72 +391,350 @@ fn state_json(rec: &Recorder, recording: bool, egress: &Egress) -> String {
     out
 }
 
-/// The SSE frames for one stream, prebuilt once at boot (Bytes clones are refcount bumps).
-/// `head` goes out immediately, then each `delta` after an interval sleep (first delta is
-/// unpaced so direct-to-mock TTFT stays near zero), then `tail`.
+/// One dialect's stream, prebuilt once at boot (Bytes clones are refcount bumps). `head` goes out
+/// immediately, then each `delta` after an interval sleep (first delta is unpaced so direct-to-mock
+/// TTFT stays near zero), then `tail`.
 ///
 /// The deltas are prebuilt as a VECTOR of `chunks` distinct frames, one per index, with the frame
 /// index embedded in the padding text so no two consecutive content frames are byte-identical. This
 /// costs nothing on the hot path (still a refcount bump per send) but keeps every gateway fair: a
 /// gateway with a repetition/loop guard (e.g. one gateway aborts a stream on identical consecutive
 /// chunks) is not tripped by synthetic identical tokens the way a single reused delta would trip it.
+struct Lane {
+    content_type: &'static str,
+    head: Vec<Bytes>,
+    deltas: Vec<Bytes>,
+    tail: Vec<Bytes>,
+}
+
+const SSE: &str = "text/event-stream";
+
+/// Every stream this mock can send, and the one pace they all share.
 struct StreamFrames {
-    openai_head: Vec<Bytes>,
-    openai_deltas: Vec<Bytes>,
-    openai_tail: Vec<Bytes>,
-    anthropic_head: Vec<Bytes>,
-    anthropic_deltas: Vec<Bytes>,
-    anthropic_tail: Vec<Bytes>,
+    openai: Arc<Lane>,
+    responses: Arc<Lane>,
+    anthropic: Arc<Lane>,
+    gemini: Arc<Lane>,
+    cohere: Arc<Lane>,
+    cohere_v1: Arc<Lane>,
+    bedrock: Arc<Lane>,
+    bedrock_invoke: Arc<Lane>,
     chunks: u32,
     interval: Duration,
 }
 
+/// `data: <json>` and the blank line that dispatches it.
+fn sse_data(json: &str) -> Bytes {
+    Bytes::from(format!("data: {json}\n\n"))
+}
+
+/// The same with an `event:` line, for the protocols that name their events.
+fn sse_event(name: &str, json: &str) -> Bytes {
+    Bytes::from(format!("event: {name}\ndata: {json}\n\n"))
+}
+
+/// An Anthropic Messages stream event by event, as (type, json): the direct API sends it as SSE and
+/// Bedrock's InvokeModelWithResponseStream wraps the same documents in its own framing.
+fn anthropic_events(id: &str, pads: &[String], chunks: u32) -> [Vec<(&'static str, String)>; 3] {
+    [
+        vec![
+            ("message_start", format!(r#"{{"type":"message_start","message":{{"id":"{id}","type":"message","role":"assistant","model":"mock","content":[],"stop_reason":null,"usage":{{"input_tokens":10,"output_tokens":0}}}}}}"#)),
+            ("content_block_start", r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#.to_string()),
+        ],
+        pads.iter()
+            .map(|pad| ("content_block_delta", format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":"{pad}"}}}}"#)))
+            .collect(),
+        vec![
+            ("content_block_stop", r#"{"type":"content_block_stop","index":0}"#.to_string()),
+            ("message_delta", format!(r#"{{"type":"message_delta","delta":{{"stop_reason":"end_turn"}},"usage":{{"output_tokens":{chunks}}}}}"#)),
+            ("message_stop", r#"{"type":"message_stop"}"#.to_string()),
+        ],
+    ]
+}
+
 impl StreamFrames {
     fn build(chunks: u32, interval_ms: u64, chunk_bytes: usize) -> Self {
-        let b = |s: String| Bytes::from(s);
         let width = chunk_bytes.max(1);
         // One distinct payload per frame index: the index (as decimal) followed by 'x' padding to
         // `width` bytes, so frame i differs from frame i-1 but every frame is the same size.
-        let pad_for = |i: u32| -> String {
-            let tag = i.to_string();
-            if tag.len() >= width {
-                // The LOW digits, which always differ between consecutive indices. Keeping the
-                // leading ones made frames 10..19 identical at width 1.
-                tag[tag.len() - width..].to_string()
-            } else {
-                let mut s = tag;
-                s.push_str(&"x".repeat(width - s.len()));
-                s
-            }
+        let pads: Vec<String> = (0..chunks.max(1))
+            .map(|i| {
+                let tag = i.to_string();
+                if tag.len() >= width {
+                    // The LOW digits, which always differ between consecutive indices. Keeping the
+                    // leading ones made frames 10..19 identical at width 1.
+                    tag[tag.len() - width..].to_string()
+                } else {
+                    let mut s = tag;
+                    s.push_str(&"x".repeat(width - s.len()));
+                    s
+                }
+            })
+            .collect();
+        let each =
+            |f: &dyn Fn(&str) -> Bytes| -> Vec<Bytes> { pads.iter().map(|p| f(p)).collect() };
+        // What the client receives in total. The closing Responses events repeat it in full.
+        let text: String = pads
+            .iter()
+            .take(chunks as usize)
+            .map(String::as_str)
+            .collect();
+
+        let [a_head, a_deltas, a_tail] = anthropic_events("msg_x", &pads, chunks);
+        let [i_head, i_deltas, i_tail] = anthropic_events("msg_bdrk_x", &pads, chunks);
+        let named = |v: Vec<(&'static str, String)>| -> Vec<Bytes> {
+            v.iter().map(|(name, json)| sse_event(name, json)).collect()
         };
-        let openai_deltas: Vec<Bytes> = (0..chunks.max(1)).map(|i| {
-            let pad = pad_for(i);
-            b(format!("data: {{\"id\":\"chatcmpl-x\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"mock\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{pad}\"}},\"finish_reason\":null}}]}}\n\n"))
-        }).collect();
-        let anthropic_deltas: Vec<Bytes> = (0..chunks.max(1)).map(|i| {
-            let pad = pad_for(i);
-            b(format!("event: content_block_delta\ndata: {{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{{\"type\":\"text_delta\",\"text\":\"{pad}\"}}}}\n\n"))
-        }).collect();
+        let wrapped = |v: Vec<(&'static str, String)>| -> Vec<Bytes> {
+            v.iter()
+                .map(|(_, json)| eventstream::invoke_chunk(json))
+                .collect()
+        };
+
+        // The Responses sequence_number counts every event of the stream from 0: four opening events,
+        // then the deltas, then the closing four.
+        let r_event = |name: &str, seq: usize, rest: &str| {
+            sse_event(
+                name,
+                &format!(r#"{{"type":"{name}","sequence_number":{seq},{rest}}}"#),
+            )
+        };
+        let r_response = |status: &str, output: &str, usage: &str| {
+            format!(
+                r#""response":{{"id":"resp_x","object":"response","created_at":1,"status":"{status}","model":"mock","output":[{output}],"usage":{usage},"error":null,"incomplete_details":null,"instructions":null,"parallel_tool_calls":true,"tools":[],"tool_choice":"auto","temperature":1.0,"top_p":1.0,"metadata":{{}},"previous_response_id":null,"truncation":"disabled","max_output_tokens":null,"store":false}}"#
+            )
+        };
+        let r_item = |status: &str, content: &str| {
+            format!(
+                r#"{{"type":"message","id":"msg_x","status":"{status}","role":"assistant","content":[{content}]}}"#
+            )
+        };
+        let r_part =
+            |text: &str| format!(r#"{{"type":"output_text","text":"{text}","annotations":[]}}"#);
+        let r_at = r#""item_id":"msg_x","output_index":0,"content_index":0"#;
+        let r_end = 4 + chunks as usize;
+        let r_done = r_item("completed", &r_part(&text));
+        let r_usage = format!(
+            r#"{{"input_tokens":10,"input_tokens_details":{{"cached_tokens":0,"cache_write_tokens":0}},"output_tokens":{chunks},"output_tokens_details":{{"reasoning_tokens":0}},"total_tokens":{}}}"#,
+            u64::from(chunks) + 10
+        );
+
+        let gemini = |text: &str, finish: &str, usage: &str| {
+            sse_data(&format!(
+                r#"{{"candidates":[{{"content":{{"role":"model","parts":[{{"text":"{text}"}}]}}{finish},"index":0}}]{usage},"modelVersion":"mock"}}"#
+            ))
+        };
+        let ndjson = |json: String| Bytes::from(json + "\n");
+
         StreamFrames {
-            openai_head: vec![b(r#"data: {"id":"chatcmpl-x","object":"chat.completion.chunk","created":1,"model":"mock","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}"#.to_string() + "\n\n")],
-            openai_deltas,
-            openai_tail: vec![
-                b(r#"data: {"id":"chatcmpl-x","object":"chat.completion.chunk","created":1,"model":"mock","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#.to_string() + "\n\n"),
-                b("data: [DONE]\n\n".to_string()),
-            ],
-            anthropic_head: vec![
-                b("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_x\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"mock\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":0}}}\n\n".to_string()),
-                b("event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n".to_string()),
-            ],
-            anthropic_deltas,
-            anthropic_tail: vec![
-                b("event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n".to_string()),
-                b(format!("event: message_delta\ndata: {{\"type\":\"message_delta\",\"delta\":{{\"stop_reason\":\"end_turn\"}},\"usage\":{{\"output_tokens\":{chunks}}}}}\n\n")),
-                b("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n".to_string()),
-            ],
+            openai: Arc::new(Lane {
+                content_type: SSE,
+                head: vec![sse_data(
+                    r#"{"id":"chatcmpl-x","object":"chat.completion.chunk","created":1,"model":"mock","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}"#,
+                )],
+                deltas: each(&|pad| {
+                    sse_data(&format!(
+                        r#"{{"id":"chatcmpl-x","object":"chat.completion.chunk","created":1,"model":"mock","choices":[{{"index":0,"delta":{{"content":"{pad}"}},"finish_reason":null}}]}}"#
+                    ))
+                }),
+                tail: vec![
+                    sse_data(
+                        r#"{"id":"chatcmpl-x","object":"chat.completion.chunk","created":1,"model":"mock","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#,
+                    ),
+                    sse_data("[DONE]"),
+                ],
+            }),
+            responses: Arc::new(Lane {
+                content_type: SSE,
+                head: vec![
+                    r_event(
+                        "response.created",
+                        0,
+                        &r_response("in_progress", "", "null"),
+                    ),
+                    r_event(
+                        "response.in_progress",
+                        1,
+                        &r_response("in_progress", "", "null"),
+                    ),
+                    r_event(
+                        "response.output_item.added",
+                        2,
+                        &format!(r#""output_index":0,"item":{}"#, r_item("in_progress", "")),
+                    ),
+                    r_event(
+                        "response.content_part.added",
+                        3,
+                        &format!(r#"{r_at},"part":{}"#, r_part("")),
+                    ),
+                ],
+                deltas: pads
+                    .iter()
+                    .enumerate()
+                    .map(|(i, pad)| {
+                        r_event(
+                            "response.output_text.delta",
+                            4 + i,
+                            &format!(r#"{r_at},"delta":"{pad}","logprobs":[]"#),
+                        )
+                    })
+                    .collect(),
+                tail: vec![
+                    r_event(
+                        "response.output_text.done",
+                        r_end,
+                        &format!(r#"{r_at},"text":"{text}","logprobs":[]"#),
+                    ),
+                    r_event(
+                        "response.content_part.done",
+                        r_end + 1,
+                        &format!(r#"{r_at},"part":{}"#, r_part(&text)),
+                    ),
+                    r_event(
+                        "response.output_item.done",
+                        r_end + 2,
+                        &format!(r#""output_index":0,"item":{r_done}"#),
+                    ),
+                    r_event(
+                        "response.completed",
+                        r_end + 3,
+                        &r_response("completed", &r_done, &r_usage),
+                    ),
+                ],
+            }),
+            anthropic: Arc::new(Lane {
+                content_type: SSE,
+                head: named(a_head),
+                deltas: named(a_deltas),
+                tail: named(a_tail),
+            }),
+            // Gemini has no opening event: its first chunk already carries text.
+            gemini: Arc::new(Lane {
+                content_type: SSE,
+                head: Vec::new(),
+                deltas: each(&|pad| gemini(pad, "", "")),
+                tail: vec![gemini(
+                    "",
+                    r#","finishReason":"STOP""#,
+                    &format!(
+                        r#","usageMetadata":{{"promptTokenCount":10,"candidatesTokenCount":{chunks},"totalTokenCount":{}}}"#,
+                        u64::from(chunks) + 10
+                    ),
+                )],
+            }),
+            cohere: Arc::new(Lane {
+                content_type: SSE,
+                head: vec![
+                    sse_event(
+                        "message-start",
+                        r#"{"type":"message-start","id":"x","delta":{"message":{"role":"assistant","content":[],"tool_plan":"","tool_calls":[],"citations":[]}}}"#,
+                    ),
+                    sse_event(
+                        "content-start",
+                        r#"{"type":"content-start","index":0,"delta":{"message":{"content":{"type":"text","text":""}}}}"#,
+                    ),
+                ],
+                deltas: each(&|pad| {
+                    sse_event(
+                        "content-delta",
+                        &format!(
+                            r#"{{"type":"content-delta","index":0,"delta":{{"message":{{"content":{{"text":"{pad}"}}}}}}}}"#
+                        ),
+                    )
+                }),
+                tail: vec![
+                    sse_event("content-end", r#"{"type":"content-end","index":0}"#),
+                    sse_event(
+                        "message-end",
+                        &format!(
+                            r#"{{"type":"message-end","delta":{{"finish_reason":"COMPLETE","usage":{{"billed_units":{{"input_tokens":10,"output_tokens":{chunks}}},"tokens":{{"input_tokens":10,"output_tokens":{chunks}}}}}}}}}"#
+                        ),
+                    ),
+                ],
+            }),
+            cohere_v1: Arc::new(Lane {
+                content_type: "application/stream+json",
+                head: vec![ndjson(
+                    r#"{"is_finished":false,"event_type":"stream-start","generation_id":"x"}"#
+                        .to_string(),
+                )],
+                deltas: each(&|pad| {
+                    ndjson(format!(
+                        r#"{{"is_finished":false,"event_type":"text-generation","text":"{pad}"}}"#
+                    ))
+                }),
+                tail: vec![ndjson(format!(
+                    r#"{{"is_finished":true,"event_type":"stream-end","finish_reason":"COMPLETE","response":{{"response_id":"x","generation_id":"x","text":"{text}","finish_reason":"COMPLETE","meta":{{"api_version":{{"version":"1"}},"tokens":{{"input_tokens":10,"output_tokens":{chunks}}},"billed_units":{{"input_tokens":10,"output_tokens":{chunks}}}}}}}}}"#
+                ))],
+            }),
+            // A real ConverseStream opens a text block with its first delta; contentBlockStart is for
+            // tool use.
+            bedrock: Arc::new(Lane {
+                content_type: eventstream::CONTENT_TYPE,
+                head: vec![eventstream::event(
+                    "messageStart",
+                    r#"{"role":"assistant"}"#,
+                )],
+                deltas: each(&|pad| {
+                    eventstream::event(
+                        "contentBlockDelta",
+                        &format!(r#"{{"contentBlockIndex":0,"delta":{{"text":"{pad}"}}}}"#),
+                    )
+                }),
+                tail: vec![
+                    eventstream::event("contentBlockStop", r#"{"contentBlockIndex":0}"#),
+                    eventstream::event("messageStop", r#"{"stopReason":"end_turn"}"#),
+                    eventstream::event(
+                        "metadata",
+                        &format!(
+                            r#"{{"usage":{{"inputTokens":10,"outputTokens":{chunks},"totalTokens":{}}},"metrics":{{"latencyMs":1}}}}"#,
+                            u64::from(chunks) + 10
+                        ),
+                    ),
+                ],
+            }),
+            bedrock_invoke: Arc::new(Lane {
+                content_type: eventstream::CONTENT_TYPE,
+                head: wrapped(i_head),
+                deltas: wrapped(i_deltas),
+                tail: wrapped(i_tail),
+            }),
             chunks,
             interval: Duration::from_millis(interval_ms),
         }
+    }
+}
+
+/// The stream this request asked for, or `None` for a request that wants one JSON document.
+///
+/// Asked the way each provider's own API is asked, so the routing mirrors `body_for`: the path decides
+/// for Gemini and Bedrock, the body's `stream` flag for the rest. Gemini without `alt=sse` answers a
+/// JSON array on the real API; no gateway in the field asks for that, so it gets the plain document.
+fn stream_lane<'a>(
+    frames: &'a StreamFrames,
+    path: &str,
+    query: Option<&str>,
+    body: &[u8],
+) -> Option<&'a Arc<Lane>> {
+    if path.ends_with("/models") || path.contains("/models?") {
+        return None;
+    }
+    let asked = wants_stream(body);
+    match dialect_for(path) {
+        "bedrock" if path.ends_with("/invoke-with-response-stream") => Some(&frames.bedrock_invoke),
+        "bedrock" => path
+            .ends_with("/converse-stream")
+            .then_some(&frames.bedrock),
+        "gemini" => {
+            let sse = query.is_some_and(|q| q.split('&').any(|p| p == "alt=sse"));
+            (sse && path.ends_with(":streamGenerateContent")).then_some(&frames.gemini)
+        }
+        "openai-responses" => asked.then_some(&frames.responses),
+        "anthropic" => asked.then_some(&frames.anthropic),
+        "cohere" if path.contains("/v2/chat") => asked.then_some(&frames.cohere),
+        "cohere" => asked.then_some(&frames.cohere_v1),
+        // The openai chat path, and the unrecognized paths `body_for` answers as openai.
+        _ => asked.then_some(&frames.openai),
     }
 }
 
@@ -483,48 +772,42 @@ async fn send_frame(
     )
 }
 
-fn sse_response(frames: Arc<StreamFrames>, anthropic: bool, ttft_ms: u64) -> Response<OutBody> {
+/// Send one lane, pacing its deltas at `interval`.
+fn stream_response(
+    lane: Arc<Lane>,
+    chunks: u32,
+    interval: Duration,
+    ttft_ms: u64,
+) -> Response<OutBody> {
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(8);
+    let content_type = lane.content_type;
     tokio::spawn(async move {
         if ttft_ms > 0 {
             tokio::time::sleep(Duration::from_millis(ttft_ms)).await;
         }
-        let (head, deltas, tail) = if anthropic {
-            (
-                &frames.anthropic_head,
-                &frames.anthropic_deltas,
-                &frames.anthropic_tail,
-            )
-        } else {
-            (
-                &frames.openai_head,
-                &frames.openai_deltas,
-                &frames.openai_tail,
-            )
-        };
-        for f in head {
+        for f in &lane.head {
             if !send_frame(&tx, f.clone()).await {
                 return;
             }
         }
-        for i in 0..frames.chunks {
+        // `chunks` of 0 sends none of the (never empty) delta vector. The frames are distinct per
+        // index (index embedded in the pad) so a gateway repeat-guard is fair.
+        for (i, delta) in lane.deltas.iter().take(chunks as usize).enumerate() {
             if i > 0 {
-                tokio::time::sleep(frames.interval).await;
+                tokio::time::sleep(interval).await;
             }
-            // distinct frame per index (index embedded in the pad) so a gateway repeat-guard is fair
-            let delta = &deltas[(i as usize) % deltas.len()];
             if !send_frame(&tx, delta.clone()).await {
                 return;
             }
         }
-        for f in tail {
+        for f in &lane.tail {
             if !send_frame(&tx, f.clone()).await {
                 return;
             }
         }
     });
     Response::builder()
-        .header("content-type", "text/event-stream")
+        .header("content-type", content_type)
         .header("cache-control", "no-cache")
         .body(StreamBody::new(ReceiverStream::new(rx)).boxed())
         .unwrap()
@@ -540,6 +823,7 @@ async fn handle(
     over_tls: bool,
 ) -> Result<Response<OutBody>, Infallible> {
     let path = req.uri().path().to_string();
+    let query = req.uri().query().map(str::to_string);
     if over_tls {
         egress.count_tls(dialect_for(&path));
     }
@@ -642,8 +926,13 @@ async fn handle(
         r.last_path = last_path;
         r.last_snippet = last_snippet;
     }
-    if wants_stream(&reqbody) && (std::ptr::eq(body, OPENAI) || std::ptr::eq(body, ANTHROPIC)) {
-        return Ok(sse_response(frames, std::ptr::eq(body, ANTHROPIC), ttft_ms));
+    if let Some(lane) = stream_lane(&frames, &path, query.as_deref(), &reqbody) {
+        return Ok(stream_response(
+            lane.clone(),
+            frames.chunks,
+            frames.interval,
+            ttft_ms,
+        ));
     }
     if ttft_ms > 0 {
         tokio::time::sleep(Duration::from_millis(ttft_ms)).await;
@@ -970,10 +1259,10 @@ async fn serve_tls(
 mod tests {
     use super::{
         body_for, dialect_for, handle, invoke_shape_ok, is_bedrock_invoke, json_escape, models_for,
-        request_shape_ok, request_shape_ok_at, send_frame, state_json, wants_recording,
-        wants_stream, Arc, BodyExt, Bytes, Egress, Frame, Full, Limited, RecordFlag, Recorder,
-        StreamFrames, ANTHROPIC, BEDROCK_INVOKE, DIALECTS, MAX_BODY_BYTES, OPENAI,
-        SSE_SEND_TIMEOUT,
+        request_shape_ok, request_shape_ok_at, send_frame, state_json, stream_lane,
+        stream_response, wants_recording, wants_stream, Arc, BodyExt, Bytes, Egress, Frame, Full,
+        Lane, Limited, RecordFlag, Recorder, StreamFrames, ANTHROPIC, BEDROCK_INVOKE, DIALECTS,
+        MAX_BODY_BYTES, OPENAI, SSE_SEND_TIMEOUT,
     };
     use hyper::service::service_fn;
     use hyper_util::rt::TokioIo;
@@ -1189,31 +1478,237 @@ mod tests {
         assert!(!wants_stream(b"{}"));
     }
 
-    // Only the openai and anthropic paths synthesise a stream; the others answer their normal JSON
-    // even when asked to stream, and the harness records that as untestable rather than measuring
-    // it. The handler decides by asking whether the body it picked is the openai or the anthropic
-    // one, so which paths select those two bodies is the whole of the streaming routing, and it is
-    // pinned here where it can be checked without standing up a server.
+    /// Every lane by name, so a test that must hold for all of them cannot forget one.
+    fn lanes(f: &StreamFrames) -> [(&'static str, &Arc<Lane>); 8] {
+        [
+            ("openai", &f.openai),
+            ("responses", &f.responses),
+            ("anthropic", &f.anthropic),
+            ("gemini", &f.gemini),
+            ("cohere", &f.cohere),
+            ("cohere_v1", &f.cohere_v1),
+            ("bedrock", &f.bedrock),
+            ("bedrock_invoke", &f.bedrock_invoke),
+        ]
+    }
+
+    // Each provider's stream is asked for the way that provider's API is asked, and answered in its
+    // own framing; the same endpoint without the ask still answers one JSON document.
     #[test]
-    fn exactly_the_openai_and_anthropic_paths_select_a_streamable_body() {
-        assert_eq!(body_for("/v1/chat/completions"), OPENAI);
-        assert_eq!(body_for("/v1/messages"), ANTHROPIC);
-        for path in [
-            "/v1beta/models/m:generateContent",
-            "/model/m/converse",
-            "/v2/chat",
-            "/v1/responses",
+    fn every_provider_dialect_streams_when_asked_its_own_way_and_only_then() {
+        let f = StreamFrames::build(2, 0, 16);
+        let on = br#"{"stream":true}"#;
+        let off = br#"{"messages":[]}"#;
+        let lane = |path: &str, query: Option<&str>, body: &[u8]| {
+            stream_lane(&f, path, query, body).map(|got| {
+                lanes(&f)
+                    .into_iter()
+                    .find(|(_, l)| Arc::ptr_eq(l, got))
+                    .expect("a known lane")
+                    .0
+            })
+        };
+        for (path, want) in [
+            ("/v1/chat/completions", "openai"),
+            // Google's OpenAI-compatible route is OpenAI's wire under Gemini's prefix.
+            ("/v1beta/openai/chat/completions", "openai"),
+            ("/v1/responses", "responses"),
+            ("/v1/messages", "anthropic"),
+            ("/v2/chat", "cohere"),
+            ("/v1/chat", "cohere_v1"),
         ] {
-            assert_ne!(
-                body_for(path),
-                OPENAI,
-                "{path} must not be answered with a streamable body"
+            assert_eq!(lane(path, None, on), Some(want), "{path}");
+            assert_eq!(
+                lane(path, None, off),
+                None,
+                "{path} was not asked to stream"
             );
-            assert_ne!(
-                body_for(path),
-                ANTHROPIC,
-                "{path} must not be answered with a streamable body"
-            );
+        }
+        for (path, query, want) in [
+            (
+                "/v1beta/models/m:streamGenerateContent",
+                Some("alt=sse"),
+                "gemini",
+            ),
+            (
+                "/v1/projects/p/models/m:streamGenerateContent",
+                Some("key=k&alt=sse"),
+                "gemini",
+            ),
+            ("/model/m/converse-stream", None, "bedrock"),
+            (
+                "/model/m/invoke-with-response-stream",
+                None,
+                "bedrock_invoke",
+            ),
+        ] {
+            assert_eq!(lane(path, query, off), Some(want), "{path}");
+        }
+        for (path, query) in [
+            ("/v1beta/models/m:generateContent", Some("alt=sse")),
+            ("/v1beta/models/m:streamGenerateContent", None),
+            ("/model/m/converse", None),
+            ("/model/m/invoke", None),
+            ("/v1/models", None),
+        ] {
+            assert_eq!(lane(path, query, on), None, "{path}");
+        }
+        // The streaming routes are recorded under the dialect they belong to.
+        assert_eq!(
+            dialect_for("/v1/projects/p/models/m:streamGenerateContent"),
+            "gemini"
+        );
+        assert_eq!(dialect_for("/model/m/converse-stream"), "bedrock");
+        // No provider speaks these, so they are neither streamed as themselves nor recorded as a
+        // dialect: a gateway forwarding one unchanged is caught by both.
+        for path in ["/v1/ag-ui/m", "/v1/ui-message-stream/m"] {
+            assert_eq!(dialect_for(path), "other");
+            assert_eq!(body_for(path), OPENAI);
+        }
+    }
+
+    /// What a client of each framing reads out of a whole stream: every event's JSON document.
+    fn documents(name: &str, lane: &Lane) -> Vec<serde_json::Value> {
+        use super::eventstream;
+        let bytes: Vec<u8> = [&lane.head, &lane.deltas, &lane.tail]
+            .into_iter()
+            .flatten()
+            .flat_map(|b| b.to_vec())
+            .collect();
+        let parse = |s: &str| {
+            serde_json::from_str::<serde_json::Value>(s)
+                .unwrap_or_else(|e| panic!("{name}: {e} in {s}"))
+        };
+        if lane.content_type == eventstream::CONTENT_TYPE {
+            return eventstream::decode(&bytes)
+                .into_iter()
+                .map(|(kind, payload)| {
+                    let mut v = parse(&String::from_utf8(payload).expect("utf8"));
+                    v["event"] = kind.into();
+                    v
+                })
+                .collect();
+        }
+        let text = String::from_utf8(bytes).expect("utf8");
+        if name == "cohere_v1" {
+            return text.lines().map(parse).collect();
+        }
+        assert_eq!(lane.content_type, "text/event-stream", "{name}");
+        text.split("\n\n")
+            .filter(|e| !e.is_empty())
+            .filter_map(|e| {
+                let mut lines = e.lines();
+                let first = lines.next().expect("a line");
+                // A named event's name must be the one its document carries.
+                let (named, data) = match first.strip_prefix("event: ") {
+                    Some(n) => (Some(n), lines.next().expect("a data line")),
+                    None => (None, first),
+                };
+                let data = data.strip_prefix("data: ").expect("a data line");
+                if data == "[DONE]" {
+                    return None;
+                }
+                let v = parse(data);
+                if let Some(n) = named {
+                    assert_eq!(v["type"], n, "{name}");
+                }
+                Some(v)
+            })
+            .collect()
+    }
+
+    // EVERY FRAME OF EVERY LANE IS WELL-FORMED, AND THE TEXT AND TERMINATOR ARE WHERE THAT PROVIDER
+    // PUTS THEM. The frames are assembled with format!, so a stray brace would fail every gateway on
+    // this column in a way that reads as the gateway failing to translate.
+    #[test]
+    fn every_lane_is_that_providers_own_stream_from_its_first_event_to_its_last() {
+        const CHUNKS: usize = 3;
+        let f = StreamFrames::build(CHUNKS as u32, 0, 8);
+        let want = "0xxxxxxx1xxxxxxx2xxxxxxx";
+        for (name, lane) in lanes(&f) {
+            let docs = documents(name, lane);
+            let text = |pointer: &str| {
+                docs.iter()
+                    .filter_map(|d| d.pointer(pointer).and_then(|t| t.as_str()))
+                    .collect::<String>()
+            };
+            let (first, last) = (&docs[0], docs.last().expect("an event"));
+            match name {
+                "openai" => {
+                    assert_eq!(text("/choices/0/delta/content"), want);
+                    assert_eq!(first["choices"][0]["delta"]["role"], "assistant");
+                    assert_eq!(last["choices"][0]["finish_reason"], "stop");
+                    assert_eq!(&lane.tail[1][..], b"data: [DONE]\n\n");
+                }
+                "responses" => {
+                    let deltas: String = docs
+                        .iter()
+                        .filter(|d| d["type"] == "response.output_text.delta")
+                        .filter_map(|d| d["delta"].as_str())
+                        .collect();
+                    assert_eq!(deltas, want);
+                    assert_eq!(first["type"], "response.created");
+                    assert_eq!(last["type"], "response.completed");
+                    let done = &last["response"];
+                    assert_eq!(done["status"], "completed");
+                    assert_eq!(done["output"][0]["content"][0]["text"], want);
+                    assert_eq!(done["usage"]["output_tokens"], CHUNKS);
+                    for (i, d) in docs.iter().enumerate() {
+                        assert_eq!(d["sequence_number"], i, "one gapless sequence");
+                    }
+                }
+                "anthropic" => {
+                    assert_eq!(text("/delta/text"), want);
+                    assert_eq!(first["type"], "message_start");
+                    assert_eq!(last["type"], "message_stop");
+                }
+                "gemini" => {
+                    assert_eq!(text("/candidates/0/content/parts/0/text"), want);
+                    assert_eq!(last["candidates"][0]["finishReason"], "STOP");
+                    assert_eq!(last["usageMetadata"]["candidatesTokenCount"], CHUNKS);
+                }
+                "cohere" => {
+                    assert_eq!(text("/delta/message/content/text"), want);
+                    assert_eq!(first["type"], "message-start");
+                    assert_eq!(last["type"], "message-end");
+                    assert_eq!(last["delta"]["usage"]["tokens"]["output_tokens"], CHUNKS);
+                }
+                "cohere_v1" => {
+                    assert_eq!(text("/text"), want);
+                    assert_eq!(first["event_type"], "stream-start");
+                    assert_eq!(last["is_finished"], true);
+                    assert_eq!(last["response"]["text"], want);
+                }
+                "bedrock" => {
+                    assert_eq!(text("/delta/text"), want);
+                    assert_eq!(first["event"], "messageStart");
+                    assert_eq!(last["event"], "metadata");
+                    assert_eq!(last["usage"]["outputTokens"], CHUNKS);
+                }
+                "bedrock_invoke" => {
+                    assert!(docs.iter().all(|d| d["event"] == "chunk"));
+                    assert!(docs.iter().all(|d| d["bytes"].is_string()));
+                    assert_eq!(docs.len(), 2 + CHUNKS + 3);
+                }
+                other => panic!("{other} has no assertions"),
+            }
+        }
+    }
+
+    // The writer sends the whole lane, in order, under the lane's own content type.
+    #[tokio::test]
+    async fn a_streamed_response_carries_every_frame_of_its_lane() {
+        let f = StreamFrames::build(3, 0, 8);
+        for (name, lane) in lanes(&f) {
+            let r = stream_response(lane.clone(), f.chunks, f.interval, 0);
+            assert_eq!(r.headers()["content-type"], lane.content_type, "{name}");
+            let body = r.into_body().collect().await.expect("body").to_bytes();
+            let want: Vec<u8> = [&lane.head, &lane.deltas, &lane.tail]
+                .into_iter()
+                .flatten()
+                .flat_map(|b| b.to_vec())
+                .collect();
+            assert_eq!(&body[..], &want[..], "{name}");
         }
     }
 
@@ -1226,14 +1721,21 @@ mod tests {
     #[test]
     fn consecutive_stream_deltas_differ_in_content_but_not_in_size() {
         let f = StreamFrames::build(8, 0, 16);
-        for deltas in [&f.openai_deltas, &f.anthropic_deltas] {
-            assert_eq!(deltas.len(), 8, "one prebuilt frame per chunk index");
-            for w in deltas.windows(2) {
+        for (name, lane) in lanes(&f) {
+            assert_eq!(lane.deltas.len(), 8, "one prebuilt frame per chunk index");
+            for w in lane.deltas.windows(2) {
                 assert_ne!(
                     w[0], w[1],
-                    "consecutive deltas must differ or a repeat-guard trips"
+                    "{name}: consecutive deltas must differ or a repeat-guard trips"
                 );
-                assert_eq!(w[0].len(), w[1].len(), "every delta must be the same size");
+                // A Responses event also carries its sequence number, whose width grows with it.
+                if name != "responses" {
+                    assert_eq!(
+                        w[0].len(),
+                        w[1].len(),
+                        "{name}: every delta must be the same size"
+                    );
+                }
             }
         }
     }
@@ -1245,7 +1747,7 @@ mod tests {
     fn a_chunk_payload_narrower_than_the_frame_index_is_truncated_not_overflowed() {
         let f = StreamFrames::build(200, 0, 1);
         let sizes: std::collections::BTreeSet<usize> =
-            f.openai_deltas.iter().map(|d| d.len()).collect();
+            f.openai.deltas.iter().map(|d| d.len()).collect();
         assert_eq!(
             sizes.len(),
             1,
@@ -1253,38 +1755,21 @@ mod tests {
         );
         // AND STILL DISTINCT FROM ITS NEIGHBOUR. Truncation kept the LEADING digits, so frames 10..19
         // were all "1" at width 1 and a gateway's repeat-guard saw identical consecutive tokens.
-        for deltas in [&f.openai_deltas, &f.anthropic_deltas] {
-            for w in deltas.windows(2) {
+        for (_, lane) in lanes(&f) {
+            for w in lane.deltas.windows(2) {
                 assert_ne!(w[0], w[1], "consecutive deltas must differ even at width 1");
             }
         }
     }
 
-    // A zero-chunk stream must still build: `chunks.max(1)` keeps the delta vector non-empty, and
-    // the handler indexes it modulo its length, so an empty vector would divide by zero and panic
-    // the whole mock mid-run.
+    // A zero-chunk stream must still build: `chunks.max(1)` keeps the delta vectors non-empty, and
+    // the writer then sends none of them.
     #[test]
     fn a_zero_chunk_stream_still_builds_a_non_empty_delta_vector() {
         let f = StreamFrames::build(0, 0, 16);
-        assert!(!f.openai_deltas.is_empty());
-        assert!(!f.anthropic_deltas.is_empty());
-    }
-
-    // The frames the harness's SSE reader keys off: the openai stream terminates with [DONE] and the
-    // anthropic one with message_stop. A stream that never terminates leaves the reader waiting out
-    // its deadline on every streaming cell.
-    #[test]
-    fn each_stream_dialect_ends_with_the_terminator_its_clients_wait_for() {
-        let f = StreamFrames::build(4, 0, 16);
-        let tail = |v: &Vec<Bytes>| {
-            v.iter()
-                .map(|b| String::from_utf8_lossy(b).into_owned())
-                .collect::<String>()
-        };
-        assert!(tail(&f.openai_tail).contains("data: [DONE]"));
-        assert!(tail(&f.anthropic_tail).contains("message_stop"));
-        assert!(tail(&f.openai_head).contains("\"role\":\"assistant\""));
-        assert!(tail(&f.anthropic_head).contains("message_start"));
+        for (name, lane) in lanes(&f) {
+            assert!(!lane.deltas.is_empty(), "{name}");
+        }
     }
 
     // ── the recorded state document ─────────────────────────────────────────────────────────────
@@ -1739,13 +2224,8 @@ mod tests {
         assert_eq!(v["type"], "message");
         assert_eq!(v["content"][0]["text"], "ok");
         assert!(v["usage"]["input_tokens"].is_u64() && v["usage"]["output_tokens"].is_u64());
-        // Converse on the same prefix keeps its own body, and the streaming invoke variant answers
-        // the same JSON (never SSE: it is not the ANTHROPIC body by identity).
+        // Converse on the same prefix keeps its own body.
         assert!(!is_bedrock_invoke("/model/m/converse"));
-        assert_eq!(
-            body_for("/model/m/invoke-with-response-stream"),
-            BEDROCK_INVOKE
-        );
         assert_ne!(body_for(path), ANTHROPIC);
     }
 

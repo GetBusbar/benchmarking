@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { projectMeasurements, compareMeasurements, compactRecords } from './public-data.mjs';
+import { projectMeasurements, compareMeasurements, compactRecords, INGRESS_PROTOCOLS, PROTOCOLS } from './public-data.mjs';
 import { sealMatrixCellsInPlace } from './seal-matrix.mjs';
 import { applyRunReview } from './run-reviews.mjs';
 import { esc, mdSpan, metricLabel, stateLabel, numberHtml, timeHtml, formatTimestamp } from './render.mjs';
@@ -152,11 +152,10 @@ function shortTrendHtml(t) {
   }
   return `<span class="history-trend trend-${t.state}" title="${esc(`${t.label} vs the previous comparable run${reasons ? `. ${reasons}` : ''}`)}">${esc(t.symbol)} ${t.change_percent > 0 ? '+' : ''}${t.change_percent.toFixed(1)}%</span>`;
 }
-const PROTOCOL_OPTIONS = ['openai','openai-responses','anthropic','gemini','cohere','bedrock'];
 export function historyArticle(family, page, q, comparisons = [], display = family) {
   const link = `/gateways/${family}`;
   const options = values => values.map(v => `<option value="${esc(v)}"${v === q.metric ? ' selected' : ''}>${esc(metricLabel(v))}</option>`).join('');
-  const protocol = (name, value) => `<select name="${name}">${[...new Set([...PROTOCOL_OPTIONS, value])].map(p => `<option value="${esc(p)}"${p === value ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select>`;
+  const protocol = (name, value) => `<select name="${name}">${[...new Set([...(name === 'egress' ? PROTOCOLS : INGRESS_PROTOCOLS), value])].map(p => `<option value="${esc(p)}"${p === value ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select>`;
   // One row per run: the catalog never repeats a run, and a repeated id would be a projection fault, not a second run.
   const points = page.points.filter((p, i, all) => all.findIndex(o => o.run_id === p.run_id) === i);
   const runOption = p => `<option value="${esc(p.run_id)}">${esc(formatTimestamp(p.measured_at) || p.measured_at || 'Undated')} — ${esc(p.gateway_build?.split('@')[0] || 'build not recorded')}</option>`;

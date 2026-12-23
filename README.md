@@ -2,7 +2,7 @@
 
 [![Coverage](https://codecov.io/gh/GetBusbar/benchmarking/branch/dev/graph/badge.svg)](https://codecov.io/gh/GetBusbar/benchmarking)
 
-> **Live board:** [onthebench.ai](https://onthebench.ai) - sortable tables, 6x6 protocol matrix, throughput frontiers, memory curves, methodology, and raw JSON/CSV downloads ([API docs](https://onthebench.ai/gateways/data)).
+> **Live board:** [onthebench.ai](https://onthebench.ai) - sortable tables, 8x6 protocol matrix, throughput frontiers, memory curves, methodology, and raw JSON/CSV downloads ([API docs](https://onthebench.ai/gateways/data)).
 
 A fair, reproducible benchmark for self-hostable AI gateways. Every gateway runs on the same hardware class, against the same deterministic mock, under the same load generator and CPU pinning, using the same frozen measurement binaries. Every number on [onthebench.ai](https://onthebench.ai) regenerates directly from the committed JSON snapshots in [`results/snapshots/`](results/snapshots/).
 
@@ -13,7 +13,7 @@ A fair, reproducible benchmark for self-hostable AI gateways. Every gateway runs
 
 ## The Field (16 Gateways, 207 Measured Cells)
 
-Every gateway is evaluated across a **6x6 protocol matrix** (36 ingress/egress pairs across OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini `generateContent`, Cohere Chat, and Bedrock Converse). Unsupported or untestable pairs are recorded without spending a measurement run; every declared supported cell runs the full latency, throughput frontier, CPU cost, streaming, and memory suite.
+Every gateway is evaluated across an **8x6 protocol matrix**: 48 pairs of what a client speaks against what an upstream speaks. OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini `generateContent`, Cohere Chat and Bedrock Converse are on both axes. AG-UI and the Vercel AI SDK's UI Message Stream are client-only, so they are rows and never columns. Both answer only as a stream, so those rows carry streaming numbers and no request-rate, latency or memory ones. Results taken before these two rows were added cover the first 36 pairs. Unsupported or untestable pairs are recorded without spending a measurement run; every declared supported cell runs the full latency, throughput frontier, CPU cost, streaming, and memory suite.
 
 | Gateway | Language | Distribution | Measured Cells | Manifest |
 | :--- | :--- | :--- | ---: | :--- |
@@ -53,13 +53,13 @@ Every measurement runs on a dedicated AWS **`m7g.4xlarge`** Graviton3 instance (
 
 ## What It Measures
 
-Every served cell in the 6x6 matrix records:
+Every served cell records the following, except that the two client-only rows record streaming only:
 
 - **Protocol capability & translation honesty:** Each ingress/egress pair is probed against the deterministic 6-protocol mock (`mock/`). Any gateway that proxies an ingress path verbatim instead of translating is rejected by the untranslated-passthrough guard. Bedrock endpoints requiring AWS SigV4 that reply `401`/`403` to bearer probes record `"unprobed_auth"` rather than a false negative.
 - **Added latency (us):** `gateway p99 - direct-to-mock p99` at concurrency 1 against a zero-delay mock, reported in microseconds so sub-millisecond overhead stays visible.
 - **Throughput frontier (req/s):** Six monotone tail-latency bounds (**1 ms, 5 ms, 10 ms, 50 ms, 100 ms**, and **unbounded**) extracted from one concurrency sweep. Each bound reports the highest rate achieved while 99% of requests stayed under the bound with zero failed requests, alongside every raw sweep rung and the actual observed tail. Rig-side socket/descriptor limits are detected and discarded rather than blamed on the gateway.
 - **CPU cost per request (us CPU/req):** User plus system CPU time across the gateway's full process tree over a matched-concurrency load window, divided by completed requests, published alongside pinned-core utilization. Any window with request failures or major page faults withholds cost rather than publishing misleading numbers.
-- **Streaming overhead:** Against a paced SSE mock stream (role chunk, 64 content deltas at 20 ms intervals, finish + `[DONE]`):
+- **Streaming overhead:** Against a paced mock stream (64 content deltas at 20 ms intervals) in the upstream provider's own framing, for OpenAI, Anthropic, AG-UI and UI Message Stream clients:
   - **Added TTFT (us):** First-event time minus direct-to-mock at concurrency 1.
   - **Added inter-frame latency (us):** p50/p99 per-frame gap minus direct-to-mock.
   - **Streams sustained:** Highest concurrency where every expected content frame arrives, no stream stalls past 10x the mock's pacing interval, and stream error rate stays under 0.1%. Gateways that buffer or cannot be streamed cleanly record an explicit `Absent` reason (such as `"untestable"` or `"rig_limited"`) instead of a bare `false`.
@@ -120,7 +120,7 @@ BENCH_RIG_DIR=/path/to/verified-rig ./run-on-ec2.sh kill            # terminate 
 
 ### 2. Run Parallel Per-Cell (`--placement per-cell` & `OTB_CELLS`)
 
-A single gateway serving all 36 cells takes several hours sequentially on one box. Per-cell mode gives every measured cell its own fresh `m7g.4xlarge` box, schedules batches within your regional EC2 vCPU quota (`L-1216C47A`), and merges each gateway's pieces back into a single snapshot via [`lib/merge_cells.py`](lib/merge_cells.py). See [`docs/per-cell-boxes.md`](docs/per-cell-boxes.md) for full methodology and disclosure notes.
+A single gateway serving the whole grid takes several hours sequentially on one box. Per-cell mode gives every measured cell its own fresh `m7g.4xlarge` box, schedules batches within your regional EC2 vCPU quota (`L-1216C47A`), and merges each gateway's pieces back into a single snapshot via [`lib/merge_cells.py`](lib/merge_cells.py). See [`docs/per-cell-boxes.md`](docs/per-cell-boxes.md) for full methodology and disclosure notes.
 
 ```sh
 # Dry-run the per-cell batch schedule and estimated cost without calling AWS

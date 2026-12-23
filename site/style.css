@@ -981,7 +981,7 @@ main.wrap{padding-top:1.6rem;padding-bottom:3rem}.publication-article a{overflow
 .publication-article tbody td:first-child, .publication-article td code { white-space: nowrap; }
 .publication-article .history-comparison-reasons { max-width: 24rem; }
 
-/* PHONE: the 6x6 matrix has ~40px per upstream column, so horizontal labels were cut to "OpenA" and
+/* PHONE: the matrix has ~40px per upstream column, so horizontal labels were cut to "OpenA" and
    "Anthr". Turned upright they keep their full names at any width. The frontier sparkline also scales
    to its cell instead of overflowing it by a few pixels. */
 @media (max-width: 640px) {

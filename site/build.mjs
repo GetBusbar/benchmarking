@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { renderDashboard, renderArticle, htmlToMarkdown, esc, datasetMetadata, shellViews, timeHtml, formatTimestamp, proseHtml, mdSpan } from "./render.mjs";
-import { projectMeasurements, measurementsCsv, compareMeasurements, DISCLOSURE, POLICY, ORIGIN, freshness, compactSummary, compactRecords, PROTOCOLS } from "./public-data.mjs";
+import { projectMeasurements, measurementsCsv, compareMeasurements, DISCLOSURE, POLICY, ORIGIN, freshness, compactSummary, compactRecords, INGRESS_PROTOCOLS, PROTOCOLS } from "./public-data.mjs";
 import { measurementTable, gatewayArticle, comparisonArticle, dataArticle, schemaIndex, measurementSchema, openapi, disclosureHtml, buildHtml, factsHtml } from "./evidence.mjs";
 
 import { expandHistorical, historicalMeasurements, historyPoints, currentTrends, historyArticle, historySummary, fieldRankings, rankChanges, metricDirection, PROJECTOR } from "./history.mjs";
@@ -203,7 +203,7 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
       const display=data.gateways.find(g=>familyOf(g.key)===family)?.display||family;
       page(`/gateways/${family}/history`,renderArticle(template,{path:`/gateways/${family}/history`,title:`${display} benchmark history`,body:historyArticle(family,historyPage,q,[],display)}));
     });
-    for (const ingress of PROTOCOLS) for (const egress of PROTOCOLS) {
+    for (const ingress of INGRESS_PROTOCOLS) for (const egress of PROTOCOLS) {
       const bundle=compactRecords(records.filter(m=>m.test.ingress_protocol===ingress && m.test.upstream_protocol===egress));
       const key=`families/${family}/${ingress}--${egress}`;
       json(`/_publication/history/${key}.json`,bundle);
@@ -245,7 +245,7 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
       const {generated_at,published_at,age,age_days,age_as_of,...record}=m; return record;
     }) });
     const metrics=[...new Set(['throughput_rps',...collection.measurements.flatMap(m=>Object.keys(m.metrics))])].filter(metricDirection);
-    for (const ingress of PROTOCOLS) for (const egress of PROTOCOLS) for (const metric of metrics) {
+    for (const ingress of INGRESS_PROTOCOLS) for (const egress of PROTOCOLS) for (const metric of metrics) {
       for (const bound of metric==='throughput_rps' ? ['1','5','10','50','100','none'] : [undefined]) {
         const ranking=fieldRankings(collection,{ingress,egress,metric,bound});
         for (const group of ranking.groups) for (const row of group.rankings) {
@@ -276,7 +276,7 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
     }
   }
   retainField(publication, 'Current field', publishedAt);
-  for (const family of new Set(archives.map(r=>r.gateway_family))) for (const ingress of PROTOCOLS) for (const egress of PROTOCOLS) {
+  for (const family of new Set(archives.map(r=>r.gateway_family))) for (const ingress of INGRESS_PROTOCOLS) for (const egress of PROTOCOLS) {
     const key=`${family}/${ingress}--${egress}`, rows=placements.get(key)||[];
     json(`/_publication/history/placements/${key}.json`,rows);
     if (rows.length) retainShard(`placements/${key}`,rows);

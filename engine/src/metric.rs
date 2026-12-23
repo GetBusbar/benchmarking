@@ -125,6 +125,59 @@ pub trait Metric: Sync {
 
     /// Take the measurement. Runs against a cell already known to be served.
     fn measure(&self, ctx: &CellCtx<'_>) -> Measured;
+
+    /// Whether this group times a STREAM. Every other group times a request that is over as soon as
+    /// the gateway has answered it, which an inbound-only dialect does not have: its every answer is a
+    /// stream the mock paces, so a request rate, a round trip or a cost per request taken there would
+    /// be the mock's pacing published as the gateway's. `process_cell_with` records those groups as
+    /// untestable on such a cell instead of running them.
+    fn times_streams(&self) -> bool {
+        false
+    }
+}
+
+/// Why a request-timing group publishes nothing on an inbound-only cell.
+fn stream_only_detail(dialect: Dialect) -> String {
+    format!(
+        "{dialect} answers only as a stream, which the mock paces, so a request-timing figure here would \
+         measure the mock's pacing rather than the gateway; this row is measured by the streaming groups"
+    )
+}
+
+/// What a request-timing group publishes on an inbound-only cell: every field it declares, absent with
+/// one reason, and for throughput the whole frontier the same way so its columns do not vanish.
+fn stream_only_absences(metric: &dyn Metric, dialect: Dialect) -> Measured {
+    let why = stream_only_detail(dialect);
+    let fields: Filled = metric
+        .fields()
+        .iter()
+        .map(|f| {
+            (
+                *f,
+                Measurement::absent_because(Absent::Untestable, why.clone()),
+            )
+        })
+        .collect();
+    let mut out: Measured = fields.into();
+    if metric.name() == Throughput.name() {
+        let count =
+            || -> Measurement<i64> { Measurement::absent_because(Absent::Untestable, why.clone()) };
+        out.series.frontier = crate::frontier::P99_BOUNDS_US
+            .iter()
+            .map(|b| Some(*b as i64))
+            .chain(std::iter::once(None))
+            .map(|p99_bound_us| crate::record::FrontierReading {
+                p99_bound_us,
+                rps: Measurement::absent_because(Absent::Untestable, why.clone()),
+                concurrency: count(),
+                p99_us: count(),
+                first_disqualified_conc: count(),
+                samples: count(),
+                lower_bound: false,
+            })
+            .collect();
+    }
+    out
 }
 
 /// THE ENGINE'S ENTIRE MEASUREMENT SURFACE.
@@ -189,7 +242,11 @@ pub fn process_cell_with(
         // that line is what makes the cost greppable out of a finished run's log.
         eprintln!("[phase] {} {}", ctx.id, m.name());
         let started = std::time::Instant::now();
-        let produced = m.measure(ctx);
+        let produced = if ctx.dialect.is_inbound_only() && !m.times_streams() {
+            stream_only_absences(*m, ctx.dialect)
+        } else {
+            m.measure(ctx)
+        };
         let took = started.elapsed();
         eprintln!(
             "[phase] {} {} took {:.1}s",
@@ -1202,16 +1259,20 @@ pub const STREAM_TTFT_SAMPLES: usize = 100;
 /// to first token is a property of the rig and would otherwise be charged to whichever gateway
 /// happened to be measured on a slow box.
 ///
-/// A dialect the MOCK cannot stream is a rig limit, not a gateway failure. `Dialect::streams_natively`
-/// already records which two dialects the mock answers with real SSE frames, and its comment is
-/// explicit that a dialect it returns false for must be reported as the rig being unable to pose the
-/// question. Publishing a gateway as "does not stream" because our mock cannot ask is the exact
+/// A dialect the RIG cannot stream is a rig limit, not a gateway failure. `Dialect::streams_as_client`
+/// already records which dialects the engine can open a stream in, and its comment is explicit that a
+/// dialect it returns false for must be reported as the rig being unable to pose the question.
+/// Publishing a gateway as "does not stream" because our mock cannot ask is the exact
 /// harness-bug-as-gateway-property inversion the project forbids.
 pub struct Streaming;
 
 impl Metric for Streaming {
     fn name(&self) -> &'static str {
         "streaming"
+    }
+
+    fn times_streams(&self) -> bool {
+        true
     }
 
     /// The last two are surface-only, feeding `CellStream.stream_c1_note` rather than a published
@@ -1245,15 +1306,9 @@ impl Metric for Streaming {
             f.into()
         };
 
-        // The rig, not the gateway, decides whether this question can be asked at all - and it is
-        // asked of BOTH ends, since the frames come from the egress upstream.
+        // The rig, not the gateway, decides whether this question can be asked at all.
         if let Some(side) = stream_blocked_by(ctx) {
-            return all(Measurement::absent_because(
-                Absent::Untestable,
-                format!(
-                    "the mock does not answer {side} with a native event stream, so the rig cannot pose the streaming question here"
-                ),
-            ));
+            return all(stream_untestable_named(&side));
         }
 
         // THE HEADER SHAPE IS THE DIALECT'S, NOT A HARDCODED BEARER. This was
@@ -1265,11 +1320,15 @@ impl Metric for Streaming {
         // the direct leg carries the dialect's own auth and nothing else, because routing headers
         // select an upstream INSIDE a gateway and mean nothing to the mock.
         let gw_headers = crate::run::headers_for(ctx.cfg, ctx.dialect, &ctx.id.egress);
-        let direct_headers = ctx.dialect.auth_headers(&ctx.cfg.auth);
+        // An inbound-only dialect is referenced against the mock's openai stream, because the mock
+        // stands in for providers and none of them speaks it (`Dialect::direct_reference`).
+        let direct_dialect = ctx.dialect.direct_reference();
+        let direct_headers = direct_dialect.auth_headers(&ctx.cfg.auth);
         // The cell's own model (run::model_for): a fixed model would stream against the wrong
         // upstream on any model-routed gateway's translation cell.
         let model = crate::run::model_for(ctx.cfg, &ctx.id.egress);
         let body = ctx.dialect.stream_body(&model);
+        let direct_body = direct_dialect.stream_body(&model);
 
         let through_gateway = crate::http::post_json_sse(
             ctx.cfg.gateway_addr,
@@ -1282,12 +1341,12 @@ impl Metric for Streaming {
         );
         let direct = crate::http::post_json_sse(
             ctx.cfg.mock_addr,
-            &ctx.dialect.mock_direct_path(&model),
-            body.as_bytes(),
+            &direct_dialect.mock_direct_path(&model),
+            direct_body.as_bytes(),
             &direct_headers,
             STREAM_TIMEOUT,
             STREAM_FRAME_BUDGET,
-            Some(ctx.dialect),
+            Some(direct_dialect),
         );
 
         // A leg that produced no frame has no time to first token. Subtracting against a missing
@@ -1352,31 +1411,47 @@ impl Metric for Streaming {
         // Percentile per leg, THEN differenced - the same shape `AddedLatency` publishes for the
         // non-streaming case - so the two "added" families mean the same thing rather than two
         // things sharing a name.
-        let ttft_samples =
-            |addr: std::net::SocketAddr, path: &str, headers: &[(String, String)]| -> Vec<u64> {
-                (0..STREAM_TTFT_SAMPLES)
-                    .filter_map(|_| {
-                        let o = crate::http::post_json_sse(
-                            addr,
-                            path,
-                            body.as_bytes(),
-                            headers,
-                            STREAM_TIMEOUT,
-                            1,
-                            Some(ctx.dialect),
-                        );
-                        // A non-2xx answer is a lost probe, never a time-to-first-event.
-                        if !answered_2xx(&o) {
-                            return None;
-                        }
-                        o.frame_offsets_us.first().copied()
-                    })
-                    .collect()
-            };
+        let ttft_samples = |addr: std::net::SocketAddr,
+                            path: &str,
+                            body: &str,
+                            headers: &[(String, String)],
+                            dialect: Dialect|
+         -> Vec<u64> {
+            (0..STREAM_TTFT_SAMPLES)
+                .filter_map(|_| {
+                    let o = crate::http::post_json_sse(
+                        addr,
+                        path,
+                        body.as_bytes(),
+                        headers,
+                        STREAM_TIMEOUT,
+                        1,
+                        Some(dialect),
+                    );
+                    // A non-2xx answer is a lost probe, never a time-to-first-event.
+                    if !answered_2xx(&o) {
+                        return None;
+                    }
+                    o.frame_offsets_us.first().copied()
+                })
+                .collect()
+        };
         let gw_path = crate::run::path_for(ctx.cfg, ctx.dialect, &ctx.id.egress);
-        let direct_path = ctx.dialect.mock_direct_path(&model);
-        let mut gw_ttfts = ttft_samples(ctx.cfg.gateway_addr, &gw_path, &gw_headers);
-        let mut direct_ttfts = ttft_samples(ctx.cfg.mock_addr, &direct_path, &direct_headers);
+        let direct_path = direct_dialect.mock_direct_path(&model);
+        let mut gw_ttfts = ttft_samples(
+            ctx.cfg.gateway_addr,
+            &gw_path,
+            &body,
+            &gw_headers,
+            ctx.dialect,
+        );
+        let mut direct_ttfts = ttft_samples(
+            ctx.cfg.mock_addr,
+            &direct_path,
+            &direct_body,
+            &direct_headers,
+            direct_dialect,
+        );
         // LOSS IS REPORTED, not merely counted. A leg that sheds most of its probes still produces a
         // publishable percentile, so the count below is what lets a reader weigh it - and a large loss
         // is worth a line on stderr while the run is still happening.
@@ -1765,41 +1840,27 @@ fn gap_percentile_us(frame_offsets_us: &[u64], pct: f64) -> Option<f64> {
 // scheduler thrashing rather than a bigger gateway - no longer exists. Honest labelling of our own
 // ceiling was the right thing while the ceiling was real; removing the ceiling is better.
 
-/// WHICH SIDE OF THE CELL CANNOT BE STREAMED, if either.
+/// WHICH SIDE OF THE CELL CANNOT BE STREAMED, if any.
 ///
-/// The frames come from the MOCK, standing in for the upstream, so a cell can only be streamed when
-/// BOTH ends can carry one: the ingress dialect has to be posable as a stream, and the egress
-/// upstream has to answer with real SSE frames. Only openai and anthropic do
-/// (`Dialect::streams_natively`, which mirrors the mock's own dispatch).
+/// Only the CLIENT side can block. The mock streams every provider dialect in that provider's own
+/// framing (mock/src/main.rs `stream_lane`), so whichever upstream the gateway calls, real frames come
+/// back. What the rig lacks is a client for four of the dialects (`Dialect::streams_as_client`).
 ///
-/// Guarding on the ingress alone - which all three stream groups did - checks the wrong end. In the
-/// 2026-07-28 field run 20 served cells were ingress openai or anthropic (so the guard let them
-/// through) with egress bedrock, cohere or gemini (so the mock produced no frames at all). Every
-/// window came back `stream_errors == streams, frames: 0` at every concurrency from 1 to 4096, and
-/// the cells published "no concurrency from 1 to 4096 passed the gate": our own rig limit, written
-/// down as the gateway failing to stream. That is the harness-bug-as-gateway-property inversion this
-/// module's own doc forbids, and the untestable branch to state it correctly already existed.
+/// This used to block on the egress too, because the mock streamed only openai and anthropic: in the
+/// 2026-07-28 field run 20 served cells had an egress it could not stream, produced no frames at any
+/// concurrency, and were published as the gateway failing to stream. An egress the mock cannot stream
+/// must never come back without that guard coming back with it.
 fn stream_blocked_by(ctx: &CellCtx<'_>) -> Option<String> {
-    if !ctx.dialect.streams_natively() {
-        return Some(ctx.dialect.as_str().to_string());
-    }
-    // An egress the mock cannot stream blocks the cell just as completely, and it is the end the
-    // frames actually come from. An egress that does not parse as a dialect is left alone: the
-    // measurement below will say what it found rather than this guessing on its behalf.
-    match ctx.id.egress.parse::<crate::ingress::Dialect>() {
-        Ok(eg) if !eg.streams_natively() => Some(eg.as_str().to_string()),
-        _ => None,
-    }
+    (!ctx.dialect.streams_as_client()).then(|| ctx.dialect.as_str().to_string())
 }
 
-/// A dialect the mock cannot stream is a rig limit, not a gateway failure - the same fact
-/// `Streaming::measure` opens with, and it must be stated identically here or the same rig limit
-/// would be published two different ways in one cell.
+/// A dialect the rig cannot stream is a rig limit, not a gateway failure. One wording for both stream
+/// groups, or the same rig limit would be published two different ways in one cell.
 fn stream_untestable_named(side: &str) -> Measurement<f64> {
     Measurement::absent_because(
         Absent::Untestable,
         format!(
-            "the mock does not answer {side} with a native event stream, so the rig cannot pose the streaming question here"
+            "the load generator has no streaming client for the {side} dialect, so the rig cannot pose the streaming question here"
         ),
     )
 }
@@ -1812,6 +1873,10 @@ pub struct StreamsSustained;
 impl Metric for StreamsSustained {
     fn name(&self) -> &'static str {
         "streams_sustained"
+    }
+
+    fn times_streams(&self) -> bool {
+        true
     }
 
     fn fields(&self) -> &'static [&'static str] {
@@ -2732,14 +2797,10 @@ mod tests {
 
     // THE FRAMES COME FROM THE EGRESS, SO THE EGRESS DECIDES WHETHER THERE ARE ANY.
     //
-    // All three stream groups guarded on the INGRESS dialect alone. In the 2026-07-28 field run that
-    // let 20 served cells through with an ingress that streams (openai, anthropic) and an egress the
-    // mock cannot stream (bedrock, cohere, gemini). Every window came back with
-    // `stream_errors == streams` and `frames: 0` at every concurrency from 1 to 4096, and the cells
-    // published "no concurrency from 1 to 4096 passed the gate" - the rig's own limit, recorded as
-    // the gateway failing to stream.
+    // The mock streams every provider dialect, so only the client side can make a cell unposable, and
+    // the dialect it cannot speak is the one named.
     #[test]
-    fn a_cell_whose_egress_cannot_stream_is_the_rigs_limit_not_the_gateways() {
+    fn only_an_ingress_the_rig_cannot_stream_blocks_a_cell_and_no_egress_does() {
         let cfg = crate::run::test_fixture(
             "127.0.0.1:1".parse().expect("addr"),
             "127.0.0.1:1".parse().expect("addr"),
@@ -2752,41 +2813,73 @@ mod tests {
             max_conc: 4,
         };
 
-        // The exact field pairings, and the end that blocks each one.
-        assert_eq!(
-            stream_blocked_by(&ctx(Dialect::Openai, "bedrock")).as_deref(),
-            Some("bedrock")
-        );
-        assert_eq!(
-            stream_blocked_by(&ctx(Dialect::Anthropic, "bedrock")).as_deref(),
-            Some("bedrock")
-        );
-        assert_eq!(
-            stream_blocked_by(&ctx(Dialect::Openai, "cohere")).as_deref(),
-            Some("cohere")
-        );
-        assert_eq!(
-            stream_blocked_by(&ctx(Dialect::Openai, "gemini")).as_deref(),
-            Some("gemini")
-        );
-
-        // The ingress end still blocks, and is named when it is the one at fault.
+        for eg in Dialect::ALL {
+            for ing in Dialect::INGRESS {
+                let want = (!ing.streams_as_client()).then(|| ing.as_str().to_string());
+                assert_eq!(
+                    stream_blocked_by(&ctx(ing, eg.as_str())),
+                    want,
+                    "{ing}>{eg}"
+                );
+            }
+        }
         assert_eq!(
             stream_blocked_by(&ctx(Dialect::Gemini, "openai")).as_deref(),
             Some("gemini")
         );
-        assert_eq!(
-            stream_blocked_by(&ctx(Dialect::Bedrock, "openai")).as_deref(),
-            Some("bedrock")
-        );
+        assert_eq!(stream_blocked_by(&ctx(Dialect::AgUi, "bedrock")), None);
+        assert_eq!(stream_blocked_by(&ctx(Dialect::Openai, "gemini")), None);
+    }
 
-        // Both ends streamable: the question is real and must actually be asked.
-        assert_eq!(stream_blocked_by(&ctx(Dialect::Openai, "openai")), None);
-        assert_eq!(
-            stream_blocked_by(&ctx(Dialect::Anthropic, "anthropic")),
-            None
+    // An inbound-only cell runs the stream groups and records every request-timing group as untestable
+    // with one stated reason: a rate or round trip taken there would be the mock's pacing. No field may
+    // go missing, and the frontier keeps every bound.
+    #[test]
+    fn an_inbound_only_cell_records_request_timing_groups_as_untestable_without_running_them() {
+        let cfg = crate::run::test_fixture(
+            "127.0.0.1:1".parse().expect("addr"),
+            "127.0.0.1:1".parse().expect("addr"),
         );
-        assert_eq!(stream_blocked_by(&ctx(Dialect::Openai, "anthropic")), None);
+        for ing in Dialect::INBOUND_ONLY {
+            let id = crate::cell::CellId::new(ing.as_str(), "openai");
+            let ctx = CellCtx {
+                cfg: &cfg,
+                id: &id,
+                dialect: ing,
+                min_conc: 1,
+                max_conc: 4,
+            };
+            let groups: Vec<&dyn Metric> = METRICS
+                .iter()
+                .copied()
+                .filter(|m| !m.times_streams())
+                .collect();
+            assert_eq!(groups.len(), 4, "throughput, memory, added latency, cost");
+            let started = std::time::Instant::now();
+            let (out, series, _) = process_cell_with(&ctx, &groups);
+            assert!(started.elapsed() < std::time::Duration::from_secs(1));
+            for m in &groups {
+                for f in m.fields() {
+                    assert_eq!(out[f].reason(), Some(&Absent::Untestable), "{ing} {f}");
+                    assert!(out[f].detail().is_some_and(|d| d.contains(ing.as_str())));
+                }
+            }
+            assert_eq!(
+                series.frontier.len(),
+                crate::frontier::P99_BOUNDS_US.len() + 1
+            );
+            for r in &series.frontier {
+                assert_eq!(r.rps.reason(), Some(&Absent::Untestable));
+                assert_eq!(r.concurrency.reason(), Some(&Absent::Untestable));
+            }
+            assert!(series.sweep.is_empty());
+        }
+        let streams: Vec<&str> = METRICS
+            .iter()
+            .filter(|m| m.times_streams())
+            .map(|m| m.name())
+            .collect();
+        assert_eq!(streams, ["streaming", "streams_sustained"]);
     }
 
     // THE GAP DISTRIBUTION IS INSIDE THE STREAM.
