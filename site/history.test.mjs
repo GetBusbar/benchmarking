@@ -20,16 +20,17 @@ test('missing, incompatible and zero-denominator evidence stays neutral',()=>{
 import {readFileSync} from 'node:fs';
 import worker from './worker.mjs';
 import {fileAssets} from './serve.mjs';
+import {withExtraRun} from './test-fixtures.mjs';
 import {schemas} from './api-contract.mjs';
 import Ajv from 'ajv/dist/2020.js';
 const artifact=process.env.OTB_TEST_ARTIFACT;
 test('history pagination, schema and snapshot revisions preserve identities',{skip:!artifact},async()=>{
- const env={ASSETS:fileAssets(artifact)};
+ // kong gets an extra listed run, so one-run pages paginate whether or not the current field has results yet.
+ const env={ASSETS:withExtraRun(fileAssets(artifact),'kong')};
  const get=async path=>worker.fetch(new Request(new URL(path,'https://onthebench.ai')),env);
- // kong carries both published runs (August 2026 and the current field), so one-run pages paginate.
  const response=await get('/api/v1/history?family=kong&limit=1');assert.equal(response.status,200);
  const first=await response.json();assert.equal(first.returned,1);assert.ok(first.next.includes(first.catalog_id));
- const second=await (await get(first.next)).json();assert.equal(second.offset,1);
+ const second=await (await get(first.next)).json();assert.equal(second.offset,1);assert.equal(second.returned,1);
  assert.ok(second.points.every(p=>!first.points.some(old=>old.run_id===p.run_id)));
  const ajv=new Ajv({strict:false});const schema={$ref:'#/components/schemas/HistoryPage',components:{schemas:schemas()}};
  const validate=ajv.compile(schema);assert.ok(validate(first),JSON.stringify(validate.errors));
