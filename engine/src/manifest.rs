@@ -679,7 +679,8 @@ fn pinned_parallelism(ncore: u32) -> Vec<(String, String)> {
 ///
 /// Empty means undeclared. Otherwise it must be one row per `Dialect::ALL` ingress, or one per
 /// `Dialect::INGRESS` once the inbound-only rows are in, each exactly one '0'/'1' per egress:
-/// `matrix_declared_capable` reads every other byte as a declared '0', and a short row as undeclared, so a malformed grid would silently skip or probe the wrong cells.
+/// `matrix_declared_capable` reads every other byte as a declared '0', and a short row as undeclared,
+/// so a malformed grid would silently skip or probe the wrong cells.
 fn matrix_shape_problem(matrix: &[String]) -> Option<String> {
     let n = crate::ingress::Dialect::ALL.len();
     if matrix.is_empty() {
@@ -2753,9 +2754,9 @@ mod real_field_tests {
                     )
                     .and_then(Result::ok)
                     .unwrap_or_else(|| panic!("{name} must build a spec"));
-                let crate::launch::LaunchKind::Docker { env, .. } = &spec.kind else {
-                    panic!("{name} is a container entrant")
-                };
+                // Containers and native processes alike: the pin applies to whatever is launched.
+                let (crate::launch::LaunchKind::Docker { env, .. }
+                | crate::launch::LaunchKind::Native { env, .. }) = &spec.kind;
                 let v = env
                     .iter()
                     .find(|(k, _)| k == "GOMAXPROCS")
@@ -2781,19 +2782,17 @@ mod real_field_tests {
     #[test]
     fn a_native_entrant_can_require_that_a_variable_is_absent_not_merely_unset_by_us() {
         use std::time::Duration;
-        let f = field();
-        let scrubbing: Vec<_> = f
-            .iter()
-            .filter(|(_, m)| {
-                m.launch.as_ref().is_some_and(
-                    |l| matches!(l, LaunchDecl::Native { env_unset, .. } if !env_unset.is_empty()),
-                )
-            })
-            .collect();
-        assert!(
-            !scrubbing.is_empty(),
-            "at least one entrant must scrub the environment it is launched with; that requirement is why this field exists"
-        );
+        // Declared on every real native entrant rather than found on one: which entrant needs a removal
+        // changes with its version, and today none does.
+        let mut scrubbing = field();
+        scrubbing.retain(|_, m| match &mut m.launch {
+            Some(LaunchDecl::Native { env_unset, .. }) => {
+                env_unset.push("EXAMPLE_REPO".to_string());
+                true
+            }
+            _ => false,
+        });
+        assert!(!scrubbing.is_empty(), "the field has native entrants");
 
         for (name, m) in scrubbing {
             let spec = m
@@ -2896,10 +2895,17 @@ mod real_field_tests {
             let gw_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../gateways")
                 .join(name);
+            // A prefetch.sh produces files the manifest mounts, on the box and before validation, so
+            // in a bare checkout a mount it would have made is the one problem that is not one.
+            let prefetches = gw_dir.join("prefetch.sh").is_file();
+            let problems: Vec<String> = real
+                .problems(&gw_dir)
+                .into_iter()
+                .filter(|p| !(prefetches && p.starts_with("launch mounts")))
+                .collect();
             assert!(
-                real.problems(&gw_dir).is_empty(),
-                "{name} is a real entrant and must validate clean: {:?}",
-                real.problems(&gw_dir)
+                problems.is_empty(),
+                "{name} is a real entrant and must validate clean: {problems:?}"
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
