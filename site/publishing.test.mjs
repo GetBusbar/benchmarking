@@ -8,6 +8,7 @@ import { parseHTML } from "linkedom/worker";
 import { metricRecord, compareMeasurements, projectMeasurements, measurementsCsv } from "./public-data.mjs";
 import { renderDashboard, htmlToMarkdown } from "./render.mjs";
 import { fileAssets } from "./serve.mjs";
+import { withExtraRun } from "./test-fixtures.mjs";
 import worker from "./worker.mjs";
 
 function measured(id, overrides = {}) {
@@ -250,8 +251,12 @@ test("thin HTML, semantic guide, compact exports and run discovery", { skip: !ar
   const dictionaryResponse = await call(`/api/v1/definitions/${pub.dataset_id}`);
   assert.equal(dictionaryResponse.status, 200); assert.match(dictionaryResponse.headers.get("Cache-Control"), /immutable/);
   if (full.measurements.length) assert.ok(csv.length < (await (await call(`/gateways/data.csv?gateway=${first}&compact=0`)).text()).length);
-  const runs = await (await call("/api/v1/runs?family=kong&limit=1")).json();
+  const paged = { ASSETS: withExtraRun(fileAssets(artifact), "kong") };
+  const runsPage = async url => (await worker.fetch(new Request(url), paged)).json();
+  const runs = await runsPage("https://onthebench.ai/api/v1/runs?family=kong&limit=1");
   assert.ok(runs.runs.every(r => r.gateway_family === "kong")); assert.equal(runs.limit, 1); assert.ok(runs.next);
+  const nextRuns = await runsPage(runs.next);
+  assert.equal(nextRuns.offset, 1); assert.equal(nextRuns.runs.length, 1); assert.notEqual(nextRuns.runs[0].id, runs.runs[0].id);
   assert.equal((await call("/api/v1/runs?family=nonexistent")).status, 404);
   for (const path of ["/", "/gateways", "/gateways/performance", "/gateways/memory", "/gateways/charts"]) {
     const html = await (await call(path)).text(), doc = parseHTML(html).document;

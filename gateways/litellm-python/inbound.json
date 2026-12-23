@@ -3,5 +3,5 @@
     "ag-ui": "000000",
     "ui-message-stream": "000000"
   },
-  "note": "Pinned v1.114.2 has no AG-UI and no UI Message Stream endpoint. A search of the BerriAI/litellm default branch on 2026-12-23 found no AG-UI code; a UI Message Stream adapter (litellm/chat/adapters/vercel_ai.py) exists there but not in the pinned tag. Recheck when the pin moves."
+  "note": "Pinned v1.115.0 has no AG-UI endpoint. It has a Vercel AI SDK endpoint, POST /v1/litellm-chat/vercel-ai/chat (litellm/chat/adapters/vercel_ai.py), but only for conversations created first through POST /v1/litellm-chat/conversations and stored in the gateway database; without a database it answers 503 (litellm/proxy/chat_endpoints.py). There is no single-request form, so the row, which sends independent stateless requests, is not declared. Read from source on 2026-12-23, not run. Recheck when the pin moves."
 }

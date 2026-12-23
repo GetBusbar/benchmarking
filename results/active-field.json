@@ -1,7 +1,7 @@
 {
-  "id": "otb-20261110T173446Z",
-  "engine_commit": "d240badd966933fa19eec0606b2d1f3945f18ad2",
-  "started_at": "2026-11-10T17:34:46Z",
+  "id": "otb-20261223T225007Z",
+  "engine_commit": "159fdc3ff691d800c80f60cc0e7779cf416f635c",
+  "started_at": "2026-12-23T22:50:07Z",
   "gateways": [
     "agentgateway",
     "aisix",

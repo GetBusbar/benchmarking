@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Standalone Rust server from the official v1.114.2 source release.
+# Standalone Rust server from the official v1.115.0 source release.
 set -euo pipefail
 GW_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="$GW_DIR/src"
-COMMIT=262abf4f94f480c68fa062ce63c3765d0ed68903 # tag v1.114.2
+COMMIT=ef506e3adba5ac880e315514593d6fa479cfe146 # tag v1.115.0
 sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q git build-essential pkg-config libssl-dev cmake
 [ -d "$SRC/.git" ] || git clone --filter=blob:none --no-checkout https://github.com/BerriAI/litellm.git "$SRC"
-git -C "$SRC" fetch --depth=1 origin tag v1.114.2
+git -C "$SRC" fetch --depth=1 origin tag v1.115.0
 git -C "$SRC" checkout --detach "$COMMIT"
 [ "$(git -C "$SRC" rev-parse HEAD)" = "$COMMIT" ]
 cargo build --manifest-path "$SRC/litellm/rust/Cargo.toml" --release --locked -p litellm-gateway --bin litellm-gateway

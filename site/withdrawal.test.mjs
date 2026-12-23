@@ -52,7 +52,7 @@ test('withdrawal list keeps exactly the August 2026 field and the current field'
   if(augustShas.has(sha)||isCurrentField(snap)) { assert.equal(withdrawnRuns[sha],undefined,f); continue; }
   assert.ok(withdrawnRuns[sha],`${f} is neither the August field nor the current field and must be withdrawn`);
   assert.equal(withdrawnRuns[sha].gateway,snap.gateway,f);
-  if(snap.measured_at>='2026-11') { intermediate++; assert.match(withdrawnRuns[sha].reason,/Engine development run \(November 2026\)|Halted provisional field|Discarded refresh/,f); }
+  if(snap.measured_at>='2026-11') { intermediate++; assert.match(withdrawnRuns[sha].reason,/Engine development run \(November 2026\)|Halted provisional field|Discarded refresh|Superseded field/,f); }
  }
  assert.ok(intermediate>=40,`expected the November engine-development runs to be withdrawn, found ${intermediate}`);
 });

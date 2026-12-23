@@ -2172,6 +2172,74 @@
     "058478a7bee3a3c7f7dbaf624804289b714611f0bbc439f25c763d511df49267": {
       "gateway": "tensorzero",
       "reason": "Metadata-only record of an engine development run (July–August 2026), not part of the published history."
+    },
+    "fa351efdcee949e977dd1d4331440512b3e913a74b878f4bd1b19a7c7ca2900c": {
+      "gateway": "agentgateway",
+      "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "ef0cff28391e0017f17c4b7c01e0171c62359468b787de48402bc3408df76915": {
+      "gateway": "aisix",
+      "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "cc145fc7e19bd52b5c47dc4c3db32fb0511f656418b54e198d2b3cf922523d3f": {
+      "gateway": "apisix",
+      "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "c253d4668350f1793f587661b425702d5448ca78d04ec9144589514b6064ebd7": {
+      "gateway": "bifrost",
+      "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "16d2da7bc28375e55402b153f0f49b1550d5556f6ebb71eda60b8c3c47ad8d5f": {
+      "gateway": "busbar",
+      "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "a2e48748e7d32dc2c43856800598b0b14b27a3b51460b76de0b95f4915ca50cb": {
+      "gateway": "choreolabs",
+      "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "f6e038780b29f86549f840f902ac96740154f0f0ef2a66a3fd9dcd4bc3b83bad": {
+      "gateway": "gomodel",
+      "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "4a55ff2dcc509c5e03f85bd92e36b949ac410653128ccc77d60019bb3aaf2558": {
+      "gateway": "helicone",
+      "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "558a1502d4a7ea1f2b74c745739723084c953a3ae5dcf16760a2694a92c21270": {
+      "gateway": "higress",
+      "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "d4b6d413ea59fd281dacf70be5988600ace51a15e8665c6c7dedcc87dd2cd2fb": {
+      "gateway": "kong",
+      "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "10bb57507b26d310b59f12956034785b615cd5338cdaf5cee0e587c350c53acf": {
+      "gateway": "litellm-python",
+      "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "69d8e6ed325740d9da7f0aaf31b815418c4801eb6549b2e2c68f768a92af3ad4": {
+      "gateway": "litellm-rust",
+      "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "c9427cc70e392f48beb8e68d908f8924a7330748ac291dab1cd902b3f14c542f": {
+      "gateway": "one-api",
+      "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "0a4ce97da36f11e7c407eef9280f69688b7ea1f007616709f0b914993cb8ba8e": {
+      "gateway": "plano",
+      "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "670dce412ba19689b30f84f64cb8b9c31fc07125970bd210617247c56c23bfcc": {
+      "gateway": "portkey",
+      "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "e1970318de8934076256f5f37dbf5d7fb6019f1dd5bb339bd959ac71a0a1a8e1": {
+      "gateway": "tensorzero",
+      "reason": "Superseded field otb-20261110T173446Z on engine d240badd (6x6 matrix); replaced by the 8x6 field on 159fdc3f. Raw file retained in Git."
+    },
+    "f33ab405e1e3320b04c6d207e0d48da369ad61390abd0ca745605162c0bf4363": {
+      "gateway": "choreolabs",
+      "reason": "Metadata-only record of the superseded field otb-20261110T173446Z on engine d240badd; withdrawn with its run."
     }
   }
 }
