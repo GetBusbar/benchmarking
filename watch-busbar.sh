@@ -36,9 +36,9 @@ STATE="${BENCH_STATE_DIR:-$HOME/.cache/gateway-bench}"
 KEYFILE="$STATE/gateway-bench-key.pem"
 PARTIAL="$HERE/results/partial"
 REMOTE_SNAP="/home/ubuntu/benchmarking/results/snapshots/$GW.json"
-# 6x6 for a field run; override when the grid is narrowed (OTB_DIALECTS) so the ETA is against the
+# 8x6 for a field run; override when the grid is narrowed (OTB_DIALECTS) so the ETA is against the
 # grid that is actually running.
-CELLS_TOTAL="${CELLS_TOTAL:-36}"
+CELLS_TOTAL="${CELLS_TOTAL:-48}"
 # Give up after this many consecutive polls that could not read the box at all (240 s apart), and
 # after this many polls that saw the run over with no final snapshot to pull.
 MAX_UNREADABLE="${MAX_UNREADABLE:-6}"
