@@ -799,6 +799,7 @@ fn qualify_box(cfg: &SuiteConfig, history: &[f64]) -> serde_json::Value {
         cell_paths: Default::default(),
         matrix: Vec::new(),
         matrix_note: String::new(),
+        inbound_note: String::new(),
         untestable_cells: Vec::new(),
         untestable_note: String::new(),
     };
@@ -1038,6 +1039,7 @@ fn run_suite_qualified(
             .cell_paths_for(&cfg.gw_cores, cfg.mock_addr.port(), &cfg.gw_dir),
         matrix: cfg.manifest.matrix.clone(),
         matrix_note: cfg.manifest.matrix_note.clone(),
+        inbound_note: cfg.manifest.inbound_note.clone(),
         untestable_cells: cfg.manifest.untestable.clone(),
         untestable_note: cfg.manifest.untestable_note.clone(),
         relaunch: cfg

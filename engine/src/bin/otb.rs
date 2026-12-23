@@ -308,6 +308,7 @@ fn main() -> ExitCode {
                 // every cell is probed, exactly as before this field existed.
                 matrix: Vec::new(),
                 matrix_note: String::new(),
+                inbound_note: String::new(),
                 untestable_cells: Vec::new(),
                 untestable_note: String::new(),
                 relaunch: None,
@@ -439,8 +440,8 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             // The grid and the search range are overridable, not only for convenience: the full
-            // default run is 36 cells x a peak search x a pinned child per rung, and an end-to-end
-            // run that cannot be shrunk cannot be tested. Passing nothing here gets the same
+            // default run is 48 cells (8 ingress x 6 egress) x a peak search x a pinned child per rung,
+            // and an end-to-end run that cannot be shrunk cannot be tested. Passing nothing here gets the same
             // defaults a field run uses.
             let raw_dialects = std::env::var("OTB_DIALECTS").ok();
             let dialects = match otb_engine::ingress::dialects_from(raw_dialects.as_deref()) {

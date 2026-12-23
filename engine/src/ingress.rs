@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 Busbar Inc and contributors
 //
-// The protocol-dialect knowledge: for each of the six dialects a client of this benchmark can
-// speak, what URL path carries it, what a probe body looks like, and whether the mock upstream can
-// answer that dialect with a real SSE stream.
+// The protocol-dialect knowledge: for each of the eight dialects a client of this benchmark can
+// speak, what URL path carries it, what a probe body looks like, and whether the engine can ask it
+// for a stream. Six of the eight are also what an upstream speaks; AG-UI and the Vercel AI SDK's UI
+// Message Stream are spoken by clients only (`Dialect::INBOUND_ONLY`), so the grid is 8 ingress x 6
+// egress.
 //
-// Gemini and bedrock carry the model in the URL PATH, not the body: `path` takes the model as a
+// Gemini and bedrock (and both inbound-only dialects) carry the model in the URL PATH, not the body: `path` takes the model as a
 // parameter and returns a fresh `String` on every call, so there is no global and no stored value
 // that a later step switching models per column could leave stale.
 //
 // Every dialect is a variant of `Dialect`, and every function below matches on it exhaustively (no
-// wildcard arm), so a seventh dialect is a compile error here, not a silent fallthrough to whatever
+// wildcard arm), so a ninth dialect is a compile error here, not a silent fallthrough to whatever
 // the default arm happened to return.
 
 use std::fmt;
 use std::str::FromStr;
 
-/// One of the six request shapes this benchmark speaks, on either side of a gateway. These are
+/// One of the request shapes this benchmark speaks. The first six exist on either side of a gateway;
+/// the last two are client-facing only (`Dialect::INBOUND_ONLY`). These are
 /// protocol dialects (what a client sends, what an upstream expects), not any one vendor's gateway
 /// product.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -27,6 +30,11 @@ pub enum Dialect {
     Gemini,
     Cohere,
     Bedrock,
+    /// AG-UI 1.0: `POST /v1/ag-ui/{model}` with a `RunAgentInput`, answered as an AG-UI event stream.
+    AgUi,
+    /// The Vercel AI SDK's UI Message Stream v1 (what `useChat` speaks):
+    /// `POST /v1/ui-message-stream/{model}`, answered as SSE ending in `[DONE]`.
+    UiMessageStream,
 }
 
 /// Which dialects a run should walk, from the value of `OTB_DIALECTS`.
@@ -37,10 +45,14 @@ pub enum Dialect {
 /// to zero.
 ///
 /// A value that names something we do not know is still an ERROR, not a silent fallback to all: an
-/// operator who asked for one dialect and got six would be publishing a grid they did not request.
+/// operator who asked for one dialect and got eight would be publishing a grid they did not request.
+///
+/// The one list drives both axes: every named dialect is an ingress row, and the named dialects an
+/// upstream can speak are the egress columns. A list naming only inbound-only dialects therefore has
+/// no column to measure and is refused rather than run as an empty grid.
 pub fn dialects_from(value: Option<&str>) -> Result<Vec<Dialect>, String> {
     let Some(list) = value.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok(Dialect::ALL.to_vec());
+        return Ok(Dialect::INGRESS.to_vec());
     };
     // EVERY UNKNOWN NAME IS AN ERROR, not just a list where they ALL are.
     //
@@ -92,6 +104,13 @@ pub fn dialects_from(value: Option<&str>) -> Result<Vec<Dialect>, String> {
             "OTB_DIALECTS={list:?} named no dialect this build knows"
         ));
     }
+    if parsed.iter().all(|d| d.is_inbound_only()) {
+        return Err(format!(
+            "OTB_DIALECTS={list:?} names only client-facing dialects, which no upstream speaks, so the \
+             grid would have no egress column; add at least one of: {}",
+            Dialect::ALL.map(|d| d.as_str()).join(", ")
+        ));
+    }
     Ok(parsed)
 }
 
@@ -113,8 +132,9 @@ pub fn cells_from(
     let mut bad: Vec<String> = Vec::new();
     for name in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         let walked = |d: &str| d.parse::<Dialect>().ok().filter(|d| dialects.contains(d));
+        let upstream = |d: &str| walked(d).filter(|d| !d.is_inbound_only());
         match name.split_once('>') {
-            Some((i, e)) if walked(i.trim()).is_some() && walked(e.trim()).is_some() => {
+            Some((i, e)) if walked(i.trim()).is_some() && upstream(e.trim()).is_some() => {
                 cells.insert(format!("{}>{}", i.trim(), e.trim()));
             }
             _ => bad.push(name.to_string()),
@@ -152,7 +172,13 @@ impl Dialect {
     /// gemini `candidates[].content.parts[].text`, cohere v2 `message.content[type=text].text`,
     /// bedrock converse `output.message.content[].text`. An `"error"` member that is present and
     /// not `null` is a failure (openai-responses carries `"error": null` on every success).
+    ///
+    /// The inbound-only dialects have no non-streaming form: their whole answer IS the event stream,
+    /// so their body is judged as one complete SSE run (`run_stream_problem`).
     pub fn nonstream_response_problem(self, body: &[u8]) -> Option<String> {
+        if self.is_inbound_only() {
+            return self.run_stream_problem(body);
+        }
         let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else {
             return Some(format!(
                 "the 2xx body is not JSON, so it is not a response of the {self} dialect"
@@ -208,13 +234,77 @@ impl Dialect {
                 parts(&v["output"]["message"]["content"], None),
                 "output.message.content[].text",
             ),
+            // Returned above: these two are judged as a stream, never as one JSON document.
+            Self::AgUi | Self::UiMessageStream => (false, "an event stream"),
         };
         (!ok).then(|| {
             format!("the 2xx body is not a response of the {self} dialect with assistant text at {wanted}")
         })
     }
 
-    /// Every dialect, in the canonical order used across the harness (lib/ingress.sh, matrix/run.sh).
+    /// Why a complete 2xx SSE body is NOT a finished run of this inbound-only dialect, or `None`.
+    ///
+    /// The event names are the protocols' own. AG-UI: `RUN_STARTED` first, text in
+    /// `TEXT_MESSAGE_CONTENT.delta`, `RUN_FINISHED` last, `RUN_ERROR` for a failed run. UI Message
+    /// Stream: `start` first, text in `text-delta.delta`, `finish` then the `[DONE]` sentinel last,
+    /// `error` for a failed run. A stream that opened and then broke is not an answer a client can use,
+    /// so the terminal event is required as well as the text.
+    fn run_stream_problem(self, body: &[u8]) -> Option<String> {
+        let body = String::from_utf8_lossy(body).replace("\r\n", "\n");
+        let mut events: Vec<String> = body
+            .split("\n\n")
+            .map(|event| {
+                event
+                    .lines()
+                    .filter_map(|l| l.strip_prefix("data:"))
+                    .map(|d| d.strip_prefix(' ').unwrap_or(d))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .filter(|data| !data.is_empty())
+            .collect();
+        if events.is_empty() {
+            return Some(format!(
+                "the 2xx body carries no SSE event, so it is not a response of the {self} dialect"
+            ));
+        }
+        let (first, last, error) = if self == Self::AgUi {
+            ("RUN_STARTED", "RUN_FINISHED", "RUN_ERROR")
+        } else {
+            if events.pop().as_deref() != Some("[DONE]") {
+                return Some(format!("the 2xx {self} stream did not end with [DONE]"));
+            }
+            ("start", "finish", "error")
+        };
+        let mut kinds = Vec::with_capacity(events.len());
+        for data in &events {
+            let kind = serde_json::from_str::<serde_json::Value>(data)
+                .ok()
+                .and_then(|v| v["type"].as_str().map(str::to_string));
+            let Some(kind) = kind else {
+                return Some(format!(
+                    "the 2xx {self} stream carries an event that is not a typed JSON object"
+                ));
+            };
+            kinds.push(kind);
+        }
+        if kinds.iter().any(|k| k == error) {
+            return Some(format!("the 2xx {self} stream carries a {error} event"));
+        }
+        if kinds.first().map(String::as_str) != Some(first)
+            || kinds.last().map(String::as_str) != Some(last)
+        {
+            return Some(format!(
+                "the 2xx {self} stream is not a complete run: it must open with {first} and close \
+                 with {last}"
+            ));
+        }
+        (!events.iter().any(|data| self.sse_event_is_content(data)))
+            .then(|| format!("the 2xx {self} stream finished without any assistant text"))
+    }
+
+    /// Every dialect an UPSTREAM can speak, in the canonical order used across the harness: the
+    /// egress axis, and the first six rows of the ingress axis. `bench-audit.py` reads this list.
     pub const ALL: [Dialect; 6] = [
         Dialect::Openai,
         Dialect::OpenaiResponses,
@@ -223,6 +313,43 @@ impl Dialect {
         Dialect::Cohere,
         Dialect::Bedrock,
     ];
+
+    /// The dialects only a CLIENT speaks. No model provider serves them, so they are ingress rows and
+    /// never egress columns, and both answer only as a stream.
+    pub const INBOUND_ONLY: [Dialect; 2] = [Dialect::AgUi, Dialect::UiMessageStream];
+
+    /// The ingress axis: `ALL`, then `INBOUND_ONLY`. Appended rather than interleaved, so every cell of
+    /// the original six rows keeps its position.
+    pub const INGRESS: [Dialect; 8] = [
+        Dialect::Openai,
+        Dialect::OpenaiResponses,
+        Dialect::Anthropic,
+        Dialect::Gemini,
+        Dialect::Cohere,
+        Dialect::Bedrock,
+        Dialect::AgUi,
+        Dialect::UiMessageStream,
+    ];
+
+    /// Whether only a client speaks this dialect (see `INBOUND_ONLY`).
+    pub fn is_inbound_only(self) -> bool {
+        matches!(self, Dialect::AgUi | Dialect::UiMessageStream)
+    }
+
+    /// The dialect the DIRECT-TO-MOCK reference leg speaks for a cell with this ingress.
+    ///
+    /// A provider dialect is its own reference. An inbound-only dialect has none - the mock stands in
+    /// for model providers and no provider speaks AG-UI - so those rows are differenced against the
+    /// mock's openai stream: same frame count, same pacing, same first-frame behaviour as every other
+    /// stream the mock sends. The added figures on those rows therefore include the whole cost of
+    /// producing the client protocol, which is the work the gateway did.
+    pub fn direct_reference(self) -> Dialect {
+        if self.is_inbound_only() {
+            Dialect::Openai
+        } else {
+            self
+        }
+    }
 
     /// The canonical short name used on the wire, in JSON, and in every shell script this ports.
     pub fn as_str(&self) -> &'static str {
@@ -233,6 +360,8 @@ impl Dialect {
             Dialect::Gemini => "gemini",
             Dialect::Cohere => "cohere",
             Dialect::Bedrock => "bedrock",
+            Dialect::AgUi => "ag-ui",
+            Dialect::UiMessageStream => "ui-message-stream",
         }
     }
 
@@ -249,12 +378,17 @@ impl Dialect {
             Dialect::Gemini => format!("/v1beta/models/{model}:generateContent"),
             Dialect::Cohere => "/v2/chat".to_string(),
             Dialect::Bedrock => format!("/model/{model}/converse"),
+            Dialect::AgUi => format!("/v1/ag-ui/{model}"),
+            Dialect::UiMessageStream => format!("/v1/ui-message-stream/{model}"),
         }
     }
 
-    /// The probe request body for this dialect (matrix/run.sh's `ingress_body`). Gemini and bedrock
-    /// carry no "model" key: for those two the model already rode in the path, and repeating it in
-    /// the body is not part of the wire shape either script sends.
+    /// The probe request body for this dialect (matrix/run.sh's `ingress_body`). Gemini, bedrock and
+    /// the two inbound-only dialects carry no "model" key: for those the model already rode in the
+    /// path, and repeating it in the body is not part of the wire shape.
+    ///
+    /// AG-UI's is a `RunAgentInput` with its three required members; UI Message Stream's is what
+    /// `useChat` posts for a new user message.
     pub fn body(&self, model: &str) -> String {
         match self {
             Dialect::Openai => {
@@ -275,6 +409,14 @@ impl Dialect {
             Dialect::Bedrock => {
                 r#"{"messages":[{"role":"user","content":[{"text":"hello"}]}]}"#.to_string()
             }
+            Dialect::AgUi => {
+                r#"{"threadId":"bench","runId":"bench-1","messages":[{"id":"m1","role":"user","content":"hello"}]}"#
+                    .to_string()
+            }
+            Dialect::UiMessageStream => {
+                r#"{"id":"bench","trigger":"submit-message","messages":[{"id":"m1","role":"user","parts":[{"type":"text","text":"hello"}]}]}"#
+                    .to_string()
+            }
         }
     }
 
@@ -282,11 +424,12 @@ impl Dialect {
     /// `mock_direct_path`). The mock routes on these same canonical paths regardless of any
     /// per-gateway ingress override, so this is deliberately not a function of any manifest: it is
     /// the mock's own fixed routing, independent of whatever path the gateway under test answers on.
-    /// Numerically identical to `path` for every dialect (the mock's canonical route IS the
+    /// Numerically identical to `path` for every provider dialect (the mock's canonical route IS the
     /// canonical default), kept as its own function because the two answer different questions and
     /// a manifest override can make them diverge for the gateway-facing path but never for this one.
+    /// An inbound-only dialect resolves to its reference's route: the mock serves no such endpoint.
     pub fn mock_direct_path(&self, model: &str) -> String {
-        self.path(model)
+        self.direct_reference().path(model)
     }
 
     /// How a client of THIS dialect authenticates, and any version header the wire requires.
@@ -295,7 +438,7 @@ impl Dialect {
     /// sends `x-api-key` and `anthropic-version` whoever it is talking to. It lives here, once, for
     /// the same reason `path` does - thirteen copies of one table is thirteen chances to drift.
     ///
-    /// Only three of six dialects use a bearer token; sending one to the other two draws a 401,
+    /// Not every dialect uses a bearer token; sending one to anthropic or gemini draws a 401,
     /// which `probe.rs` maps to `NotConfigured` for any status from a healthy rig - "the gateway
     /// answered, deterministically, that this pairing does not light up" - so a wrong auth shape
     /// would mislabel whole ROWS of the grid as the gateway's own capability denial, grey on the
@@ -312,7 +455,12 @@ impl Dialect {
             // Everything else is a bearer token. Bedrock is signed in the real world, but the mock
             // ignores the signature and the shell sent a bearer here too, so this matches what the
             // field has always driven.
-            Dialect::Openai | Dialect::OpenaiResponses | Dialect::Cohere | Dialect::Bedrock => {
+            Dialect::Openai
+            | Dialect::OpenaiResponses
+            | Dialect::Cohere
+            | Dialect::Bedrock
+            | Dialect::AgUi
+            | Dialect::UiMessageStream => {
                 vec![("authorization".to_string(), format!("Bearer {auth}"))]
             }
         }
@@ -328,8 +476,14 @@ impl Dialect {
     ///
     /// The flag is inserted at the front of the object rather than appended, so no trailing-comma
     /// handling is needed for bodies that end in a nested structure.
+    ///
+    /// The inbound-only dialects define no such flag: every answer is a stream, so the probe body is
+    /// already the streaming body.
     pub fn stream_body(&self, model: &str) -> String {
         let body = self.body(model);
+        if self.is_inbound_only() {
+            return body;
+        }
         match body.strip_prefix('{') {
             Some(rest) => format!("{{\"stream\":true,{rest}"),
             // `body` is a JSON object for every dialect; this arm cannot be reached today and exists
@@ -339,15 +493,19 @@ impl Dialect {
         }
     }
 
-    /// Whether the mock upstream can answer this dialect's `"stream":true` request with a real SSE
-    /// stream, rather than plain JSON. Read off mock/src/main.rs's own dispatch (`wants_stream(...)
-    /// && (body is OPENAI or ANTHROPIC)`), not off a comment: only those two dialects get native SSE
-    /// frames there, because bedrock's real streaming wire shape is AWS's binary event-stream
-    /// framing (not SSE) and the mock does not synthesize responses/gemini/cohere streams at all. A
-    /// dialect this returns false for must be reported as a rig limit (the mock cannot pose the
-    /// question), never as the gateway failing to stream.
-    pub fn streams_natively(&self) -> bool {
-        matches!(self, Dialect::Openai | Dialect::Anthropic)
+    /// Whether the engine can ask for, and time, a stream in this dialect as a CLIENT.
+    ///
+    /// This is about the ingress side only. As an UPSTREAM the mock streams all six provider dialects
+    /// (mock/src/main.rs `stream_lane`), so no egress column blocks a streaming measurement. As a
+    /// client, responses, gemini, cohere and bedrock need a different request (gemini and bedrock a
+    /// different path, bedrock a binary AWS event-stream reader) and a content taxonomy this engine
+    /// does not have. A dialect this returns false for must be reported as a rig limit (the rig cannot
+    /// pose the question), never as the gateway failing to stream.
+    pub fn streams_as_client(&self) -> bool {
+        matches!(
+            self,
+            Dialect::Openai | Dialect::Anthropic | Dialect::AgUi | Dialect::UiMessageStream
+        )
     }
 
     /// Does this SSE `data:` payload carry MODEL OUTPUT, or is it protocol scaffolding?
@@ -380,9 +538,13 @@ impl Dialect {
     ///   even JSON.
     /// - anthropic: an event is content iff its `type` is `content_block_delta`. Every other typed
     ///   event in that protocol is framing.
+    /// - ag-ui: an event is content iff its `type` is `TEXT_MESSAGE_CONTENT` with a non-empty
+    ///   `delta`. `RUN_*`, `TEXT_MESSAGE_START`/`END`, `CUSTOM` and the rest are framing.
+    /// - ui-message-stream: a chunk is content iff its `type` is `text-delta` with a non-empty
+    ///   `delta`. `start`, `start-step`, `text-start`, their closers and `[DONE]` are framing.
     /// - everything else: `true`, which is what `frames` already counts. NOT a taxonomy we invented
-    ///   for a wire we cannot test: `streams_natively` is false for all four, so the mock answers
-    ///   them with plain JSON and no SSE event of theirs ever reaches this. If one ever does, it
+    ///   for a wire we cannot test: `streams_as_client` is false for all four, so the engine never
+    ///   opens a stream in them and no SSE event of theirs ever reaches this. If one ever does, it
     ///   counts exactly as it did before, rather than being silently reclassified by a rule nobody
     ///   validated against that protocol.
     pub fn sse_event_is_content(&self, data: &str) -> bool {
@@ -408,6 +570,17 @@ impl Dialect {
                 .ok()
                 .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(str::to_string))
                 .is_some_and(|t| t == "content_block_delta"),
+            Dialect::AgUi | Dialect::UiMessageStream => {
+                let kind = if *self == Dialect::AgUi {
+                    "TEXT_MESSAGE_CONTENT"
+                } else {
+                    "text-delta"
+                };
+                serde_json::from_str::<serde_json::Value>(data).is_ok_and(|v| {
+                    v["type"].as_str() == Some(kind)
+                        && v["delta"].as_str().is_some_and(|t| !t.is_empty())
+                })
+            }
             Dialect::OpenaiResponses | Dialect::Gemini | Dialect::Cohere | Dialect::Bedrock => true,
         }
     }
@@ -426,11 +599,17 @@ impl Dialect {
     /// counted here - at the rig's own settings (`MOCK_STREAM_CHUNKS` 64, budget 64) the budget is
     /// reached inside the deltas and no tail event ever arrives, and a stream that DOES reach its
     /// tail ended early, which is a delivery shortfall this gate should see rather than excuse.
+    ///
+    /// The mock sends no inbound-only stream, so those two counts are the protocols' own minimum
+    /// opening instead: `RUN_STARTED` and `TEXT_MESSAGE_START` for ag-ui; `start`, `start-step` and
+    /// `text-start` for ui-message-stream.
     pub fn stream_prelude_frames(&self) -> u64 {
         match self {
+            Dialect::AgUi => 2,
+            Dialect::UiMessageStream => 3,
             Dialect::Anthropic => 2,
             Dialect::Openai => 1,
-            // No SSE reaches these (`streams_natively`), so there is no prelude to discount and
+            // No SSE reaches these (`streams_as_client`), so there is no prelude to discount and
             // nothing is invented for a wire this rig cannot pose the question to.
             Dialect::OpenaiResponses | Dialect::Gemini | Dialect::Cohere | Dialect::Bedrock => 0,
         }
@@ -495,6 +674,8 @@ impl FromStr for Dialect {
             "gemini" => Ok(Dialect::Gemini),
             "cohere" => Ok(Dialect::Cohere),
             "bedrock" => Ok(Dialect::Bedrock),
+            "ag-ui" => Ok(Dialect::AgUi),
+            "ui-message-stream" => Ok(Dialect::UiMessageStream),
             other => Err(UnknownDialect(other.to_string())),
         }
     }
@@ -533,7 +714,7 @@ mod tests {
         // Unset still means the whole field.
         assert_eq!(
             super::dialects_from(None).expect("unset"),
-            Dialect::ALL.to_vec()
+            Dialect::INGRESS.to_vec()
         );
     }
 
@@ -590,15 +771,19 @@ mod tests {
         assert!(!b.contains("/model/gpt-4o-mini/converse"));
     }
 
-    // The model appears in the path for the two dialects that embed it, and in NEITHER other path
-    // (it rides in the body there instead).
+    // The model appears in the path for the dialects that embed it, and in NO other path (it rides in
+    // the body there instead).
     #[test]
-    fn only_gemini_and_bedrock_carry_the_model_in_the_path() {
+    fn a_dialect_carries_the_model_in_its_path_or_in_its_body_and_never_both() {
         let model = "distinctive-marker-model";
-        for d in Dialect::ALL {
-            let carries = d.path(model).contains(model);
-            let expected = matches!(d, Dialect::Gemini | Dialect::Bedrock);
-            assert_eq!(carries, expected, "{d} path model-in-path mismatch");
+        for d in Dialect::INGRESS {
+            let expected = matches!(d, Dialect::Gemini | Dialect::Bedrock) || d.is_inbound_only();
+            assert_eq!(
+                d.path(model).contains(model),
+                expected,
+                "{d} path model-in-path mismatch"
+            );
+            assert_eq!(d.body(model).contains(model), !expected, "{d} body");
         }
     }
 
@@ -678,7 +863,7 @@ mod tests {
 
     #[test]
     fn every_body_is_non_empty_valid_json() {
-        for d in Dialect::ALL {
+        for d in Dialect::INGRESS {
             let b = d.body("gpt-4o-mini");
             assert!(!b.is_empty(), "{d} produced an empty body");
             let parsed: serde_json::Value = serde_json::from_str(&b)
@@ -687,7 +872,7 @@ mod tests {
         }
     }
 
-    // ── streams_natively(): matches mock/src/main.rs's real dispatch, not a comment ────────────────
+    // ── authentication, and which dialects the engine can stream as a client ───────────────────────
 
     // Sending the wrong auth header to a dialect makes the gateway answer 401, which probe.rs reads
     // as the gateway's own deterministic refusal of the pairing. Two of the six dialects do not use
@@ -720,6 +905,8 @@ mod tests {
             Dialect::OpenaiResponses,
             Dialect::Cohere,
             Dialect::Bedrock,
+            Dialect::AgUi,
+            Dialect::UiMessageStream,
         ] {
             let h = d.auth_headers("K");
             assert!(
@@ -731,7 +918,7 @@ mod tests {
 
         // Every dialect must authenticate somehow: a dialect with no credential at all would be
         // driven anonymously and read as the gateway refusing it.
-        for d in Dialect::ALL {
+        for d in Dialect::INGRESS {
             assert!(!d.auth_headers("K").is_empty(), "{d} sends no credential");
         }
     }
@@ -766,22 +953,178 @@ mod tests {
     }
 
     #[test]
-    fn only_openai_and_anthropic_stream_natively_in_the_mock() {
-        for d in Dialect::ALL {
-            let expected = matches!(d, Dialect::Openai | Dialect::Anthropic);
+    fn the_engine_streams_as_a_client_in_exactly_the_dialects_it_has_a_taxonomy_for() {
+        for d in Dialect::INGRESS {
+            let expected = matches!(d, Dialect::Openai | Dialect::Anthropic) || d.is_inbound_only();
             assert_eq!(
-                d.streams_natively(),
+                d.streams_as_client(),
                 expected,
-                "{d} streams_natively mismatch"
+                "{d} streams_as_client mismatch"
             );
         }
+    }
+
+    // ── the inbound-only dialects ─────────────────────────────────────────────────────────────────
+
+    // The exact wire Busbar's models plane serves (docs/protocols.md, "AG-UI 1.0 and Vercel UI Message
+    // Stream"): the pool in the path, a bearer key, and no `stream` flag because both always stream.
+    #[test]
+    fn the_inbound_only_requests_are_the_documented_wire() {
+        assert_eq!(Dialect::AgUi.path("m"), "/v1/ag-ui/m");
+        assert_eq!(
+            Dialect::UiMessageStream.path("m"),
+            "/v1/ui-message-stream/m"
+        );
+        let run: serde_json::Value =
+            serde_json::from_str(&Dialect::AgUi.body("m")).expect("valid json");
+        assert!(run["threadId"].is_string() && run["runId"].is_string());
+        assert_eq!(run["messages"][0]["content"], "hello");
+        assert!(run["messages"][0]["id"].is_string());
+        let chat: serde_json::Value =
+            serde_json::from_str(&Dialect::UiMessageStream.body("m")).expect("valid json");
+        assert_eq!(chat["trigger"], "submit-message");
+        assert_eq!(chat["messages"][0]["parts"][0]["text"], "hello");
+        for d in Dialect::INBOUND_ONLY {
+            assert_eq!(d.stream_body("m"), d.body("m"), "{d} has no stream flag");
+            assert_eq!(d.direct_reference(), Dialect::Openai, "{d}");
+            assert_eq!(d.mock_direct_path("m"), "/v1/chat/completions", "{d}");
+        }
+        for d in Dialect::ALL {
+            assert_eq!(
+                d.direct_reference(),
+                d,
+                "a provider dialect is its own reference"
+            );
+        }
+    }
+
+    const AG_UI_RUN: [&str; 5] = [
+        r#"{"type":"RUN_STARTED","threadId":"bench","runId":"bench-1","protocolVersion":"1.0"}"#,
+        r#"{"type":"TEXT_MESSAGE_START","messageId":"bench-1-assistant-0","role":"assistant"}"#,
+        r#"{"type":"TEXT_MESSAGE_CONTENT","messageId":"bench-1-assistant-0","delta":"ok"}"#,
+        r#"{"type":"TEXT_MESSAGE_END","messageId":"bench-1-assistant-0"}"#,
+        r#"{"type":"RUN_FINISHED","threadId":"bench","runId":"bench-1"}"#,
+    ];
+    const UI_RUN: [&str; 8] = [
+        r#"{"type":"start","messageId":"x"}"#,
+        r#"{"type":"start-step"}"#,
+        r#"{"type":"text-start","id":"x-0"}"#,
+        r#"{"type":"text-delta","id":"x-0","delta":"ok"}"#,
+        r#"{"type":"text-end","id":"x-0"}"#,
+        r#"{"type":"finish-step"}"#,
+        r#"{"type":"finish","finishReason":"stop"}"#,
+        "[DONE]",
+    ];
+
+    fn sse(events: &[&str]) -> Vec<u8> {
+        events
+            .iter()
+            .map(|e| format!("data: {e}\n\n"))
+            .collect::<String>()
+            .into_bytes()
+    }
+
+    #[test]
+    fn a_complete_inbound_run_is_an_answer_and_a_broken_one_is_not() {
+        for (d, run, content, error) in [
+            (
+                Dialect::AgUi,
+                &AG_UI_RUN[..],
+                2usize,
+                r#"{"type":"RUN_ERROR","message":"upstream stream error"}"#,
+            ),
+            (
+                Dialect::UiMessageStream,
+                &UI_RUN[..],
+                3,
+                r#"{"type":"error","errorText":"upstream stream error"}"#,
+            ),
+        ] {
+            assert_eq!(d.nonstream_response_problem(&sse(run)), None, "{d}");
+            // CRLF line endings are legal SSE.
+            let crlf = String::from_utf8(sse(run))
+                .expect("utf8")
+                .replace('\n', "\r\n");
+            assert_eq!(d.nonstream_response_problem(crlf.as_bytes()), None, "{d}");
+
+            let without = |i: usize| {
+                let mut v = run.to_vec();
+                v.remove(i);
+                sse(&v)
+            };
+            let problem = |body: &[u8]| {
+                d.nonstream_response_problem(body)
+                    .unwrap_or_else(|| panic!("{d} accepted {}", String::from_utf8_lossy(body)))
+            };
+            assert!(problem(&without(content)).contains("without any assistant text"));
+            assert!(!problem(&without(0)).is_empty(), "no opening event");
+            assert!(!problem(&without(run.len() - 1)).is_empty(), "cut short");
+            let mut failed = run.to_vec();
+            failed.insert(content + 1, error);
+            assert!(problem(&sse(&failed)).contains("event"));
+            // Another protocol's stream, a JSON document and an HTML page are not this dialect.
+            for bad in [
+                &br#"{"choices":[{"message":{"role":"assistant","content":"ok"}}]}"#[..],
+                b"<!doctype html><html>Dashboard</html>",
+                b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n",
+                b"",
+            ] {
+                assert!(!d.valid_nonstream_response(bad), "{d}");
+            }
+        }
+        assert!(!Dialect::AgUi.valid_nonstream_response(&sse(&UI_RUN)));
+        assert!(!Dialect::UiMessageStream.valid_nonstream_response(&sse(&AG_UI_RUN)));
+    }
+
+    #[test]
+    fn only_the_text_events_of_an_inbound_run_count_as_content() {
+        for (d, run) in [
+            (Dialect::AgUi, &AG_UI_RUN[..]),
+            (Dialect::UiMessageStream, &UI_RUN[..]),
+        ] {
+            let first = run
+                .iter()
+                .position(|e| d.sse_event_is_content(e))
+                .expect("the run carries text");
+            assert_eq!(first as u64, d.stream_prelude_frames(), "{d} prelude");
+            assert_eq!(
+                run.iter().filter(|e| d.sse_event_is_content(e)).count(),
+                1,
+                "{d}"
+            );
+        }
+        assert!(!Dialect::AgUi
+            .sse_event_is_content(r#"{"type":"TEXT_MESSAGE_CONTENT","messageId":"x","delta":""}"#));
+    }
+
+    #[test]
+    fn an_inbound_only_dialect_is_a_row_and_never_a_column() {
+        let all = Dialect::INGRESS.to_vec();
+        assert!(cells_from(Some("ag-ui>openai,ui-message-stream>bedrock"), &all).is_ok());
+        for bad in ["openai>ag-ui", "ag-ui>ag-ui", "ui-message-stream>ag-ui"] {
+            assert!(
+                cells_from(Some(bad), &all).is_err(),
+                "{bad} has no upstream"
+            );
+        }
+        let e = dialects_from(Some("ag-ui,ui-message-stream")).expect_err("no egress column");
+        assert!(e.contains("no egress column"), "{e}");
+        assert_eq!(
+            dialects_from(Some("ag-ui,openai")),
+            Ok(vec![Dialect::AgUi, Dialect::Openai])
+        );
+        for d in Dialect::INGRESS {
+            assert_eq!(d.is_inbound_only(), !Dialect::ALL.contains(&d), "{d}");
+        }
+        assert_eq!(Dialect::INGRESS[..6], Dialect::ALL);
+        assert_eq!(Dialect::INGRESS[6..], Dialect::INBOUND_ONLY);
     }
 
     // ── round trip: Display -> FromStr is stable, and an unknown name is a typed error ─────────────
 
     #[test]
     fn display_then_parse_round_trips_for_every_dialect() {
-        for d in Dialect::ALL {
+        for d in Dialect::INGRESS {
             let printed = d.to_string();
             let parsed: Dialect = printed
                 .parse()
@@ -850,23 +1193,23 @@ mod tests {
     fn an_empty_dialect_list_means_every_dialect_not_none() {
         assert_eq!(
             dialects_from(None),
-            Ok(Dialect::ALL.to_vec()),
+            Ok(Dialect::INGRESS.to_vec()),
             "unset means the whole grid"
         );
         assert_eq!(
             dialects_from(Some("")),
-            Ok(Dialect::ALL.to_vec()),
+            Ok(Dialect::INGRESS.to_vec()),
             "SET BUT EMPTY means the whole grid too"
         );
         assert_eq!(
             dialects_from(Some("   ")),
-            Ok(Dialect::ALL.to_vec()),
+            Ok(Dialect::INGRESS.to_vec()),
             "whitespace is empty"
         );
     }
 
     // A value that names something unknown must still fail. Falling back to the whole grid there
-    // would publish six columns to an operator who asked for one, which is a different run than the
+    // would publish a whole grid to an operator who asked for one, which is a different run than the
     // one they requested.
     #[test]
     fn a_dialect_list_naming_nothing_we_know_is_an_error_not_a_fallback() {
@@ -916,7 +1259,7 @@ mod tests {
         // no SSE from the mock at all, and inventing a taxonomy for them would be a rule nobody
         // validated against the real protocol.
         for other in Dialect::ALL {
-            if other.streams_natively() {
+            if other.streams_as_client() {
                 continue;
             }
             assert!(other.sse_event_is_content("anything at all"));
@@ -943,7 +1286,7 @@ mod tests {
     // changes how it authenticates cannot leave the duplicate-header rule guarding a stale name.
     #[test]
     fn the_rig_owned_header_names_are_exactly_what_the_dialect_sends() {
-        for d in Dialect::ALL {
+        for d in Dialect::INGRESS {
             let sent: Vec<String> = d
                 .auth_headers("tok")
                 .into_iter()

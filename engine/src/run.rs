@@ -27,8 +27,8 @@ pub struct RunConfig {
     /// directly, so no call site can accidentally send the diagonal's model to a translation cell.
     pub egress_models: std::collections::BTreeMap<String, String>,
     pub auth: String,
-    /// Dialects to walk. Both axes use the same set: ingress is what the client speaks, egress is
-    /// what the upstream speaks.
+    /// Dialects to walk. Ingress is what the client speaks and takes every one of them; egress is what
+    /// the upstream speaks and takes the ones a provider serves (`egress_dialects`).
     pub dialects: Vec<Dialect>,
     pub sweep_duration_s: u64,
     pub probe_timeout: Duration,
@@ -70,6 +70,8 @@ pub struct RunConfig {
     /// probed, unchanged from before this field existed.
     pub matrix: Vec<String>,
     pub matrix_note: String,
+    /// The reasoning behind the inbound-only rows of `matrix`. See `Manifest::inbound_note`.
+    pub inbound_note: String,
     pub untestable_cells: Vec<String>,
     pub untestable_note: String,
     /// HOW TO PUT THE GATEWAY BACK AT REST. The memory group needs a process that has not served
@@ -99,6 +101,18 @@ pub struct RunConfig {
     /// it (see `RealLauncher::reap_previous_native_child`). Present even when `relaunch` is `None`;
     /// it is simply never used in that case.
     pub relaunch_launcher: std::sync::Mutex<crate::launch::RealLauncher>,
+}
+
+impl RunConfig {
+    /// The egress columns of this run: the walked dialects an upstream can speak. An inbound-only
+    /// dialect is a row and never a column.
+    pub fn egress_dialects(&self) -> Vec<Dialect> {
+        self.dialects
+            .iter()
+            .copied()
+            .filter(|d| !d.is_inbound_only())
+            .collect()
+    }
 }
 
 /// Every header one request carries: how this INGRESS dialect authenticates, then whatever the
@@ -3477,8 +3491,9 @@ pub fn run_grid_cells(
     on_cell: &mut dyn FnMut(CellResult),
 ) {
     let in_scope = |id: &CellId| cells.is_none_or(|s| s.contains(&id.to_string()));
+    let egresses = cfg.egress_dialects();
     let total_cells = match cells {
-        None => cfg.dialects.len() * cfg.dialects.len(),
+        None => cfg.dialects.len() * egresses.len(),
         Some(s) => s.len(),
     };
     let total = total_cells;
@@ -3487,7 +3502,7 @@ pub fn run_grid_cells(
     // gateway's state (it may be up but half-configured), so every remaining cell is recorded as
     // untestable naming our failure instead of being measured into a false gateway verdict.
     let mut restart_poisoned: Option<String> = None;
-    for eg in &cfg.dialects {
+    for eg in &egresses {
         for ing in &cfg.dialects {
             let id = CellId::new(ing.as_str(), eg.as_str());
             if !in_scope(&id) {
@@ -3536,13 +3551,18 @@ pub fn run_grid_cells(
             if crate::manifest::matrix_declared_capable(&cfg.matrix, ing.as_str(), eg.as_str())
                 == Some(false)
             {
-                let note = if cfg.matrix_note.is_empty() {
+                let declared_note = if ing.is_inbound_only() {
+                    &cfg.inbound_note
+                } else {
+                    &cfg.matrix_note
+                };
+                let note = if declared_note.is_empty() {
                     format!(
                         "{} is not one of this gateway's declared capable pairings",
                         id
                     )
                 } else {
-                    cfg.matrix_note.clone()
+                    declared_note.clone()
                 };
                 eprintln!("[cell {done}/{total}] {id}: not_configurable");
                 on_cell(CellResult {
@@ -3756,6 +3776,7 @@ pub(crate) fn test_fixture(gw: SocketAddr, mock: SocketAddr) -> RunConfig {
         cell_paths: Default::default(),
         matrix: Vec::new(),
         matrix_note: String::new(),
+        inbound_note: String::new(),
         untestable_cells: Vec::new(),
         untestable_note: String::new(),
         relaunch: None,
@@ -4472,6 +4493,48 @@ while True:
             }
         });
         addr
+    }
+
+    // An inbound-only dialect is a ROW: it is probed against every upstream column, its whole SSE run is
+    // the answer the probe judges, and it never becomes a column of its own.
+    #[test]
+    fn an_inbound_only_dialect_is_probed_as_a_stream_and_never_becomes_a_column() {
+        let gw = serve_once(concat!(
+            "data: {\"type\":\"RUN_STARTED\",\"threadId\":\"bench\",\"runId\":\"bench-1\"}\n\n",
+            "data: {\"type\":\"TEXT_MESSAGE_CONTENT\",\"messageId\":\"a\",\"delta\":\"ok\"}\n\n",
+            "data: {\"type\":\"RUN_FINISHED\",\"threadId\":\"bench\",\"runId\":\"bench-1\"}\n\n",
+        ));
+        let mut cfg = cfg_for(gw, gw);
+        cfg.dialects = vec![Dialect::Openai, Dialect::AgUi, Dialect::UiMessageStream];
+        let ids = |rows: &[CellResult]| -> Vec<String> {
+            rows.iter().map(|r| r.outcome.id.to_string()).collect()
+        };
+        let rows = run_grid_with(&cfg, 1, 2, &[]);
+        assert_eq!(
+            ids(&rows),
+            ["openai>openai", "ag-ui>openai", "ui-message-stream>openai"]
+        );
+        assert_eq!(rows[1].outcome.served, Served::Yes, "a complete AG-UI run");
+        assert!(
+            matches!(rows[2].outcome.served, Served::No(Verdict::Failed, _)),
+            "an AG-UI run is not a UI Message Stream: {:?}",
+            rows[2].outcome.served
+        );
+
+        // Declared out, the two rows are never probed and carry their own reason, not the grid's.
+        cfg.matrix = vec!["111111".into(); 6];
+        cfg.matrix.extend(["000000".into(), "000000".into()]);
+        cfg.matrix_note = "the six provider dialects".into();
+        cfg.inbound_note = "no client-only dialect".into();
+        let rows = run_grid_with(&cfg, 1, 2, &[]);
+        assert_eq!(rows.len(), 3);
+        for r in &rows[1..] {
+            assert_eq!(
+                r.outcome.served,
+                Served::NotConfigurable("no client-only dialect".into())
+            );
+            assert!(r.metrics.is_none());
+        }
     }
 
     // A 2xx whose body is not a usable response of the INGRESS dialect is a failed probe, the body
