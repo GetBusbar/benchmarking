@@ -22,7 +22,7 @@
   "lang": "Go",
   "launch": {
     "args": [],
-    "image": "enterpilot/gomodel:0.2.14@sha256:c9117cf5f83c5a86237231a236cd2fac7cfca990f3df409cbd043593774f8ff4",
+    "image": "enterpilot/gomodel:0.2.15@sha256:bc3b605990d66b1e07045554614d628e7cb3abc4e2033944ef6061baeeecbf45",
     "kind": "docker",
     "mounts": []
   },
