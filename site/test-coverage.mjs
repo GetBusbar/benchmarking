@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import assert from "node:assert/strict";
 import { sealMetric, ZERO_NO_CEILING, ZERO_MEASURED_FAIL } from "./seal.mjs";
+import { INGRESS_PROTOCOLS, PROTOCOLS as DIALECTS } from "./public-data.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const app = createRequire(import.meta.url)(join(HERE, "app.js"));
@@ -55,7 +56,6 @@ const roundTrip = (st) => {
   const back = app.decodeUrl(...parts(url));
   return { url, back, again: app.encodeUrl(back) };
 };
-const DIALECTS = ["openai", "openai-responses", "anthropic", "gemini", "cohere", "bedrock"];
 
 // ---- family 1: the URL codec, enumerated ------------------------------------------------------
 
@@ -136,7 +136,7 @@ test("every dialect and every ingress->egress pair survives the codec (no dialec
     assert.equal(back.sameDialect, d, `same-dialect ${d} must survive`);
     assert.equal(back.mode, "same");
   }
-  for (const cin of DIALECTS) {
+  for (const cin of INGRESS_PROTOCOLS) {
     for (const cout of DIALECTS) {
       const st = app.newState();
       st.view = "performance";
@@ -152,6 +152,12 @@ test("every dialect and every ingress->egress pair survives the codec (no dialec
   // A dialect the matrix does not know is refused, never smuggled into state.
   const bogus = app.decodeUrl("/gateways/performance", "?mode=same&d=grpc-teapot");
   assert.equal(bogus.sameDialect, app.newState().sameDialect, "an unknown dialect falls back to the default");
+  // A client-only dialect is a row: it is never an upstream and has no same-dialect cell.
+  for (const d of INGRESS_PROTOCOLS.filter((x) => !DIALECTS.includes(x))) {
+    const st = app.decodeUrl("/gateways/performance", `?mode=custom&in=openai&out=${d}`);
+    assert.equal(st.xlateOut, app.newState().xlateOut, `${d} is not an upstream`);
+    assert.equal(app.decodeUrl("/gateways/performance", `?mode=same&d=${d}`).sameDialect, app.newState().sameDialect);
+  }
 });
 
 test("a mode is coerced onto the view that receives it, in EVERY illegal (view, mode) pairing", () => {

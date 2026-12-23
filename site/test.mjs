@@ -26,6 +26,7 @@ import { sealMetric, displayedValue, THROUGHPUT_FIELDS, isMetricField, zeroNoteF
   FRONTIER_BOUNDS_MS, DEFAULT_BOUND_MS, sealFrontier, sealRungs } from "./seal.mjs";
 import { oracleExpected } from "./check-consistency.mjs";
 import { projectMeasurements } from "./public-data.mjs";
+import { sealMatrixCellsInPlace } from "./seal-matrix.mjs";
 import { gatewayArticle } from "./evidence.mjs";
 // A HAND-BUILT fixture has no results/matrix/<key>.json oracle, so it needs an EXPLICIT opt-in
 // (the CLI never passes it) to waive the oracle-verifiable requirement.
@@ -4604,6 +4605,43 @@ test("protocol grid: a matrix-less gateway renders an all-n/a row with its reaso
   // RED-before: the old filter dropped exactly this row.
   const oldBehaviour = [withM, withoutM].filter((g) => g.matrix && (g.matrix.upstreams || g.matrix.cells));
   assert.equal(oldBehaviour.length, 1, "…which is the disappearance this test exists to prevent");
+});
+
+// THE PASS COUNT'S DENOMINATOR IS WHAT THE RUN WAS ASKED FOR. The two client-only rows were added after the
+// published field ran, so a 36-cell run must not read as twelve cells short of 48, and a run that recorded
+// them must count them whether it serves them or not.
+test("protocol grid: a run is counted over the rows it recorded, 6x6 before the client-only rows and 8x6 after", () => {
+  const SIX = ["openai", "openai-responses", "anthropic", "gemini", "cohere", "bedrock"];
+  const EXTRA = ["ag-ui", "ui-message-stream"];
+  const gw = (rows) => ({ key: "g", display: "G", matrix: { upstreams: Object.fromEntries(SIX.map((e) =>
+    [e, { cells: Object.fromEntries(rows.map((i) => [i, { served: EXTRA.includes(i) ? "not_configurable" : true }])) }])) } });
+  const before = gw(SIX), after = gw([...SIX, ...EXTRA]), none = { key: "n", display: "N", matrix: null };
+  assert.equal(app.matrixCellCount(before), 36);
+  assert.equal(app.matrixCellCount(after), 48);
+  assert.equal(app.matrixCellCount(none), 48);
+  // A blank row on an older run says why, and never reads as a refusal by the gateway.
+  assert.match(app.matrixGapTip(before, "ag-ui"), /predates the AG-UI row/);
+  assert.match(app.matrixGapTip(before, "ui-message-stream"), /predates the Vercel AI SDK row/);
+  assert.match(app.matrixGapTip(none, "ag-ui"), /^no matrix result/);
+});
+
+// A served client-only cell has streaming numbers and no request-timing ones. It must reach the board with
+// the engine's reason on every absence, and must never become the gateway's representative or translation cell.
+test("a client-only streaming cell publishes its stream numbers and never becomes a headline cell", () => {
+  const why = "ag-ui answers only as a stream";
+  const cell = { served: true, status: "", path: "/v1/ag-ui/m",
+    perf: { added_latency_p99_us: null, frontier: [], sweep_max_proxy: [], egress_reverified: true },
+    stream: { stream_served: true, added_ttft_p99_us: 41, streams_sustained: 512, streams_sustained_fps: 25000 },
+    absences: { "perf.added_latency_p99_us": { reason: "untestable", detail: why } } };
+  const m = { upstreams: { openai: { cells: { "ag-ui": structuredClone(cell) } } } };
+  sealMatrixCellsInPlace(m);
+  const g = { key: "g", display: "G", matrix: m };
+  const st = { ...app.newState(), view: "streaming", mode: "custom", xlateIn: "ag-ui", xlateOut: "openai" };
+  assert.equal(app.mval(m.upstreams.openai.cells["ag-ui"].stream.streams_sustained), 512);
+  assert.equal(m.upstreams.openai.cells["ag-ui"].perf.added_latency_p99_us.reason, "untestable");
+  const shown = app.chooserStreamCell(g, "streams_sustained", String, st);
+  assert.ok(!shown.na, "the stream number is shown");
+  assert.match(shown.text, /512/);
 });
 
 /* ---- LEDGER 2026-07-29: the deferred SITE-* findings, each with the RED it now fails ------------- */

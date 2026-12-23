@@ -13,7 +13,7 @@ export const jsonScript = value => JSON.stringify(value).replace(/</g, "\\u003c"
 // recorded value stays reachable on the element (title / datetime) and in `data-md`, which
 // htmlToMarkdown emits verbatim, so the Markdown and text twins keep the engine's field names and values.
 export const mdSpan = (html, raw) => `<span data-md="${esc(raw)}">${html}</span>`;
-const PROTOCOL_NAMES = { openai: "OpenAI", "openai-responses": "OpenAI Responses", anthropic: "Anthropic", gemini: "Gemini", cohere: "Cohere", bedrock: "Bedrock" };
+const PROTOCOL_NAMES = { openai: "OpenAI", "openai-responses": "OpenAI Responses", anthropic: "Anthropic", gemini: "Gemini", cohere: "Cohere", bedrock: "Bedrock", "ag-ui": "AG-UI", "ui-message-stream": "Vercel AI SDK" };
 export const protocolName = p => PROTOCOL_NAMES[p] || String(p ?? "");
 export const pairHtml = (ingress, egress) => mdSpan(`${esc(protocolName(ingress))} → ${esc(protocolName(egress))}`, `${ingress} → ${egress}`);
 const METRIC_LABELS = {

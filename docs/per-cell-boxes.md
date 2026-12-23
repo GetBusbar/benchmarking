@@ -4,9 +4,13 @@ Status: built as an OPTION (`run-field.py --placement per-cell`); the default fi
 per gateway. Not yet validated by the A/B run below, so a per-cell field is not mixed with
 per-gateway fields in one comparison.
 
+**Not covered yet:** `lib/per_cell.py` and `lib/merge_cells.py` still expand and require the 36
+provider pairs, so a per-cell field leaves out the AG-UI and UI Message Stream rows. The default
+per-gateway field walks all 48.
+
 ## Why
 
-A gateway box walks its 36 cells in sequence, so every cell after the first inherits whatever the
+A gateway box walks its cells in sequence, so every cell after the first inherits whatever the
 earlier cells left behind: heap growth, connection pools, caches, TIME_WAIT sockets, a restarted
 process. A fresh box per cell removes that carry-over, and because each cell is independent the
 field finishes in roughly the time of its slowest cell instead of its slowest gateway. Box-hours

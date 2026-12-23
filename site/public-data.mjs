@@ -4,7 +4,11 @@ import { canonicalCellState } from "./states.mjs";
 import { sampleCounts, PERF_SAMPLE_FIELDS, STREAM_SAMPLE_FIELDS } from "./seal.mjs";
 export const ORIGIN = "https://onthebench.ai";
 export const DISCLOSURE = { operator: "Busbar team", operator_is_entrant: true };
+// What an upstream can speak, and what a client can: the egress and ingress axes of the grid. The last two
+// client protocols (AG-UI and the Vercel AI SDK's UI Message Stream) are spoken by no model provider, so they
+// are never an upstream. Same order as engine/src/ingress.rs `Dialect::INGRESS`.
 export const PROTOCOLS = ["openai", "openai-responses", "anthropic", "gemini", "cohere", "bedrock"];
+export const INGRESS_PROTOCOLS = [...PROTOCOLS, "ag-ui", "ui-message-stream"];
 export const POLICY = {
   id: "matched-cell-v1",
   description: "Ratios require an identical protocol pair, hardware, architecture, metric definition, clean harness commit, recorded mock digest, and metric-specific workload. Missing evidence never matches missing evidence. These are observed gateway measurements against a local mock, not a claim about model latency or statistical significance.",

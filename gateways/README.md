@@ -8,11 +8,12 @@ gateways/<name>/
   definition.json     what the harness needs to know           REQUIRED
   env                 environment the gateway process gets      if it needs one
   headers.json        headers that select its upstreams         if it routes by header
+  inbound.json        its AG-UI and UI Message Stream rows      REQUIRED for a published run
   <its own config>    whatever file the gateway itself reads    if it reads one
 ```
 
-Only `definition.json` is required. One entrant is configured entirely through its image and has
-nothing else; another needs four files. The count is decided by the gateway, not by us.
+`definition.json` and `inbound.json` describe every entrant. One is configured entirely through its
+image and has nothing else; another needs four more files. The count is decided by the gateway, not by us.
 
 ## definition.json
 
@@ -53,6 +54,25 @@ claim. The researched `matrix` declares supported pairings: `1` cells are probed
 reported unsupported without probing. A supported cell that fails stays a failure, including a
 404 or 501 response. `untestable` identifies rig limitations separately. Without a declared matrix,
 every cell is probed; the response status alone does not establish product support.
+
+## inbound.json
+
+The matrix rows for the two protocols only a client speaks: `ag-ui` (AG-UI 1.0,
+`POST /v1/ag-ui/{model}`) and `ui-message-stream` (what the Vercel AI SDK's `useChat` speaks,
+`POST /v1/ui-message-stream/{model}`). Each row is six characters in the same upstream order as
+`matrix`, and `note` is the evidence a reader sees on the `0` cells:
+
+```json
+{
+  "matrix": { "ag-ui": "000000", "ui-message-stream": "000000" },
+  "note": "No AG-UI and no UI Message Stream client endpoint. How that was checked, and at which version."
+}
+```
+
+A gateway that serves either at another path declares it in `cell_paths`, for example
+`"ag-ui>openai": "/agents/run"`. An unsupported row is never probed and is shown as not declared, not as
+a failure. The rows are in their own file because an older pinned engine refuses a `matrix` that is not
+six rows.
 
 ## env
 

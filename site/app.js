@@ -1172,6 +1172,8 @@ function perCellMemory(g, ingress, egress) {
 // order so Min/Max tie-breaks are deterministic rather than object-key-order dependent.
 function memoryCells(g) {
   const out = [];
+  // The client-only rows carry no memory window: they answer only as a paced stream, which is not the load
+  // every other cell's window runs.
   for (const egress of MATRIX_CELLS) for (const ingress of MATRIX_CELLS) {
     const mem = perCellMemory(g, ingress, egress);
     if (mem) out.push({ ingress, egress, mem });
@@ -2860,7 +2862,7 @@ function decodeUrl(pathname, search, hash) {
   if (MATRIX_CELLS.includes(p.get("d"))) { st.sameDialect = p.get("d"); st.sameDialectPinned = true; }
   const cin = p.get("in") || p.get("xin");
   const cout = p.get("out") || p.get("xout");
-  if (MATRIX_CELLS.includes(cin)) st.xlateIn = cin;
+  if (MATRIX_INGRESS.includes(cin)) st.xlateIn = cin;
   if (MATRIX_CELLS.includes(cout)) st.xlateOut = cout;
   // A legacy Matched link (xin/xout with no explicit mode) means the pinned-pair Custom view.
   if (!CHOOSER_MODES.has(mode) && (p.get("xin") || p.get("xout"))) st.mode = "custom";
@@ -3720,12 +3722,13 @@ function initFilterControls() {
   }
   // Cell chooser: the Peak | Same | Custom segmented control + its dialect dropdowns. Changing the mode
   // or a dialect re-projects every row onto the newly-chosen cell and re-encodes the URL.
-  const opts = MATRIX_CELLS.map((d) => `<option value="${esc(d)}">${esc(MATRIX_LABELS[d] || d)}</option>`).join("");
+  const optsFor = (ds) => ds.map((d) => `<option value="${esc(d)}">${esc(MATRIX_LABELS[d] || d)}</option>`).join("");
+  const opts = optsFor(MATRIX_CELLS);
   const same = document.getElementById("same-dialect");
   const cin = document.getElementById("cell-in");
   const cout = document.getElementById("cell-out");
   if (same) same.innerHTML = opts;
-  if (cin) cin.innerHTML = opts;
+  if (cin) cin.innerHTML = optsFor(MATRIX_INGRESS);
   if (cout) cout.innerHTML = opts;
   // The mode buttons are RENDERED PER VIEW (renderFilters), because the tabs offer different mode sets:
   // the memory lane must never be able to paint a Peak button. One delegated listener therefore replaces
@@ -3859,10 +3862,17 @@ function renderFilters() {
 }
 
 /* ---- per-gateway drawer ----------------------------------------------------- */
+/* MATRIX_CELLS is what an UPSTREAM can speak: the matrix columns, the diagonal and the "same protocol"
+   choices. MATRIX_INGRESS is what a CLIENT can speak: the rows. The two extra rows are client-only (no model
+   provider speaks them), so they are translations in every column and never a diagonal. Same order as the
+   engine's Dialect::ALL and Dialect::INGRESS. */
 const MATRIX_CELLS = ["openai", "openai-responses", "anthropic", "gemini", "cohere", "bedrock"];
+const MATRIX_INBOUND_ONLY = ["ag-ui", "ui-message-stream"];
+const MATRIX_INGRESS = [...MATRIX_CELLS, ...MATRIX_INBOUND_ONLY];
 const MATRIX_LABELS = {
   openai: "OpenAI", "openai-responses": "OpenAI Responses", anthropic: "Anthropic",
   gemini: "Gemini", cohere: "Cohere", bedrock: "Bedrock Converse",
+  "ag-ui": "AG-UI", "ui-message-stream": "Vercel AI SDK",
 };
 /* matrixDiagonal(g): the same-dialect cell for each protocol - openai>openai, anthropic>anthropic -
    which is what the drawer's six-row Protocol matrix has always been showing. Returns null when the
@@ -4723,7 +4733,8 @@ function closeCompare(sync = true) {
 }
 
 /* ---- protocol matrix view --------------------------------------------------- */
-/* v2: one 6x6 grid per gateway, rows = ingress dialect, cols = upstream (egress) dialect.
+/* One 8x6 grid per gateway, rows = ingress dialect, cols = upstream (egress) dialect. A run taken before the
+   engine had the two client-only rows recorded 6x6, and those rows render "not measured" for it.
    Cell states: pass (green), fail (red), not configurable (neutral: the manifest defines no egress
    config for that dialect), unprobed_auth (grey), and n/a for egress columns a v1-era result never
    measured. The diagonal needs no translation; a faithful passthrough passes there by design and
@@ -4910,6 +4921,21 @@ function matrixRoster(gateways, tally) {
     (hasMatrixGrid(b) ? tally(b).pass : -1) - (hasMatrixGrid(a) ? tally(a).pass : -1) ||
     a.display.localeCompare(b.display));
 }
+/* matrixCellCount(g): how many cells THIS run was asked for, the denominator of its pass count. The six
+   provider rows are on every run; a client-only row counts only when the run recorded it, so a run from
+   before those rows existed still reads "36/36" rather than as twelve unexplained misses. */
+function matrixCellCount(g) {
+  if (!hasMatrixGrid(g)) return MATRIX_INGRESS.length * MATRIX_CELLS.length;
+  const extra = MATRIX_INBOUND_ONLY.filter((c) => MATRIX_CELLS.some((e) => matrixCell(g, e, c)));
+  return (MATRIX_CELLS.length + extra.length) * MATRIX_CELLS.length;
+}
+/* matrixGapTip(g, ingress): why a cell this run has no record of is blank. */
+function matrixGapTip(g, ingress) {
+  if (!hasMatrixGrid(g)) return matrixFailureReason(g);
+  return MATRIX_INBOUND_ONLY.includes(ingress)
+    ? `not measured: this run predates the ${MATRIX_LABELS[ingress]} row`
+    : "not measured (v1 result: this upstream dialect was not probed)";
+}
 function renderMatrix() {
   const gateways = state.data.gateways || [];
   // The empty state is for a board with NO matrix data at all (no results committed yet); it is not a
@@ -4926,7 +4952,7 @@ function renderMatrix() {
     // cell as "unverified" that the grid beneath it draws red, or the other way round.
     const BUCKET = { served: "pass", notconf: "notconf", unprobed: "unprobed", untestable: "untestable",
       unverified: "unverified", failed: "fail" };
-    for (const e of MATRIX_CELLS) for (const c of MATRIX_CELLS) {
+    for (const e of MATRIX_CELLS) for (const c of MATRIX_INGRESS) {
       const cell = matrixCell(g, e, c);
       if (!cell) continue;
       if (["not_configurable", "not_declared"].includes(cell.served)) t.notdeclared++;
@@ -4941,8 +4967,8 @@ function renderMatrix() {
     const t = tally(g);
     const missing = !hasMatrixGrid(g);
     const bits = missing
-      ? [`<b class="pass-count">0</b>/36 pass`, `<span class="matrix-nores">${esc(matrixFailureReason(g))}</span>`]
-      : [`<b class="pass-count">${t.pass}</b>/36 pass`];
+      ? [`<b class="pass-count">0</b>/${matrixCellCount(g)} pass`, `<span class="matrix-nores">${esc(matrixFailureReason(g))}</span>`]
+      : [`<b class="pass-count">${t.pass}</b>/${matrixCellCount(g)} pass`];
     if (t.fail) bits.push(`${t.fail} fail`);
     if (t.notdeclared) bits.push(`${t.notdeclared} not declared`);
     if (t.notconf) bits.push(`${t.notconf} not configured`);
@@ -4955,13 +4981,12 @@ function renderMatrix() {
         <thead><tr><th class="axis">ingress &#8595; \\ upstream &#8594;</th>${
           MATRIX_CELLS.map((e) => `<th>${esc(MATRIX_LABELS[e])}</th>`).join("")
         }</tr></thead><tbody>${
-        MATRIX_CELLS.map((c) => `<tr><td class="name">${esc(MATRIX_LABELS[c])}</td>${
+        MATRIX_INGRESS.map((c) => `<tr><td class="name">${esc(MATRIX_LABELS[c])}</td>${
           MATRIX_CELLS.map((e) => {
             const cell = matrixCell(g, e, c);
             // Two different absences, said differently: a gateway with no matrix AT ALL carries its
             // failure reason on every cell, so the row reads as a failure rather than as an old result.
-            if (!cell) return `<td class="na" title="${esc(missing ? matrixFailureReason(g)
-              : "not measured (v1 result: this upstream dialect was not probed)")}">n/a</td>`;
+            if (!cell) return `<td class="na" title="${esc(matrixGapTip(g, c))}">n/a</td>`;
             const [cls, label] = cellState(cell);
             const diag = "";
             // No native `title` here: the richer hover popup (cellPopHtml/showPop) carries the
@@ -5935,7 +5960,7 @@ if (NODE) {
     perCellMemory, memoryCells, hasPerCellMemory, widestDialect, chosenMemory, memoryFor,
     idleAcrossCells, neverPlateaued, worstGrowth, memCellTip, neverPlateauedPill,
     idleStatic, memShape, memGrowing, memShaped,
-    hasMatrixGrid, matrixFailureReason, matrixRoster, hasCost, costWindowConc, SHOW_GROWTH_VERDICT, selectedConc, concChoices, rungAt, rigResolutionPct, indistinguishable, tiedRuns, costSaturation, CHART_METRICS, chartRows,
+    hasMatrixGrid, matrixCellCount, matrixGapTip, matrixFailureReason, matrixRoster, hasCost, costWindowConc, SHOW_GROWTH_VERDICT, selectedConc, concChoices, rungAt, rigResolutionPct, indistinguishable, tiedRuns, costSaturation, CHART_METRICS, chartRows,
     laneRecord, lanePathNote, perfSweepSeries, concAt,
     // THE FRONTIER: the constants (mirrored from seal.mjs and checked against it), the readers every
     // surface goes through, and the two renderers that make the curve's SHAPE legible. Exported because the
