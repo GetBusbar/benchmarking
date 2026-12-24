@@ -1,0 +1,55 @@
+Linux ip-10-98-1-238 7.0.0-1021-aws #22~24.04.1-Ubuntu SMP PREEMPT Wed Dec  2 14:44:05 UTC 2026 aarch64 aarch64 aarch64 GNU/Linux
+Architecture:                            aarch64
+CPU op-mode(s):                          32-bit, 64-bit
+Byte Order:                              Little Endian
+CPU(s):                                  16
+On-line CPU(s) list:                     0-15
+Vendor ID:                               ARM
+Model name:                              Neoverse-V1
+Model:                                   1
+Thread(s) per core:                      1
+Core(s) per socket:                      16
+Socket(s):                               1
+Stepping:                                r1p1
+BogoMIPS:                                2100.00
+Flags:                                   fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm jscvt fcma lrcpc dcpop sha3 sm3 sm4 asimddp sha512 sve asimdfhm dit uscat ilrcpc flagm paca pacg dcpodp svei8mm svebf16 i8mm bf16 dgh rng
+L1d cache:                               1 MiB (16 instances)
+L1i cache:                               1 MiB (16 instances)
+L2 cache:                                16 MiB (16 instances)
+L3 cache:                                32 MiB (1 instance)
+NUMA node(s):                            1
+NUMA node0 CPU(s):                       0-15
+Vulnerability Gather data sampling:      Not affected
+Vulnerability Ghostwrite:                Not affected
+Vulnerability Indirect target selection: Not affected
+Vulnerability Itlb multihit:             Not affected
+Vulnerability L1tf:                      Not affected
+Vulnerability Mds:                       Not affected
+Vulnerability Meltdown:                  Not affected
+Vulnerability Mmio stale data:           Not affected
+Vulnerability Old microcode:             Not affected
+Vulnerability Reg file data sampling:    Not affected
+Vulnerability Retbleed:                  Not affected
+Vulnerability Spec rstack overflow:      Not affected
+Vulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl
+Vulnerability Spectre v1:                Mitigation; __user pointer sanitization
+Vulnerability Spectre v2:                Mitigation; CSV2, BHB
+Vulnerability Srbds:                     Not affected
+Vulnerability Tsa:                       Not affected
+Vulnerability Tsx async abort:           Not affected
+Vulnerability Vmscape:                   Not affected
+bbdc1c055f4404ca61ac6c64ba5b4eda54cf46da42fa125ed68c28476cdf7489  otb-arm64
+561ce2c6a93ebc87c22bab37c42d4f3389dbf9b30f39d363f113f708df07d1c1  mock-arm64
+159fdc3ff691d800c80f60cc0e7779cf416f635c
+$ setsid taskset -c 10-15 ./mock-arm64 --port 8000 --tls-port 443 --dns 127.0.0.1:53
+$ taskset -c 4-9 ./otb-arm64 loadgen 127.0.0.1:8000 /v1/chat/completions 32 8   (x3)
+loadgen: OTB_LOADGEN_HEADERS is unset or empty, so this window sends no credential; every request will fail against a gateway that requires one
+rps=95447 fail=0 p50=0.34 p99=0.61 p50us=337 p99us=613 ok=763621 rigrefused=0 budgetexceeded=0 spawnfailed=0
+loadgen: OTB_LOADGEN_HEADERS is unset or empty, so this window sends no credential; every request will fail against a gateway that requires one
+rps=102768 fail=0 p50=0.31 p99=0.57 p50us=313 p99us=567 ok=822204 rigrefused=0 budgetexceeded=0 spawnfailed=0
+loadgen: OTB_LOADGEN_HEADERS is unset or empty, so this window sends no credential; every request will fail against a gateway that requires one
+rps=110090 fail=0 p50=0.29 p99=0.53 p50us=292 p99us=525 ok=880758 rigrefused=0 budgetexceeded=0 spawnfailed=0
+--- mock.log
+mock listening on 0.0.0.0:8000 (ttft=0ms, proto=h1+h2c, stream=64x16B@20ms on stream:true) - OpenAI/Responses/Anthropic/Gemini/Bedrock/Cohere
+mock dns listening on 127.0.0.1:53 (udp+tcp): every A query -> 127.0.0.1, AAAA -> no records
+mock tls listening on 0.0.0.0:443 (TLS 1.3, per-SNI certificates from this run's CA, same routes)
