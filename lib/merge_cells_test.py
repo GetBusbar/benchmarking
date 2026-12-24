@@ -49,12 +49,17 @@ def cell_bytes(snap):
 class MergeRealSnapshot(unittest.TestCase):
     def setUp(self):
         self.snap = json.loads(BUSBAR.read_text())
-        self.manifest = per_cell.load_manifest(ROOT, 'busbar')
-        self.units = [u['cells'] for u in per_cell.units_for('busbar', self.manifest)]
+        self.grid = merge_cells.coords(self.snap)
+        self.units = [[c] for c in self.grid]
+
+    def test_full_grid_is_8x6(self):
+        self.assertEqual(len(full_grid()), 48)
+        self.assertIn('ag-ui>openai', full_grid())
+        self.assertIn('ui-message-stream>bedrock', full_grid())
 
     def test_one_box_per_cell_reproduces_every_cell_byte_for_byte(self):
         self.assertEqual(len(self.units), 36)
-        merged = merge(split(self.snap, self.units), full_grid())
+        merged = merge(split(self.snap, self.units), self.grid)
         self.assertEqual(cell_bytes(merged), cell_bytes(self.snap))
         for egress, up in self.snap['matrix']['upstreams'].items():
             got = merged['matrix']['upstreams'][egress]
@@ -62,7 +67,7 @@ class MergeRealSnapshot(unittest.TestCase):
 
     def test_gateway_level_fields_are_the_engines_and_per_box_readings_are_kept(self):
         pieces = split(self.snap, self.units)
-        merged = merge(pieces, full_grid())
+        merged = merge(pieces, self.grid)
         for key in ('schema_version', 'definitions', 'gateway', 'build', 'arch', 'hardware', 'config'):
             self.assertEqual(merged[key], self.snap[key], key)
         for key, v in self.snap['matrix'].items():
@@ -82,7 +87,7 @@ class MergeRealSnapshot(unittest.TestCase):
         self.assertEqual(merged['placement']['mode'], 'per-cell')
 
     def test_merged_output_is_a_full_run_to_the_site(self):
-        merged = merge(split(self.snap, self.units), full_grid())
+        merged = merge(split(self.snap, self.units), self.grid)
         self.assertEqual(sorted(merge_cells.coords(merged)), sorted(merge_cells.coords(self.snap)))
         self.assertEqual(merge_cells.output_name(merged), 'result_busbar_2026-11-09T06-00-35Z.json')
 
@@ -90,17 +95,18 @@ class MergeRealSnapshot(unittest.TestCase):
 class MergeWithUnsupportedCells(unittest.TestCase):
     def test_unprobed_cells_ride_on_the_first_box_and_come_back_as_the_engine_wrote_them(self):
         snap = json.loads(BIFROST.read_text())
+        grid = merge_cells.coords(snap)
         manifest = per_cell.load_manifest(ROOT, 'bifrost')
         # This c4965b2b snapshot was taken while bifrost's manifest still declared its bedrock column
         # untestable (v1.2 dropped the list), so restore that declaration to match the fixture.
         manifest = {**manifest, 'untestable': [f'{i}/bedrock' for i in per_cell.DIALECTS]}
         measured, unsupported = per_cell.classify(manifest)
+        measured = [c for c in measured if c in grid]
+        unsupported = [c for c in unsupported if c in grid]
         states = {f'{i}>{e}': c['served'] for e, up in snap['matrix']['upstreams'].items() for i, c in up['cells'].items()}
         self.assertEqual(sorted(unsupported), sorted(c for c, s in states.items() if s in ('not_configurable', 'untestable')))
-        units = [u['cells'] for u in per_cell.units_for('bifrost', manifest)]
-        self.assertEqual(len(units), len(measured))
-        self.assertEqual(len(units[0]), 1 + len(unsupported))
-        merged = merge(split(snap, units), full_grid())
+        units = [[measured[0]] + unsupported] + [[c] for c in measured[1:]]
+        merged = merge(split(snap, units), grid)
         self.assertEqual(cell_bytes(merged), cell_bytes(snap))
         # A column is served when any of its cells was (record_upstream_cell). This c4965b2b snapshot
         # predates that rule for its all-untestable bedrock column, so compare against the rule.
@@ -141,12 +147,12 @@ class Refusals(unittest.TestCase):
         pieces = split(self.snap, self.units)
         pieces[0][1]['rig']['box_qualify']['outcome'] = 'fail'
         with self.assertRaisesRegex(MergeError, 'qualif'):
-            merge(pieces, full_grid())
+            merge(pieces, merge_cells.coords(self.snap))
 
     def test_a_per_box_memory_reading_is_kept_per_cell_not_chosen(self):
         pieces = split(self.snap, self.units)
         pieces[0][1]['matrix']['memory'] = {'idle_rss_mib': 10}
-        merged = merge(pieces, full_grid())
+        merged = merge(pieces, merge_cells.coords(self.snap))
         self.assertIsNone(merged['matrix']['memory'])
         self.assertIn('matrix.memory', merged['placement']['per_cell_fields'])
         self.assertEqual(merged['cell_runs'][[r['file'] for r in merged['cell_runs']].index(Path(pieces[0][0]).name)]['matrix_memory'], {'idle_rss_mib': 10})

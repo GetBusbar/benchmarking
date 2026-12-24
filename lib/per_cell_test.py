@@ -17,21 +17,21 @@ def units(gateway, n, est=600):
 
 class Units(unittest.TestCase):
     def test_declared_zero_and_untestable_cells_ride_on_the_first_box(self):
-        manifest = {'matrix': ['110000'] + ['000000'] * 5, 'untestable': ['anthropic/openai']}
+        manifest = {'matrix': ['110000'] + ['000000'] * 7, 'untestable': ['anthropic/openai']}
         measured, unsupported = per_cell.classify(manifest)
         self.assertEqual(measured, ['openai>openai', 'openai>openai-responses'])
-        self.assertEqual(len(unsupported), 34)
+        self.assertEqual(len(unsupported), 46)
         got = per_cell.units_for('gw', manifest)
         self.assertEqual(len(got), 2)
         self.assertEqual(got[0]['cells'][0], 'openai>openai')
-        self.assertEqual(len(got[0]['cells']), 35)
+        self.assertEqual(len(got[0]['cells']), 47)
         self.assertEqual(got[1]['cells'], ['openai>openai-responses'])
 
     def test_undeclared_matrix_probes_every_cell(self):
-        self.assertEqual(len(per_cell.units_for('gw', {})), 36)
+        self.assertEqual(len(per_cell.units_for('gw', {})), 48)
 
     def test_a_candidate_names_measurable_cells_only(self):
-        manifest = {'matrix': ['100000'] + ['000000'] * 5}
+        manifest = {'matrix': ['100000'] + ['000000'] * 7}
         self.assertEqual(per_cell.units_for('gw', manifest, ['openai>openai']), [{'gateway': 'gw', 'cells': ['openai>openai']}])
         with self.assertRaisesRegex(ValueError, 'unsupported'):
             per_cell.units_for('gw', manifest, ['cohere>openai'])
@@ -41,7 +41,7 @@ class Units(unittest.TestCase):
     def test_every_current_gateway_expands(self):
         for d in sorted((ROOT / 'gateways').glob('*/definition.json')):
             got = per_cell.units_for(d.parent.name, per_cell.load_manifest(ROOT, d.parent.name))
-            self.assertEqual(sum(len(u['cells']) for u in got), 36, d.parent.name)
+            self.assertEqual(sum(len(u['cells']) for u in got), 48, d.parent.name)
 
 
 class Schedule(unittest.TestCase):

@@ -26,7 +26,9 @@ import json
 from pathlib import Path
 import sys
 
-DIALECTS = ['openai', 'openai-responses', 'anthropic', 'gemini', 'cohere', 'bedrock']
+INGRESS_DIALECTS = ['openai', 'openai-responses', 'anthropic', 'gemini', 'cohere', 'bedrock', 'ag-ui', 'ui-message-stream']
+EGRESS_DIALECTS = ['openai', 'openai-responses', 'anthropic', 'gemini', 'cohere', 'bedrock']
+DIALECTS = EGRESS_DIALECTS
 
 # Root fields that differ by box or by process; kept per piece.
 ROOT_PER_CELL = {'measured_at', 'started_at', 'finished_at', 'duration_s', 'phase_s', 'memory', 'streaming'}
@@ -177,7 +179,7 @@ def merge(pieces, expect_cells=None):
     egresses = []
     for _, m in mats:
         egresses += [e for e in m['upstreams'] if e not in egresses]
-    for egress in _ordered(egresses, DIALECTS):
+    for egress in _ordered(egresses, EGRESS_DIALECTS):
         cols = [(l, m['upstreams'][egress]) for l, m in mats if egress in m['upstreams']]
         col = {}
         col_keys = []
@@ -193,7 +195,7 @@ def merge(pieces, expect_cells=None):
         cells = {}
         for _, c in cols:
             cells.update(c.get('cells') or {})
-        col['cells'] = {i: copy.deepcopy(cells[i]) for i in _ordered(cells, DIALECTS)}
+        col['cells'] = {i: copy.deepcopy(cells[i]) for i in _ordered(cells, INGRESS_DIALECTS)}
         upstreams[egress] = col
     matrix['upstreams'] = upstreams
     for key, v in list(matrix.items()):
@@ -233,7 +235,7 @@ def load_piece(path):
 
 
 def full_grid():
-    return [f'{i}>{e}' for e in DIALECTS for i in DIALECTS]
+    return [f'{i}>{e}' for e in EGRESS_DIALECTS for i in INGRESS_DIALECTS]
 
 
 def output_name(snap):
@@ -244,7 +246,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('pieces', nargs='+', type=Path, help='per-cell result_<gw>_*.json files (box.json beside each is read if present)')
     p.add_argument('--out-dir', type=Path, required=True)
-    p.add_argument('--partial', action='store_true', help='allow a merged grid that is not the full 6x6')
+    p.add_argument('--partial', action='store_true', help='allow a merged grid that is not the full 8x6')
     args = p.parse_args(argv)
     pieces = [load_piece(x) for x in args.pieces]
     try:
