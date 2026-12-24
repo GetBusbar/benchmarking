@@ -15,8 +15,10 @@ import json
 from pathlib import Path
 import statistics
 
-# engine/src/ingress.rs Dialect::ALL - the axis order of a manifest `matrix` both ways.
-DIALECTS = ['openai', 'openai-responses', 'anthropic', 'gemini', 'cohere', 'bedrock']
+# engine/src/ingress.rs Dialect::ALL (8 ingress) and Egress::ALL (6 egress).
+INGRESS_DIALECTS = ['openai', 'openai-responses', 'anthropic', 'gemini', 'cohere', 'bedrock', 'ag-ui', 'ui-message-stream']
+EGRESS_DIALECTS = ['openai', 'openai-responses', 'anthropic', 'gemini', 'cohere', 'bedrock']
+DIALECTS = EGRESS_DIALECTS
 VCPUS_PER_BOX = 16                 # m7g.4xlarge; run-on-ec2.sh refuses any other size.
 BOX_OVERHEAD_S = 10 * 60           # boot, deps, rig fetch, image pull, qualification, harvest
 DEFAULT_CELL_S = 25 * 60           # no previous timing for this cell or gateway
@@ -36,8 +38,8 @@ def classify(manifest):
     matrix = manifest.get('matrix') or []
     untestable = set(manifest.get('untestable') or [])
     measured, unsupported = [], []
-    for e_i, egress in enumerate(DIALECTS):
-        for i_i, ingress in enumerate(DIALECTS):
+    for e_i, egress in enumerate(EGRESS_DIALECTS):
+        for i_i, ingress in enumerate(INGRESS_DIALECTS):
             name = cell_name(ingress, egress)
             if f'{ingress}/{egress}' in untestable:
                 unsupported.append(name)
@@ -54,7 +56,7 @@ def units_for(gateway, manifest, only=None):
     if only:
         unknown = [c for c in only if c not in measured and c not in unsupported]
         if unknown:
-            raise ValueError(f'{gateway}: not cells of the 6x6 grid: {", ".join(unknown)}')
+            raise ValueError(f'{gateway}: not cells of the 8x6 grid: {", ".join(unknown)}')
         skipped = [c for c in only if c in unsupported]
         if skipped:
             raise ValueError(f'{gateway}: {", ".join(skipped)} is declared unsupported/untestable; '
