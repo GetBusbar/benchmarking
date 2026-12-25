@@ -70,5 +70,16 @@ class RigTests(unittest.TestCase):
         self.assertIn({'Key':'managed-by','Value':'gateway-bench'},r['TagSpecifications'][0]['Tags'])
     def test_unknown_options_fail_closed(self):
         with self.assertRaises(ValueError): request('run-instances',parse_options(['--profile','other']))
+    def test_sdk_spot_instance_market_options(self):
+        j = '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time","InstanceInterruptionBehavior":"terminate"}}'
+        r1 = request('run-instances', parse_options(['--image-id', 'ami-test', '--instance-type', 'm7g.4xlarge', '--instance-market-options', j]))
+        r2 = request('run-instances', parse_options(['--image-id', 'ami-test', '--instance-type', 'm7g.4xlarge', '--instance-market-options', 'MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}']))
+        self.assertEqual(r1['InstanceMarketOptions'], r2['InstanceMarketOptions'])
+        self.assertEqual(r1['InstanceMarketOptions']['MarketType'], 'spot')
+        with self.assertRaises(ValueError):
+            request('run-instances', parse_options(['--instance-market-options', '{"MarketType":"capacity-block"}']))
+        script = (Path(__file__).resolve().parent.parent / 'run-on-ec2.sh').read_text()
+        self.assertIn('"Encrypted":true', script)
+        self.assertIn('--instance-market-options', script)
 
 if __name__=='__main__': unittest.main()

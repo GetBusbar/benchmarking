@@ -51,6 +51,26 @@ def request(operation, options):
             if len(values) != 1:
                 raise ValueError(f'{key} requires one JSON array')
             result[{'tag-specifications': 'TagSpecifications', 'block-device-mappings': 'BlockDeviceMappings'}[key]] = json.loads(values[0])
+        elif key == 'instance-market-options':
+            if len(values) != 1:
+                raise ValueError('instance-market-options requires one value')
+            raw = values[0].strip()
+            if raw.startswith('{'):
+                mo = json.loads(raw)
+            else:
+                # Support standard AWS CLI shorthand for one-time Spot launches
+                m = re.fullmatch(
+                    r'MarketType=spot(?:,SpotOptions=\{SpotInstanceType=(one-time),InstanceInterruptionBehavior=(terminate)\})?',
+                    raw,
+                )
+                if not m:
+                    raise ValueError(f'unsupported instance-market-options: {raw}')
+                mo = {'MarketType': 'spot'}
+                if m.group(1):
+                    mo['SpotOptions'] = {'SpotInstanceType': m.group(1), 'InstanceInterruptionBehavior': m.group(2)}
+            if not isinstance(mo, dict) or mo.get('MarketType') != 'spot':
+                raise ValueError('instance-market-options only supports MarketType=spot')
+            result['InstanceMarketOptions'] = mo
         elif key == 'latest':
             if values: raise ValueError('latest takes no value')
             result['Latest'] = True
