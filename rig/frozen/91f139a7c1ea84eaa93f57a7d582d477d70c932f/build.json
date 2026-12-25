@@ -1,0 +1,12 @@
+{
+  "engine_commit": "91f139a7c1ea84eaa93f57a7d582d477d70c932f",
+  "architecture": "linux/arm64",
+  "target": "aarch64-unknown-linux-gnu",
+  "builder_image": [
+    "rust:1.98-bookworm"
+  ],
+  "command": "OTB_BUILD_COMMIT=91f139a7c1ea84eaa93f57a7d582d477d70c932f cargo build --release --locked --workspace",
+  "validation": "verify-engine.yml (run 51699336483) verified fmt, clippy, unprivileged workspace tests, glibc PT_INTERP (/lib/ld-linux-aarch64.so.1) and libc.so.6 linkage; verify_rig.py verified commit, SHA-256, ELF architecture and glibc interpreter",
+  "ci_run_id": 51699336483,
+  "artifact_id": 17814508807
+}
