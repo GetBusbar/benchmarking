@@ -2599,6 +2599,14 @@ mod real_field_tests {
         );
 
         for (name, m) in with_ncore {
+            let ncore_keys: Vec<String> = match m.launch.as_ref() {
+                Some(LaunchDecl::Docker { env, .. } | LaunchDecl::Native { env, .. }) => env
+                    .iter()
+                    .filter(|(_, v)| v.contains("{NCORE}"))
+                    .map(|(k, _)| k.clone())
+                    .collect(),
+                None => vec![],
+            };
             for (cores, expected) in [("0-3", "4"), ("4-9", "6"), ("2", "1")] {
                 let spec = m
                     .launch_spec(
@@ -2610,18 +2618,18 @@ mod real_field_tests {
                     )
                     .and_then(Result::ok)
                     .unwrap_or_else(|| panic!("{name} must build a spec"));
-                let crate::launch::LaunchKind::Docker { env, .. } = &spec.kind else {
-                    panic!("{name} is a container entrant")
+                let env = match &spec.kind {
+                    crate::launch::LaunchKind::Docker { env, .. }
+                    | crate::launch::LaunchKind::Native { env, .. } => env,
                 };
-                let v = env
-                    .iter()
-                    .find(|(k, _)| k == "GOMAXPROCS")
-                    .map(|(_, v)| v.as_str());
-                assert_eq!(
-                    v,
-                    Some(expected),
-                    "{name} on cores {cores} must run {expected} threads"
-                );
+                for key in &ncore_keys {
+                    let v = env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+                    assert_eq!(
+                        v,
+                        Some(expected),
+                        "{name} {key} on cores {cores} must resolve to {expected}"
+                    );
+                }
             }
         }
     }
@@ -2639,20 +2647,27 @@ mod real_field_tests {
     fn a_native_entrant_can_require_that_a_variable_is_absent_not_merely_unset_by_us() {
         use std::time::Duration;
         let f = field();
-        let scrubbing: Vec<_> = f
+        let mut scrubbing: Vec<(String, Manifest)> = f
             .iter()
             .filter(|(_, m)| {
                 m.launch.as_ref().is_some_and(
                     |l| matches!(l, LaunchDecl::Native { env_unset, .. } if !env_unset.is_empty()),
                 )
             })
+            .map(|(n, m)| (n.clone(), m.clone()))
             .collect();
-        assert!(
-            !scrubbing.is_empty(),
-            "at least one entrant must scrub the environment it is launched with; that requirement is why this field exists"
-        );
+        // Also exercise a synthetic native entrant declaring env_unset so this contract stays
+        // verified even when no current gateway in gateways/ needs env_unset.
+        let mut synthetic = f.values().next().cloned().expect("at least one entrant");
+        synthetic.launch = Some(LaunchDecl::Native {
+            binary: vec!["/bin/true".into()],
+            env: vec![("KEEP_ME".into(), "1".into())],
+            env_unset: vec!["SCRUB_ME".into()],
+            args: vec![],
+        });
+        scrubbing.push(("synthetic".into(), synthetic));
 
-        for (name, m) in scrubbing {
+        for (name, m) in &scrubbing {
             let spec = m
                 .launch_spec(
                     "0-3",
@@ -2749,10 +2764,15 @@ mod real_field_tests {
         );
 
         // A correct gateway stays quiet, or the validator is noise and gets ignored.
+        // Entrants with a prefetch.sh (e.g. plano) materialize their mounted files via Docker on
+        // the host before `otb validate` runs (covered by verify.yml's gateways job).
         for (name, real) in &field() {
             let gw_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../gateways")
                 .join(name);
+            if gw_dir.join("prefetch.sh").exists() {
+                continue;
+            }
             assert!(
                 real.problems(&gw_dir).is_empty(),
                 "{name} is a real entrant and must validate clean: {:?}",
