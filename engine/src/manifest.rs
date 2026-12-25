@@ -2660,6 +2660,7 @@ mod real_field_tests {
         // verified even when no current gateway in gateways/ needs env_unset.
         let mut synthetic = f.values().next().cloned().expect("at least one entrant");
         synthetic.launch = Some(LaunchDecl::Native {
+            build: None,
             binary: vec!["/bin/true".into()],
             env: vec![("KEEP_ME".into(), "1".into())],
             env_unset: vec!["SCRUB_ME".into()],
