@@ -1518,6 +1518,7 @@ bench_gateway_once() {
     # line said 497862 while the snapshot said null, which is the kind of disagreement that makes a
     # guard look alive when it is not.
     printf 'export OTB_QUALIFY_BASELINE=%q\n' "${OTB_QUALIFY_BASELINE:-}"
+    printf 'export OTB_QUALIFY_MIN_RPS=%q\n' "${OTB_QUALIFY_MIN_RPS:-300000}"
     printf 'export SUITES=%q\n' "$ALL_SUITES"
     # Narrow the grid for HARNESS iteration. The grid is dialects x dialects, so one dialect is one
     # cell and a debugging run costs seconds instead of the full 6x6. Unset for a real run, which is
@@ -1605,6 +1606,16 @@ sudoq sysctl -w net.ipv4.tcp_max_syn_backlog=65535 >/dev/null 2>&1 || true
 # nothing else on this disposable box binds below 1024. A mock that still cannot bind refuses to
 # start, and the readiness check below then refuses the run.
 sudoq sysctl -w net.ipv4.ip_unprivileged_port_start=53 >/dev/null 2>&1 || true
+# Disable nf_conntrack on loopback for every gateway: loopback traffic between loadgen, gateway,
+# and mock does not need connection tracking, and netfilter hooks otherwise tax every packet.
+# Idempotent: check with -C before appending with -A.
+if command -v iptables >/dev/null 2>&1; then
+  sudoq iptables -t raw -C PREROUTING -i lo -j NOTRACK >/dev/null 2>&1 \
+    || sudoq iptables -t raw -A PREROUTING -i lo -j NOTRACK >/dev/null 2>&1 || true
+  sudoq iptables -t raw -C OUTPUT -o lo -j NOTRACK >/dev/null 2>&1 \
+    || sudoq iptables -t raw -A OUTPUT -o lo -j NOTRACK >/dev/null 2>&1 || true
+  echo "[rig] loopback NOTRACK: $(sudoq iptables -t raw -S 2>/dev/null | grep -cE 'lo -j (NOTRACK|CT --notrack)' || echo 0) rules"
+fi
 _somaxconn="$(cat /proc/sys/net/core/somaxconn 2>/dev/null || true)"
 echo "[rig] listen backlog: somaxconn=${_somaxconn:-unknown} tcp_max_syn_backlog=$(cat /proc/sys/net/ipv4/tcp_max_syn_backlog 2>/dev/null || echo unknown)"
 case "$_somaxconn" in
@@ -1762,8 +1773,10 @@ PY
   echo "CANDIDATE image: $(cat candidate-image.json)"
 fi
 ./otb validate "gateways/$gw" || { echo 127 > .run-done; exit 0; }
+# Pin the otb engine itself to LOADCORES so in-process streaming load never runs on the gateway's
+# cores (0-3). Gateways are explicitly pinned to OTB_GW_CORES via docker --cpuset-cpus or taskset.
 OTB_GW_CORES=$CORES LOADCORES=$LOADCORES \
-  ./otb run "gateways/$gw" 127.0.0.1:8000 results/snapshots
+  taskset -c "$LOADCORES" ./otb run "gateways/$gw" 127.0.0.1:8000 results/snapshots
 echo $? > .run-done
 
 # A FINISHED BOX MUST NOT BE DESTROYED BY A TIMER SIZED FOR THE WORK.

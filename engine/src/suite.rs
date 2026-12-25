@@ -767,6 +767,32 @@ const QUALIFY_BAND_PCT: f64 = 20.0;
 ///
 /// This takes ONE observation and judges it; `qualify_box_with_retry` decides what a Fail does to
 /// the run.
+/// Parse an optional hard direct c=32 throughput floor (`OTB_QUALIFY_MIN_RPS`).
+///
+/// Unset or non-positive disables the floor (used by local/CI unit tests on small runners).
+/// On EC2 field boxes, `run-on-ec2.sh` sets `OTB_QUALIFY_MIN_RPS=300000` (target 400k-500k on
+/// m7g.4xlarge) so a slow rig rebuild can never silently seed or pass qualification.
+fn qualify_min_rps_from(raw: Option<&str>) -> Option<f64> {
+    raw.and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
+}
+
+fn apply_qualify_floor(
+    outcome: crate::qualify::Outcome,
+    observed: &Measurement<f64>,
+    min_rps: Option<f64>,
+) -> crate::qualify::Outcome {
+    if let Some(floor) = min_rps {
+        if !observed
+            .value()
+            .is_some_and(|&v| v.is_finite() && v >= floor)
+        {
+            return crate::qualify::Outcome::Fail;
+        }
+    }
+    outcome
+}
+
 fn qualify_box(cfg: &SuiteConfig, history: &[f64]) -> serde_json::Value {
     let direct = RunConfig {
         gateway_addr: cfg.mock_addr,
@@ -812,8 +838,10 @@ fn qualify_box(cfg: &SuiteConfig, history: &[f64]) -> serde_json::Value {
         QUALIFY_BAND_PCT,
         crate::qualify::Sense::HigherIsBetter,
     );
+    let min_rps = qualify_min_rps_from(std::env::var("OTB_QUALIFY_MIN_RPS").ok().as_deref());
+    let outcome = apply_qualify_floor(outcome, &observed, min_rps);
 
-    serde_json::json!({
+    let mut verdict = serde_json::json!({
         "outcome": outcome.token(),
         "band_pct": QUALIFY_BAND_PCT,
         "concurrency": QUALIFY_CONCURRENCY,
@@ -827,7 +855,13 @@ fn qualify_box(cfg: &SuiteConfig, history: &[f64]) -> serde_json::Value {
         "baseline_rps": baseline.value().copied(),
         "drift_pct": drift.value().copied(),
         "baseline_samples": history.len(),
-    })
+    });
+    if let Some(floor) = min_rps {
+        if let Some(obj) = verdict.as_object_mut() {
+            obj.insert("min_rps".to_string(), serde_json::json!(floor));
+        }
+    }
+    verdict
 }
 
 /// How long to wait before re-taking a failed box qualification.
@@ -3163,5 +3197,49 @@ mod tests {
             "no receipt must mean no field, so older readers see the shape they always did"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn qualify_floor_rejects_slow_rig_even_when_seeding_or_matching_slow_baseline() {
+        assert_eq!(qualify_min_rps_from(None), None);
+        assert_eq!(qualify_min_rps_from(Some("")), None);
+        assert_eq!(qualify_min_rps_from(Some("0")), None);
+        assert_eq!(qualify_min_rps_from(Some("300000")), Some(300_000.0));
+
+        // 94k RPS musl regression must fail even if outcome was Seed or Pass.
+        assert_eq!(
+            apply_qualify_floor(
+                crate::qualify::Outcome::Seed,
+                &Measurement::Measured(94_000.0),
+                Some(300_000.0),
+            ),
+            crate::qualify::Outcome::Fail
+        );
+        assert_eq!(
+            apply_qualify_floor(
+                crate::qualify::Outcome::Pass,
+                &Measurement::Measured(299_999.0),
+                Some(300_000.0),
+            ),
+            crate::qualify::Outcome::Fail
+        );
+        // 460k RPS glibc rig passes.
+        assert_eq!(
+            apply_qualify_floor(
+                crate::qualify::Outcome::Pass,
+                &Measurement::Measured(460_000.0),
+                Some(300_000.0),
+            ),
+            crate::qualify::Outcome::Pass
+        );
+        // Floor unset preserves original outcome (for local/CI runners).
+        assert_eq!(
+            apply_qualify_floor(
+                crate::qualify::Outcome::Seed,
+                &Measurement::Measured(12_000.0),
+                None,
+            ),
+            crate::qualify::Outcome::Seed
+        );
     }
 }

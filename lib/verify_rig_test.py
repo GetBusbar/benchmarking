@@ -6,17 +6,60 @@ from pathlib import Path
 from verify_rig import verify
 from aws_sdk import request, parse_options
 
+
+def _make_elf64(machine=183, interp=b'/lib/ld-linux-aarch64.so.1\x00'):
+    hdr = bytearray(64)
+    hdr[0:6] = b'\x7fELF\x02\x01'
+    hdr[18:20] = machine.to_bytes(2, 'little')
+    if interp is None:
+        return bytes(hdr)
+    phoff = 64
+    phentsize = 56
+    phnum = 1
+    hdr[32:40] = phoff.to_bytes(8, 'little')
+    hdr[54:56] = phentsize.to_bytes(2, 'little')
+    hdr[56:58] = phnum.to_bytes(2, 'little')
+    phdr = bytearray(phentsize)
+    phdr[0:4] = (3).to_bytes(4, 'little')  # PT_INTERP
+    interp_off = phoff + phentsize
+    phdr[8:16] = interp_off.to_bytes(8, 'little')
+    phdr[32:40] = len(interp).to_bytes(8, 'little')
+    return bytes(hdr) + bytes(phdr) + interp
+
+
 class RigTests(unittest.TestCase):
+    def _write_bundle(self, root, binary, commit='a' * 40):
+        (root / 'engine-commit').write_text(commit)
+        for name in ['otb-arm64', 'mock-arm64']:
+            (root / name).write_bytes(binary)
+        (root / 'SHA256SUMS').write_text(
+            ''.join(f'{hashlib.sha256(binary).hexdigest()}  rig/{name}\n' for name in ['otb-arm64', 'mock-arm64'])
+        )
+
     def test_bundle_rejects_tampering_and_wrong_commit(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
-            root=Path(tmp); (root/'engine-commit').write_text('a'*40)
-            binary=b'\x7fELF\x02\x01'+bytes(12)+(183).to_bytes(2,'little')
-            for name in ['otb-arm64','mock-arm64']: (root/name).write_bytes(binary)
-            (root/'SHA256SUMS').write_text(''.join(f'{hashlib.sha256(binary).hexdigest()}  rig/{name}\n' for name in ['otb-arm64','mock-arm64']))
-            verify(root,'a'*40,'arm64')
-            with self.assertRaises(ValueError): verify(root,'b'*40,'arm64')
-            (root/'mock-arm64').write_bytes(binary+b'bad')
-            with self.assertRaises(ValueError): verify(root,'a'*40,'arm64')
+            root = Path(tmp)
+            binary = _make_elf64()
+            self._write_bundle(root, binary)
+            verify(root, 'a' * 40, 'arm64')
+            with self.assertRaises(ValueError):
+                verify(root, 'b' * 40, 'arm64')
+            (root / 'mock-arm64').write_bytes(binary + b'bad')
+            with self.assertRaises(ValueError):
+                verify(root, 'a' * 40, 'arm64')
+
+    def test_bundle_rejects_static_and_musl_binaries(self):
+        for label, binary in [
+            ('static', _make_elf64(interp=None)),
+            ('musl', _make_elf64(interp=b'/lib/ld-musl-aarch64.so.1\x00')),
+        ]:
+            with self.subTest(label=label):
+                with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
+                    root = Path(tmp)
+                    self._write_bundle(root, binary)
+                    with self.assertRaisesRegex(ValueError, 'glibc'):
+                        verify(root, 'a' * 40, 'arm64')
+
     def test_sdk_launch_has_imdsv2_and_one_instance(self):
         r=request('run-instances',parse_options(['--image-id','ami-test','--instance-type','m7g.4xlarge']))
         self.assertEqual(r['MaxCount'],1)

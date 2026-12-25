@@ -39,18 +39,34 @@ jobs:
           useradd --create-home ci
           chown -R ci:ci "$GITHUB_WORKSPACE"
           su ci -s /bin/bash -c "export PATH='$PATH' CARGO_HOME='$CARGO_HOME' RUSTUP_HOME='$RUSTUP_HOME'; cd '$GITHUB_WORKSPACE' && RUST_TEST_THREADS=1 OTB_TEST_ENGINE_BIN='$GITHUB_WORKSPACE/target/debug/otb' cargo test --workspace --locked"
-      - name: Build the static arm64 rig
+      - name: Build the native glibc arm64 rig
         env:
           REF: ${{ inputs.ref }}
         run: |
-          rustup target add aarch64-unknown-linux-musl
-          # The mock's TLS (rustls with ring) compiles C for the static musl target.
-          apt-get update -qq && apt-get install -y -qq musl-tools
-          export CC_aarch64_unknown_linux_musl=musl-gcc
-          OTB_BUILD_COMMIT="$REF" cargo build --release --locked --workspace --target aarch64-unknown-linux-musl
+          OTB_BUILD_COMMIT="$REF" cargo build --release --locked --workspace
           mkdir -p rig-out/rig
-          cp target/aarch64-unknown-linux-musl/release/otb rig-out/rig/otb-arm64
-          cp target/aarch64-unknown-linux-musl/release/mock rig-out/rig/mock-arm64
+          cp target/release/otb rig-out/rig/otb-arm64
+          cp target/release/mock rig-out/rig/mock-arm64
+          # Permanent regression gate: both rig binaries must be dynamically linked against glibc
+          # (never static musl, whose single-lock allocator bottlenecks the multi-threaded mock).
+          for bin in rig-out/rig/otb-arm64 rig-out/rig/mock-arm64; do
+            interp="$(readelf -l "$bin" | awk '/Requesting program interpreter:/ {gsub(/.*: |\]/, ""); print}')"
+            echo "$bin interpreter: ${interp:-<static>}"
+            case "$interp" in
+              */ld-linux-aarch64.so.1) ;;
+              *) echo "ERROR: $bin must be dynamically linked against glibc (got '${interp:-static}')" >&2; exit 1 ;;
+            esac
+            if ldd "$bin" | grep -qi musl; then
+              echo "ERROR: $bin links musl" >&2
+              ldd "$bin" >&2
+              exit 1
+            fi
+            if ! ldd "$bin" | grep -q 'libc\.so\.6'; then
+              echo "ERROR: $bin does not link libc.so.6" >&2
+              ldd "$bin" >&2
+              exit 1
+            fi
+          done
           printf '%s\n' "$REF" > rig-out/rig/engine-commit
           (cd rig-out && sha256sum rig/otb-arm64 rig/mock-arm64 > rig/SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

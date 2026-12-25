@@ -6,6 +6,20 @@ from pathlib import Path
 import statistics
 import sys
 
+# Hard direct c=32 box_qualify floor (target 400k-500k on m7g.4xlarge glibc rig).
+# Prevents a slow rig rebuild (such as the musl allocator regression) from ever being silently
+# re-baselined against itself.
+MIN_QUALIFY_RPS = 300_000
+
+
+def check_floor(value, source, min_rps=MIN_QUALIFY_RPS):
+    if value is not None and value < min_rps:
+        raise ValueError(
+            f'Qualification baseline from {source} is {value:.0f} RPS, below hard direct c=32 '
+            f'floor of {min_rps} RPS (target 400k-500k); refusing to re-baseline a slow rig'
+        )
+    return value
+
 
 def median_for(records, engine, mock_sha):
     values=[]
@@ -30,7 +44,7 @@ def calibration_file(root, rig_dir, engine, arch, instance_type):
     return None
 
 
-def resolve(root, rig_dir, engine, arch, instance_type):
+def resolve(root, rig_dir, engine, arch, instance_type, min_rps=MIN_QUALIFY_RPS):
     arch={"aarch64":"arm64","graviton":"arm64","x86":"amd64","x86_64":"amd64"}.get(arch,arch)
     mock=hashlib.sha256((rig_dir/f'mock-{arch}').read_bytes()).hexdigest()
     # A frozen control calibration takes precedence over moving field history.
@@ -40,13 +54,15 @@ def resolve(root, rig_dir, engine, arch, instance_type):
         observations=c['observations']
         if not observations or any(o.get('fail') != 0 or not isinstance(o.get('rps'),(int,float)) or o['rps']<=0 for o in observations):raise ValueError('Invalid calibration observations')
         value=statistics.median(o['rps'] for o in observations)
+        check_floor(value, path.name, min_rps=min_rps)
         print(f'Qualification calibration: {path.name}; exact engine and binary hashes; {len(observations)} clean control windows',file=sys.stderr)
         return value
     records=[]
     for path in (root/'results/snapshots').glob('result_*.json'):
         try:records.append(json.loads(path.read_text()))
         except (ValueError,OSError):continue
-    return median_for(records,engine,mock)
+    value=median_for(records,engine,mock)
+    return check_floor(value, 'snapshot history', min_rps=min_rps)
 
 if __name__=='__main__':
     value=resolve(Path(sys.argv[1]),Path(sys.argv[2]),*sys.argv[3:])
