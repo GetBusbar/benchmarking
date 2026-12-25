@@ -1858,8 +1858,13 @@ fi
 ./otb validate "gateways/$gw" || { echo 127 > .run-done; exit 0; }
 # Pin the otb engine itself to LOADCORES so in-process streaming load never runs on the gateway's
 # cores (0-3). Gateways are explicitly pinned to OTB_GW_CORES via docker --cpuset-cpus or taskset.
-OTB_GW_CORES=$CORES LOADCORES=$LOADCORES \
-  taskset -c "$LOADCORES" ./otb run "gateways/$gw" 127.0.0.1:8000 results/snapshots
+if command -v taskset >/dev/null 2>&1; then
+  OTB_GW_CORES=$CORES LOADCORES=$LOADCORES \
+    taskset -c "$LOADCORES" ./otb run "gateways/$gw" 127.0.0.1:8000 results/snapshots
+else
+  OTB_GW_CORES=$CORES LOADCORES=$LOADCORES \
+    ./otb run "gateways/$gw" 127.0.0.1:8000 results/snapshots
+fi
 _otb_rc=$?
 if [ "$_otb_rc" -eq 0 ] && [ "${BENCH_QUALIFY:-1}" = 1 ] && [ -f box-qualify-preflight.json ]; then
   python3 lib/box_qualify_preflight.py stamp \
