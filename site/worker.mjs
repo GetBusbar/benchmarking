@@ -5,6 +5,8 @@ import { historyPoints, historyArticle, historySummary, historicalComparison, fi
 import { comparisonArticle } from "./evidence.mjs";
 
 import { measurementPage, compactCsv, gatewayFamily } from "./retrieval.mjs";
+import { DEFAULT_BOUND_MS } from "./seal.mjs";
+const DEFAULT_BOUND_TOKEN = DEFAULT_BOUND_MS == null ? "none" : String(DEFAULT_BOUND_MS);
 
 const caches = new WeakMap();
 function inputs(env) {
@@ -134,7 +136,7 @@ async function route(request, env) {
     const points = runs.slice(offset,offset+limit).map(r=>({ ...(readings.get(r.id) || { run_id:r.id,gateway_id:r.gateway_id,gateway_build:r.build,measured_at:r.measured_at,engine:r.engine,value:null,state:r.evidence_available ? 'not_measured' : 'evidence_unavailable',provenance:{run_url:r.source_url} }), disposition:r.disposition }));
     const placementKey=`placements/${q.family}/${q.ingress}--${q.egress}`;
     const placements=archivedRevision ? await archivedShard(placementKey,[]) : await input(`/_publication/history/${placementKey}.json`);
-    for(const point of points) point.placements=placements.filter(p=>p.run_id===point.run_id && p.metric===q.metric && (q.metric!=='throughput_rps' || p.bound===(q.bound || '10')));
+    for(const point of points) point.placements=placements.filter(p=>p.run_id===point.run_id && p.metric===q.metric && (q.metric!=='throughput_rps' || p.bound===(q.bound || DEFAULT_BOUND_TOKEN)));
     const definitions = {};
     for (const p of points) { if (p.definition) { let id=Object.keys(definitions).find(k=>definitions[k]===p.definition); if (!id) {id=`definition-${Object.keys(definitions).length+1}`;definitions[id]=p.definition;} p.definition_id=id;} delete p.definition; }
     const next = new URL(url); next.searchParams.set('offset',String(offset+points.length)); next.searchParams.set('catalog',catalog.catalog_id);

@@ -1297,8 +1297,11 @@ test("a throughput hole is an ABSENCE with the engine's reason, never a zero", (
   // (b) A REAL READING still reads as one, at the bound it was taken at, with its concurrency inline.
   const cols = app.COLUMN_SETS.performance;
   const rps = cols.find((c) => c.id === "rps").get(hole, st);
-  assert.equal(rps.text, "18 @ 512 conc");
-  assert.match(rps.note, /while 99% of requests finished under 10 ms/);
+  assert.equal(rps.text, "20 @ 512 conc");
+  assert.ok(rps.note.includes(app.boundClause(app.DEFAULT_BOUND_MS)));
+  const rps10 = cols.find((c) => c.id === "rps").get(hole, { ...st, bound: 10 });
+  assert.equal(rps10.text, "18 @ 512 conc");
+  assert.match(rps10.note, /while 99% of requests finished under 10 ms/);
   // (c) AND THE RETIRED VOCABULARY IS UNREACHABLE: no surface can name a bound the run did not enforce.
   assert.ok(!Object.values(app.METRIC_NOTES).some((s) => /p99 < 1 s|<0\.1% errors/.test(s)),
     "no metric note may assert the retired throughput gate's fabricated bar");
@@ -2002,18 +2005,22 @@ test("translation honesty: the translation cell's own frontier is read at the SA
   // At the board's default bound the label names it and the row reads that bound's reading.
   assert.equal(typeof row.label, "function", "the label is rendered from the selected bound, not fixed");
   assert.equal(row.label(), app.boundColLabel(app.DEFAULT_BOUND_MS));
-  assert.equal(row.cell(rec).v, 5000, "the translation row reads the selected bound");
-  assert.equal(app.frontierCell(g.best_cell, app.DEFAULT_BOUND_MS).v, 20000, "and the passthrough lane the same bound");
+  assert.equal(row.cell(rec).v, 6000, "the translation row reads the selected bound");
+  assert.equal(app.frontierCell(g.best_cell, app.DEFAULT_BOUND_MS).v, 21000, "and the passthrough lane the same bound");
   // MOVE THE BOUND: both lanes move together, so the ratio between them is always one question.
   const prev = app.state.bound;
   try {
+    app.state.bound = 10;
+    assert.equal(row.label(), app.boundColLabel(10));
+    assert.equal(row.cell(rec).v, 5000, "the translation row follows the 10 ms selector");
+    assert.equal(app.frontierCell(g.best_cell, app.selectedBound(app.state)).v, 20000);
     app.state.bound = 1;
     assert.equal(row.label(), app.boundColLabel(1));
     assert.equal(row.cell(rec).v, 2000, "the translation row follows the selector");
     assert.equal(app.frontierCell(g.best_cell, app.selectedBound(app.state)).v, 9000);
   } finally { app.state.bound = prev; }
   // The pinned-cell surface (the Translation table's own accessor) reads the SAME cell's frontier.
-  assert.equal(app.frontierCell(app.canonicalXlate(g), app.DEFAULT_BOUND_MS).v, 5000);
+  assert.equal(app.frontierCell(app.canonicalXlate(g), app.DEFAULT_BOUND_MS).v, 6000);
   // A record with no frontier at all publishes NO throughput here either - never a zero.
   const none = { key: "xz", display: "XZ", lang: "Rust",
     translation_cell: tCell({ ingress: "openai", egress: "anthropic", frontier: null }) };
@@ -2941,7 +2948,7 @@ test("cell chooser: a shared ?mode= link renders the mode it names, and a tab fl
      Asserted on modeOnArrival, the pure decision showView now delegates to, because showView is DOM-bound and
      this has to be provable without a browser. The source-order guard below is what stops the two lines from
      being swapped back. */
-  const seed = { perf: "peak", memory: "min" };
+  const seed = { perf: "peak", memory: "same" };
 
   // A SAME-FAMILY ARRIVAL KEEPS THE MODE IT WAS GIVEN. This is the deep-link case: boot decodes ?mode=same
   // into state and the first render must not overwrite it - and neither must the second, or a re-render.
@@ -2951,7 +2958,7 @@ test("cell chooser: a shared ?mode= link renders the mode it names, and a tab fl
   // Including across the perf lanes, which are ONE family: Frontier -> Performance is not a family change.
   assert.equal(app.modeOnArrival("frontier", "performance", "custom", seed).mode, "custom");
   assert.equal(app.modeOnArrival("streaming", "frontier", "same", seed).mode, "same");
-  // And on memory, whose seed is "min": ?mode=max must survive its own first render.
+  // And on memory, whose seed is "same": ?mode=max and ?mode=min must survive their own first render.
   for (const m of ["min", "max", "same", "custom"])
     assert.equal(app.modeOnArrival("memory", "memory", m, seed).mode, m, `?mode=${m} must survive on memory`);
 
@@ -2959,13 +2966,13 @@ test("cell chooser: a shared ?mode= link renders the mode it names, and a tab fl
      dead code until now. Custom on Performance -> Memory coerces to the memory family's remembered mode, and
      coming back restores Custom rather than the coercion memory forced. */
   const toMem = app.modeOnArrival("performance", "memory", "custom", seed);
-  assert.equal(toMem.mode, "min", "memory renders its own family's mode, never a perf-selected one");
+  assert.equal(toMem.mode, "same", "memory renders its own family's mode, never a perf-selected one");
   assert.equal(toMem.memo.perf, "custom", "and the outgoing family's choice is stashed, not discarded");
   const back = app.modeOnArrival("memory", "performance", toMem.mode, toMem.memo);
   assert.equal(back.mode, "custom", "so the round trip restores the reader's own choice");
-  assert.equal(back.memo.memory, "min", "and stashes memory's in turn, so the next flip is lossless too");
+  assert.equal(back.memo.memory, "same", "and stashes memory's in turn, so the next flip is lossless too");
   // A mode the arriving view cannot offer is still coerced, never rendered as a mode it does not have.
-  assert.equal(app.modeOnArrival("performance", "memory", "peak", { perf: "peak" }).mode, "min",
+  assert.equal(app.modeOnArrival("performance", "memory", "peak", { perf: "peak" }).mode, "same",
     "peak selects on throughput, which is exactly what a memory number must not be selected by");
 
   /* THE SOURCE-ORDER GUARD. The defect was one line in the wrong order, and it is invisible in behaviour
@@ -2984,20 +2991,23 @@ test("cell chooser: a shared ?mode= link renders the mode it names, and a tab fl
 
 test("cell chooser: Peak reads the best diagonal, Same reads a chosen diagonal, Custom any cell", () => {
   const g = CHOOSER_GW;
-  // Peak → the openai best diagonal (110 p99, 30000 sustained), with the Tested-on dialect openai.
+  // Peak -> the openai best diagonal (110 p99, 32,000 unbounded at the default bound), with the Tested-on dialect openai.
   const peak = { ...app.newState(), mode: "peak" };
   assert.equal(app.chooserPerfCell(g, "added_latency_p99_us", String, peak).text, "110");
-  assert.equal(app.frontierChooserCell(g, peak).v, 30000);
+  assert.equal(app.frontierChooserCell(g, peak).v, 32000);
+  assert.equal(app.frontierChooserCell(g, { ...peak, bound: 10 }).v, 30000);
   assert.deepEqual(app.chooserDialects(g, peak), ["openai", "openai"]);
-  // Same anthropic → the anthropic→anthropic diagonal (220 p99, 25,000 at the default bound).
+  // Same anthropic -> the anthropic->anthropic diagonal (220 p99, 27,000 at the default bound).
   const same = { ...app.newState(), mode: "same", sameDialect: "anthropic" };
   assert.equal(app.chooserPerfCell(g, "added_latency_p99_us", String, same).text, "220");
-  assert.equal(app.frontierChooserCell(g, same).v, 25000);
+  assert.equal(app.frontierChooserCell(g, same).v, 27000);
+  assert.equal(app.frontierChooserCell(g, { ...same, bound: 10 }).v, 25000);
   assert.deepEqual(app.chooserDialects(g, same), ["anthropic", "anthropic"]);
-  // Custom openai→anthropic → the translation cell (145 p99, 26,000).
+  // Custom openai->anthropic -> the translation cell (145 p99, 28,000 at the default bound).
   const cust = { ...app.newState(), mode: "custom", xlateIn: "openai", xlateOut: "anthropic" };
   assert.equal(app.chooserPerfCell(g, "added_latency_p99_us", String, cust).text, "145");
-  assert.equal(app.frontierChooserCell(g, cust).v, 26000);
+  assert.equal(app.frontierChooserCell(g, cust).v, 28000);
+  assert.equal(app.frontierChooserCell(g, { ...cust, bound: 10 }).v, 26000);
   // AND THE CHOSEN CELL'S SHAPE TRAVELS WITH IT. The three cells have different curves; the shape column
   // must read the chosen one, or the row shows one cell's rate beside another cell's slope.
   assert.equal(app.frontierShapeCell(g, peak).text, `${app.heldPct(29000 / 32000)}% of its full rate at ${app.boundLabel(1)}`);
@@ -3075,18 +3085,21 @@ test("Cluster-B/22: perfSweepSeries plots the ONE sweep, chooser-aware, marked a
   const peak = app.perfSweepSeries(withSweep, colors, { ...app.newState(), mode: "peak" });
   assert.equal(peak.length, 1, "ONE sweep, not one per collapsed reading");
   assert.equal(peak[0].sweep.length, 3, "every probed rung is on the curve");
-  assert.equal(peak[0].peak.rps, 30000, "marked at the reading for the selected bound");
+  assert.equal(peak[0].peak.rps, 32000, "marked at the reading for the selected bound");
   assert.equal(peak[0].peak.conc, 64, "at the concurrency that reading names");
-  assert.match(peak[0].label, /10 ms/, "and the label says which bound the mark is");
+  assert.match(peak[0].label, /no bound/, "and the label says which bound the mark is");
   // MOVE THE BOUND: the same rungs, a different mark. A curve whose marker did not follow the selector
   // would show the reader a dot that is not the number in the column beside it.
+  const at10 = app.perfSweepSeries(withSweep, colors, { ...app.newState(), mode: "peak", bound: 10 });
+  assert.equal(at10[0].peak.rps, 30000);
+  assert.match(at10[0].label, /10 ms/);
   const at1 = app.perfSweepSeries(withSweep, colors, { ...app.newState(), mode: "peak", bound: 1 });
   assert.equal(at1[0].peak.rps, 20000);
   assert.match(at1[0].label, /1 ms/);
   // A reading that is absent at the selected bound marks nothing - the curve is still the evidence, but
   // nothing on it may be labelled as a published number that does not exist.
   const noReading = { ...CHOOSER_GW, best_cell: bcCell({ dialect: "openai", sweepRungs: rungs,
-    frontier: { none: 32000 } }) };
+    frontier: { 10: 30000 } }) };
   const unmarked = app.perfSweepSeries(noReading, colors, { ...app.newState(), mode: "peak" });
   assert.equal(unmarked.length, 1);
   assert.equal(unmarked[0].peak, null, "no reading at this bound, so no marker");
@@ -3167,13 +3180,13 @@ testWithData("matrix popup shows the SAME chosen-cell values the Performance/Cus
   const g = CHOOSER_GW;
   const cust = { ...app.newState(), mode: "custom", xlateIn: "openai", xlateOut: "anthropic" };
   const html = app.cellPopFull(g, "openai", "anthropic");
-  // The popup carries the cell's own numbers (formatted en-US) …
+  // The popup carries the cell's own numbers (formatted en-US) ...
   assert.ok(html.includes("<b>145</b>"), "popup shows the cell's added latency p99");
-  assert.ok(html.includes("<b>26,000 @ 512 conc</b>"), `popup shows the cell's reading at the shown bound; got ${html}`);
-  // … LABELLED WITH THE BOUND IT WAS READ AT, and the same one the table's ranked column is showing.
+  assert.ok(html.includes("<b>28,000 @ 512 conc</b>"), `popup shows the cell's reading at the shown bound; got ${html}`);
+  // ... LABELLED WITH THE BOUND IT WAS READ AT, and the same one the table's ranked column is showing.
   assert.ok(html.includes(app.boundColLabel(app.selectedBound(app.state))), "the popup names the bound it read");
-  // … the SAME number the Custom table reads through the same accessor …
-  assert.equal(app.frontierChooserCell(g, cust).text, "26,000 @ 512 conc");
+  // ... the SAME number the Custom table reads through the same accessor ...
+  assert.equal(app.frontierChooserCell(g, cust).text, "28,000 @ 512 conc");
   /* … AND IT FOLLOWS THE SELECTOR. A bound selector adds a way for two surfaces to disagree that the
      retired scalars could not: the popup could keep showing 10 ms after the reader switched to 1 ms. Both
      surfaces read selectedBound() through the same accessors, so switching moves both. */
@@ -3739,7 +3752,10 @@ test("#26 CLASS: the operating concurrency travels with the reading and drives t
   // (c) the RENDER: the Performance cell shows "N @ Y conc" with the reading's own evidence on the tooltip,
   // and it is the SELECTED bound's concurrency - a different bound is a different rung.
   const st = { ...app.newState(), mode: "peak", data: { gateways: [g] } };
-  const at10 = app.frontierChooserCell(g, st);
+  const atNone = app.frontierChooserCell(g, st);
+  assert.match(atNone.text, /@ 768 conc/);
+  assert.match(atNone.note, /Observed with 768 concurrent requests/);
+  const at10 = app.frontierChooserCell(g, { ...st, bound: 10 });
   assert.match(at10.text, /@ 384 conc/);
   assert.match(at10.note, /Observed with 384 concurrent requests/);
   const at1 = app.frontierChooserCell(g, { ...st, bound: 1 });
@@ -4026,17 +4042,14 @@ test("memory chooser RED: Peak is not offered, not decodable, and cannot select 
   assert.ok(app.modesFor("performance").has("peak"), "the perf lanes keep Peak (select on throughput, report throughput)");
   assert.deepEqual([...app.MEM_CHOOSER_MODES], ["min", "max", "same", "custom"]);
   // (2) a SHARED URL carrying ?mode=peak that lands on memory falls back to memory's own default,
-  // not to a peak cell. That default is MIN: it shows every gateway on its own lowest steady-state
-  // cell, so nobody drops out of the view a reader arrives at. Same is a like-for-like comparison
-  // and a gateway that does not serve the chosen dialect correctly reads n/a there - honest, but the
-  // wrong thing to land on by default, because one-api declares a single cell and vanished entirely
-  // from a board whose widest dialect was anthropic.
-  assert.equal(app.decodeUrl("/gateways/memory", "?mode=peak").mode, "min",
-    "a ?mode=peak link opened on the memory tab must fall back to memory's default, Min");
+  // not to a peak cell. That default is SAME (seeded from widestDialect on live data) for a
+  // like-for-like comparison across the field, with Min/Max/Custom one click away.
+  assert.equal(app.decodeUrl("/gateways/memory", "?mode=peak").mode, "same",
+    "a ?mode=peak link opened on the memory tab must fall back to memory's default, Same");
   assert.equal(app.decodeUrl("/gateways/performance", "?mode=peak").mode, "peak", "the perf tabs still decode Peak");
   assert.equal(app.decodeUrl("/gateways/performance", "?mode=min").mode, "peak", "Min is not a perf mode");
-  assert.equal(app.resolveMode("peak", "memory"), "min");
-  assert.equal(app.memoryMode({ mode: "peak" }), "min", "the memory choke point can never return Peak");
+  assert.equal(app.resolveMode("peak", "memory"), "same");
+  assert.equal(app.memoryMode({ mode: "peak" }), "same", "the memory choke point can never return Peak");
   // (3) BEHAVIOURAL: a gateway whose throughput-peak cell is memory-heavy and whose identity cell is
   // light. Forcing mode:"peak" must NOT surface the heavy peak-cell number.
   const g = memGw("g", { "openai>openai": { steady_state_rss_mib: 50 }, "openai>gemini": { steady_state_rss_mib: 900 } });
@@ -4338,21 +4351,22 @@ test("memory Same defaults to the WIDEST-COVERAGE dialect, computed from the dat
 
 test("memory URL codec: the new modes round-trip, and old memory links keep working", () => {
   const rt = (path, qs) => app.encodeUrl({ ...app.decodeUrl(path, qs), data: null });
+  assert.equal(rt("/gateways/memory", "?mode=min"), "/gateways/memory?mode=min");
   assert.equal(rt("/gateways/memory", "?mode=max"), "/gateways/memory?mode=max");
   assert.equal(rt("/gateways/memory", "?mode=custom&in=openai&out=gemini"),
     "/gateways/memory?mode=custom&in=openai&out=gemini");
-  // MIN is memory's default, so it is the mode that goes UNSPELLED - a clean memory URL means Min,
-  // and every other mode has to name itself. A dialect rides along whenever one is pinned, because
-  // Same and Custom are one click away for the like-for-like comparison.
-  assert.equal(rt("/gateways/memory", "?mode=min"), "/gateways/memory");
-  assert.equal(rt("/gateways/memory", "?mode=same&d=anthropic"), "/gateways/memory?mode=same&d=anthropic");
+  // SAME is memory's default, so mode=same goes UNSPELLED while an explicit non-default dialect stays
+  // in ?d=. Min, Max, and Custom name themselves explicitly.
+  assert.equal(rt("/gateways/memory", "?mode=same&d=anthropic"), "/gateways/memory?d=anthropic");
+  assert.equal(app.decodeUrl("/gateways/memory", "?mode=same&d=anthropic").mode, "same");
+  assert.equal(app.decodeUrl("/gateways/memory", "?mode=same&d=anthropic").sameDialect, "anthropic");
   const st = { ...app.decodeUrl("/gateways/memory", ""), data: { gateways: [memGw("a", { "openai>openai": {} })] } };
   st.sameDialect = "openai";
   assert.equal(app.encodeUrl(st), "/gateways/memory", "the pristine memory view keeps a clean URL");
   // Old shared links: the sort id is a URL CONTRACT and survives the column's rename.
   const old = app.decodeUrl("/gateways/memory", "?sort=mempeak&dir=asc");
   assert.equal(old.sortCol, "mempeak");
-  assert.equal(old.mode, "min", "an old memory link with no mode lands on memory's default, Min");
+  assert.equal(old.mode, "same", "an old memory link with no mode lands on memory's default, Same");
   // The perf lanes' encoding is untouched.
   assert.equal(rt("/gateways/performance", "?mode=same&d=openai"), "/gateways/performance?mode=same&d=openai");
   assert.equal(rt("/gateways/performance", ""), "/gateways/performance");
@@ -5661,10 +5675,14 @@ test("FRONTIER: the bound is in the URL, is a fixed point, and a bound the board
       assert.equal(app.encodeUrl(back), url, `${url}: and the URL is a fixed point`);
     }
   }
-  // The DEFAULT is omitted, so the pristine link stays clean...
+  // The DEFAULT (unbounded / null) is omitted, so the pristine link stays clean...
   assert.ok(!app.encodeUrl({ ...app.newState(), view: "performance" }).includes("bound="));
-  // ...and the unbounded reading is spelled out rather than encoded as an empty value.
-  assert.match(app.encodeUrl({ ...app.newState(), view: "performance", bound: null }), /bound=none/);
+  assert.ok(!app.encodeUrl({ ...app.newState(), view: "performance", bound: null }).includes("bound="));
+  // ...while non-default bounds are encoded explicitly, and an explicit ?bound=none still decodes to null.
+  assert.match(app.encodeUrl({ ...app.newState(), view: "performance", bound: 10 }), /bound=10/);
+  assert.match(app.encodeUrl({ ...app.newState(), view: "performance", bound: 1 }), /bound=1/);
+  assert.equal(app.decodeUrl("/gateways/performance", "?bound=none").bound, null);
+  assert.equal(app.decodeUrl("/gateways/performance", "?bound=10").bound, 10);
   // A BOUND THE BOARD DOES NOT PUBLISH IS IGNORED, not honoured. 20 ms is the retired gate's ceiling and
   // the value a reader is most likely to try by hand; rendering a column labelled "99% under 20 ms" over
   // readings taken at 10 ms would be the original defect, re-created by a URL parameter.
@@ -6897,8 +6915,30 @@ testWithData("the dollar lanes are never more certain than the rate they are der
       }
     }
   }
-  assert.ok(checkedAbsent > 0, "this board must contain an absent-rate cell or the guard is untested");
-  assert.ok(checkedMeasured > 0, "and a measured one, or it only proves the absent half");
+  assert.ok(checkedMeasured > 0, "this board must contain a measured-rate cell or the measured arm is untested");
+  // Also prove the absent-rate arm directly against a synthetic cell whose priced-bound rate is absent
+  // (when priced_at_bound_ms is null/unbounded, every healthy gateway on the live board has a measured
+  // peak rate, so the absent-rate guard must stay exercised independently of the live field).
+  const absentRoot = certifyRepo(buildStreamMemRepo(), (m) => {
+    for (const cells of [m.cells, m.upstreams.openai.cells]) {
+      cells.openai.perf.frontier = [
+        { p99_bound_us: null, rps: null, concurrency: null, p99_us: null, first_disqualified_conc: null, lower_bound: false },
+      ];
+      cells.openai.absences = {
+        ...(cells.openai.absences || {}),
+        "perf.frontier.unbounded.rps": { reason: "bound_not_met", detail: "no tested rung served cleanly" },
+      };
+    }
+  });
+  const ag = genInto(absentRoot).gateways.find((x) => x.key === "sgw");
+  assert.equal(ag.best_cell.priced_at_bound_ms, DEFAULT_BOUND_MS);
+  assert.equal(ag.best_cell.rps_per_dollar.value, null);
+  assert.equal(ag.best_cell.rps_per_dollar.certified, false);
+  assert.equal(ag.best_cell.rps_per_dollar.reason, "bound_not_met");
+  assert.equal(ag.best_cell.cost_per_million_usd.value, null);
+  assert.equal(ag.best_cell.cost_per_million_usd.certified, false);
+  assert.equal(ag.best_cell.cost_per_million_usd.reason, "not_applicable");
+  assert.notEqual(app.mval(ag.best_cell.cost_per_million_usd), 0);
 });
 
 /* A NON-NUMBER MUST NOT BE CERTIFIED. Number("n/a") is NaN, NaN === 0 is false, so a non-numeric
@@ -7203,11 +7243,39 @@ test("v1.1: bound_not_met reaches the bundle as its own state with the engine's 
   assert.equal(one.rps.reason, "bound_not_met");
   assert.equal(one.rps.detail, V11.snap.matrix.upstreams.openai.cells.openai.absences["perf.frontier.1ms.rps"].detail);
   assert.equal(V11.g.best_cell.frontier.find((r) => r.bound_ms === 10).rps.reason, "bound_not_met");
-  // The dollar lane inherits the rate's absence and is undefined there, exactly as the old spelling was.
-  assert.equal(V11.g.best_cell.cost_per_million_usd.reason, "not_applicable");
-  assert.equal(V11.g.best_cell.rps_per_dollar.reason, "bound_not_met");
+  // Priced at DEFAULT_BOUND_MS (null = unbounded peak): the v1.1 fixture has a measured unbounded peak
+  // (samples=115704), so both dollar lanes publish certified figures instead of n/a.
+  assert.equal(V11.g.best_cell.priced_at_bound_ms, DEFAULT_BOUND_MS);
+  assert.equal(V11.g.best_cell.rps_per_dollar.certified, true);
+  assert.equal(V11.g.best_cell.cost_per_million_usd.certified, true);
   const { errors } = checkConsistency(V11.data, app, SYNTH);
   assert.deepEqual(errors, [], "check-consistency accepts the v1.1 vocabulary");
+});
+
+test("site defaults: unbounded frontier/perf, memory Same+widest, charts Throughput", () => {
+  // 1. Performance & Frontier default bound is null (no bound / unbounded peak).
+  assert.equal(DEFAULT_BOUND_MS, null);
+  assert.equal(app.DEFAULT_BOUND_MS, null);
+  assert.equal(app.VIEW_SORT.frontier, "fnone");
+  const front = app.decodeUrl("/gateways/frontier", "");
+  assert.equal(front.bound, null);
+  assert.equal(front.sortCol, "fnone");
+  assert.equal(front.sortDesc, true);
+  // 2. Memory defaults to Same + widest dialect (openai on the live 13-gateway field).
+  assert.equal(app.defaultMode("memory"), "same");
+  assert.equal(app.newState().modeMemo.memory, "same");
+  assert.equal(app.decodeUrl("/gateways/memory", "").mode, "same");
+  if (BOARD_HAS_DATA) assert.equal(app.widestDialect(data), "openai");
+  // 3. Charts defaults to Throughput (rps), keeping CPU per request and all other metrics selectable.
+  assert.equal(app.CHART_METRICS[0].id, "rps");
+  assert.equal(app.newState().chartMetric, "rps");
+  assert.ok(app.CHART_METRICS.some((m) => m.id === "cpu"), "CPU per request stays selectable in Charts");
+  // Dollar chart notes describe the unbounded peak cleanly (never "null ms").
+  for (const id of ["rpsdollar", "permillion"]) {
+    const m = app.CHART_METRICS.find((x) => x.id === id);
+    assert.ok(m && !/null\s*ms/i.test(m.note), `${id} note must not interpolate null ms: ${m && m.note}`);
+    assert.match(m.note, /unbounded peak/i);
+  }
 });
 
 test("v1.1: per-percentile sample counts pass into the bundle, the drawer and the frontier tooltip", () => {
