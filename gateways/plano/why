@@ -1,5 +1,9 @@
-# Minimal documented model-listener deployment of the pinned 0.4.39 image.
+# Minimal documented model-listener deployment of the pinned 0.4.40 image.
 
+UV_NO_SYNC boot
+  supervisord runs `uv run` without --no-sync; 0.4.40 bumped cli/pyproject.toml without refreshing uv.lock, so uv tries to re-lock against PyPI under catch-all DNS unless told to use the prefetched /app/.venv.
+UV_OFFLINE boot
+  Keep `uv run` strictly offline against the prefetched /app/.venv under catch-all DNS.
 version boot
   The image accepts the v0.3.0 configuration schema used by the accepted August deployment.
 listeners/type boot

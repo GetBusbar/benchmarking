@@ -1227,7 +1227,7 @@ if (!BASELINE_RUNS && existsSync(archivedSpecPath)) {
     let servedPairs = 0;
     for (const up of Object.values(ups)) {
       for (const cell of Object.values(up?.cells || {})) {
-        if (cell && cell.ok === true) servedPairs++;
+        if (cell && (cell.served === true || cell.ok === true)) servedPairs++;
       }
     }
     const engineCommit = snap.rig?.engine?.commit ?? null;

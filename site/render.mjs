@@ -167,6 +167,8 @@ export function renderDashboard(template, data, path, publication) {
   if (empty?.classList.contains("hidden")) empty.textContent = "";
   else if (empty && data.active_field?.status === 'under_review') empty.textContent = "This provisional field was halted for measurement-engine corrections.";
   else if (empty && data.active_field) empty.textContent = "Refresh in progress. Protocol measurements will appear as validated runs finish.";
+  const archivedEmpty = document.getElementById("archived-empty");
+  if (archivedEmpty?.classList.contains("hidden")) archivedEmpty.textContent = "";
   document.querySelectorAll("[data-wired]").forEach(n => n.removeAttribute("data-wired"));
   // A crawler must be able to read a protocol verdict without interpreting color
   // or relying on an aria attribute that its text extractor might discard.

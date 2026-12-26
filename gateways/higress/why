@@ -1,6 +1,6 @@
 # Minimal standalone AI-gateway deployment; unchanged performance defaults.
 
-image 2.2.5
+image 2.2.8
   Official all-in-one ARM64 image pinned by digest in definition.json. Full mode retains the
   console and control plane shipped in this artifact; their memory remains part of the result.
 
@@ -21,7 +21,7 @@ ingresses/*.yaml ingress
   different configuration for different cells.
 
 wasmplugins/bench.yaml upstream
-  The bundled AI Proxy 2.0.3 is the project's documented provider adapter. Provider type,
+  The bundled AI Proxy 2.0.5 is the project's documented provider adapter. Provider type,
   dummy apiTokens, modelMapping and awsRegion select the upstream dialect/model and credential.
   matchRules binds each adapter to its ingress. defaultConfigDisable leaves it inactive outside
   these explicit routes. No external or patched plugin is installed and protocol detection stays

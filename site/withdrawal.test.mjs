@@ -57,7 +57,7 @@ test('withdrawal list keeps exactly the August 2026 field, archived final runs, 
   if(augustShas.has(sha)||archivedShas.has(sha)||isCurrentField(snap)) { assert.equal(withdrawnRuns[sha],undefined,f); continue; }
   assert.ok(withdrawnRuns[sha],`${f} is neither the August field, an archived final run, nor the current field and must be withdrawn`);
   assert.equal(withdrawnRuns[sha].gateway,snap.gateway,f);
-  if(snap.measured_at>='2026-11') { intermediate++; assert.match(withdrawnRuns[sha].reason,/Engine development run \(November 2026\)|Halted provisional field|Discarded refresh/,f); }
+  if(snap.measured_at>='2026-11') { intermediate++; assert.match(withdrawnRuns[sha].reason,/Engine development run \(November 2026\)|Halted provisional field|Discarded refresh|Superseded field/,f); }
  }
  assert.ok(intermediate>=40,`expected the November engine-development runs to be withdrawn, found ${intermediate}`);
 });
@@ -85,7 +85,7 @@ test('built history lists only the August 2026 run and current-field runs, one r
   const html=await (await get(`/gateways/${family}/history`)).text();
   assert.equal((html.match(/>Run evidence</g)||[]).length,kinds.length,family);
   assert.doesNotMatch(html,/Catalog <code>catalog-/,family);
-  if(kinds.length===2) { assert.ok(page.summary?.to && page.summary.engine_changed,family); assert.match(html,/Aug 2026 → Nov 2026/,family); assert.match(html,/engine changed between these runs/i,family); }
+  if(kinds.length===2) { assert.ok(page.summary?.to && page.summary.engine_changed,family); assert.match(html,/Aug 2026 → (Nov|Dec) 2026/,family); assert.match(html,/engine changed between these runs/i,family); }
  }
  const fields=await (await get('/api/v1/fields')).json();
  assert.deepEqual(fields.fields.map(f=>f.name).sort(),[rankBaseline.baseline,'Current field'].sort());
