@@ -34,7 +34,7 @@
   "lang": "Rust",
   "launch": {
     "kind": "docker",
-    "image": "ghcr.io/api7/aisix:1.9.0@sha256:dbe230bdaa4f353f7bf99d5437ab11f8b67435afabb217cf371c441ede43270a",
+    "image": "ghcr.io/api7/aisix:1.15.0@sha256:bb24acce62a70091972c4dfd8b1befdd55325ec5f9deeb0d4a127d3c55e83b28",
     "args": [
       "--config",
       "/etc/aisix/config.yaml"

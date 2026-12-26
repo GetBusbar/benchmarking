@@ -30,7 +30,7 @@
   "lang": "Other",
   "launch": {
     "args": [],
-    "image": "apache/apisix:3.19.0-debian@sha256:7401ce7cfd56de1b9dcecfe7d7c7e5a681bc29222767fd28391995a0936eaa38",
+    "image": "apache/apisix:3.21.0-debian@sha256:c10909c5b65eef6a20b948deace761a2a677b9824695a6ad490b8b317b421cdf",
     "kind": "docker",
     "mounts": [
       {

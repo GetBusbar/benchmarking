@@ -23,7 +23,7 @@
   "lang": "Other",
   "launch": {
     "args": [],
-    "image": "kong:3.9.4@sha256:2d572848be6fc58b73ba75edc84f028837bb7be998b3a8b8117fdb44a6892220",
+    "image": "kong:3.9.5@sha256:dbabf057d2ff7909aba55a19aef4de23cc6299bd26165ef51a194664e63a156d",
     "kind": "docker",
     "mounts": [
       {

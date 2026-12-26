@@ -29,7 +29,7 @@
       "-f",
       "/config.yaml"
     ],
-    "image": "ghcr.io/agentgateway/agentgateway:v1.7.0@sha256:4562330cd6e580bfac2de5b8905fee608dcf3fff6f1f4900744d27bdddb3b41b",
+    "image": "ghcr.io/agentgateway/agentgateway:v1.8.1@sha256:a857f1a68f0207964a14146992f5b26b8133bcee082dfce71f5ccd880eb975b7",
     "kind": "docker",
     "mounts": [
       {
