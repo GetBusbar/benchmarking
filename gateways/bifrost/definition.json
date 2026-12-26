@@ -54,7 +54,7 @@
   "lang": "Go",
   "launch": {
     "args": [],
-    "image": "maximhq/bifrost:v2.5.0@sha256:445bc49544bc64971b63581a93c6ca5716a03ccf27a58ced4c285cbafc133e78",
+    "image": "maximhq/bifrost:v2.9.2@sha256:172a28a83f1e9d3abfc85484a7a64f1532ee4cd8f9f5e660cc299068aec19a62",
     "kind": "docker",
     "mounts": [
       {

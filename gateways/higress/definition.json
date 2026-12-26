@@ -56,7 +56,7 @@
   "lang": "Other",
   "launch": {
     "args": [],
-    "image": "higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/all-in-one:2.2.5@sha256:9846006cb3cf2dafa942deab0e1d004ed30e219fbc9580438f9e3c58e7096422",
+    "image": "higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/all-in-one:2.2.8@sha256:50713e6b4f0e048c8eaeae6e08f13d7bcc586f5306c05c6abc6ea91993e813a8",
     "kind": "docker",
     "mounts": [
       {

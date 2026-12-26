@@ -505,7 +505,11 @@ HW_LABEL="AWS ${ITYPE} (${CPU_LABEL}, ${_HW_SIZE}). Gateway-under-test pinned to
 # it fails exactly when the stakes are highest. $BENCH_STATE_DIR is overridable for CI or a sandbox.
 BENCH_STATE_DIR="${BENCH_STATE_DIR:-$HOME/.cache/gateway-bench}"
 mkdir -p "$BENCH_STATE_DIR" 2>/dev/null || true
-KEYNAME="gateway-bench-key"; KEYFILE="$BENCH_STATE_DIR/${KEYNAME}.pem"; SGNAME="gateway-bench-sg-$(date +%s)-$$-$RANDOM"
+KEYNAME="${BENCH_KEY_NAME:-gateway-bench-key}"
+case "$KEYNAME" in
+  ""|*[!A-Za-z0-9._-]*) echo "REFUSING: invalid BENCH_KEY_NAME='$KEYNAME' (allowed: A-Za-z0-9._-)" >&2; exit 2 ;;
+esac
+KEYFILE="$BENCH_STATE_DIR/${KEYNAME}.pem"; SGNAME="gateway-bench-sg-$(date +%s)-$$-$RANDOM"
 # Migrate a key from the old $TMPDIR location rather than silently minting a new one: a mint deletes
 # and recreates the AWS keypair, which would lock us out of any box a run in flight had launched.
 if [[ ! -s "$KEYFILE" && -s "${TMPDIR:-/tmp}/${KEYNAME}.pem" ]]; then
@@ -786,8 +790,14 @@ if [[ ! -s "$KEYFILE" || -z "$_aws_keyid" || "$_aws_keyid" == "None" || "$_local
   bench-aws ec2 describe-key-pairs --key-names "$KEYNAME" --query 'KeyPairs[0].KeyPairId' --output text > "$KEYID_FILE" 2>/dev/null \
     || echo "WARNING: could not record the key pair id in $KEYID_FILE - the next run will rebuild the pair" >&2
 fi
-# Each invocation owns its security group and its sole SSH /32. Reusing a group
-# accumulates old caller addresses and makes revocation race with concurrent runs.
+# Reuse a caller-supplied tagged security group when BENCH_SG_ID is set (avoids per-cell SG
+# create/authorize/delete churn in parallel CI suites); otherwise create one run-local SG.
+if [ -n "${BENCH_SG_ID:-}" ]; then
+  case "$BENCH_SG_ID" in
+    sg-[0-9a-f]*) SG="$BENCH_SG_ID" ;;
+    *) echo "REFUSING: invalid BENCH_SG_ID=$BENCH_SG_ID" >&2; exit 1 ;;
+  esac
+else
 SG=$(OTB_BENCH_RUN_ID="$RUN_ID" bench-aws ec2 create-security-group --group-name "$SGNAME" --description "gateway bench run-local SSH" ${BENCH_VPC_ID:+--vpc-id "$BENCH_VPC_ID"} --query GroupId --output text) || exit 1
 [[ "$SG" == sg-* ]] || { echo "FATAL: create-security-group returned no group id" >&2; exit 1; }
 CREATED_SG=1
@@ -813,6 +823,7 @@ _sg_err=$(bench-aws ec2 authorize-security-group-ingress --group-id "$SG" --prot
             echo "       (SG rule cap reached, or malformed CIDR - refusing to launch boxes into an SG the current IP cannot reach)" >&2
             exit 1 ;;
        esac; }
+fi
 
 
 AMI="${BENCH_AMI_ID:-}"
@@ -955,9 +966,21 @@ its result so the board updates just this row (matrix-sole-source)." \
 # data with a boot failure.
 # ═════════════════════════════════════════════════════════════════════════════════════════════════
 BENCH_QUALIFY="${BENCH_QUALIFY:-1}"                       # 0 disables the whole gate (local/dry runs)
+BENCH_QUALIFY_BAND_PCT="${BENCH_QUALIFY_BAND_PCT:-8}"     # two-sided +-band% against median-of-3 preflight windows
 BENCH_STALL_MIN="${BENCH_STALL_MIN:-180}"                # minutes without a new cell before a run is ended
 BENCH_QUALIFY_ATTEMPTS="${BENCH_QUALIFY_ATTEMPTS:-1}"     # boxes to try per gateway; a field aborts rather than re-buying boxes
 BQ_RC_REPLACE=75                                          # bench_gateway_once: "this BOX is bad, retry"
+if [ "$BENCH_QUALIFY" = 1 ]; then
+  if ! python3 - "$BENCH_QUALIFY_BAND_PCT" <<'PY' 2>/dev/null
+import math, sys
+v = float(sys.argv[1])
+assert math.isfinite(v) and 0.0 < v <= 20.0
+PY
+  then
+    echo "REFUSING: invalid BENCH_QUALIFY_BAND_PCT='$BENCH_QUALIFY_BAND_PCT' (must be in (0, 20])" >&2
+    exit 2
+  fi
+fi
 QUALIFY_DIR="$HERE/results/box-qualify"; mkdir -p "$QUALIFY_DIR"
 # Where a gateway that exhausted its box budget is recorded. bench_gateway runs in a background
 # subshell, so a file is the only way the final summary can see it.
@@ -1033,7 +1056,7 @@ bench_gateway() {
   # failure; the committed result for this gateway stays whatever it was, untouched and unrefreshed.
   echo "[$(date +%H:%M:%S)] [$gw] SKIPPED - $BENCH_QUALIFY_ATTEMPTS boxes in a row failed box qualification; NOT publishing $gw this run (its committed result is unchanged, not overwritten). See the qualify lines above for the measured drift." | tee -a "$glog"
   echo "$gw: $BENCH_QUALIFY_ATTEMPTS/$BENCH_QUALIFY_ATTEMPTS boxes failed qualification - not published" >> "$QUALIFY_SKIPPED"
-  return 1
+  return "$BQ_RC_REPLACE"
 }
 
 # Liveness probe with retry: a single dropped/timed-out ssh (packet loss, momentarily overloaded
@@ -1078,13 +1101,13 @@ bench_gateway_once() {
   # therefore bleed cost for at most BENCH_MAX_MIN, never indefinitely. It is also the ONLY ceiling the
   # run has - the engine caps nothing - so it must sit ABOVE the slowest grid the field measures, never
   # at it. See the BENCH_MAX_MIN block at the top of this file for the run it killed when it did not.
-  local spot_args=()
-  if [[ "${BENCH_SPOT:-0}" == "1" ]]; then
-    spot_args=(--instance-market-options '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time","InstanceInterruptionBehavior":"terminate"}}')
+  local _spot_args=()
+  if [ "${BENCH_SPOT:-0}" = 1 ]; then
+    _spot_args=(--instance-market-options 'MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}')
   fi
   iid=$(bench-aws ec2 run-instances --image-id "$AMI" --instance-type "$ITYPE" --key-name "$KEYNAME" \
     --security-group-ids "$SG" ${BENCH_SUBNET_ID:+--subnet-id "$BENCH_SUBNET_ID"} \
-    "${spot_args[@]}" \
+    "${_spot_args[@]}" \
     --instance-initiated-shutdown-behavior terminate \
     --user-data "$(printf '#!/bin/bash\nshutdown -h +%s\n' "$BENCH_MAX_MIN")" \
     --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":200,"VolumeType":"gp3","Encrypted":true,"DeleteOnTermination":true}}]' \
@@ -1122,8 +1145,10 @@ bench_gateway_once() {
   # same way more slowly while hiding the real reason. The provisioning block is idempotent (every
   # step is a wait, an install, or a retry loop), so repeating it after a lost connection is safe.
   local prov_rc=0
+  local _prebaked="${BENCH_PREBAKED_AMI:-0}"
+  case "$_prebaked" in 0|1) ;; *) _prebaked=0 ;; esac
   for _try in 1 2 3; do
-  ssh "${SSHOPT[@]}" ubuntu@"$ip" 'set -e
+  ssh "${SSHOPT[@]}" ubuntu@"$ip" "export BENCH_PREBAKED_AMI=${_prebaked};" 'set -e
     # WAIT FOR THE BOX TO FINISH BOOTING BEFORE ASKING IT FOR ROOT.
     #
     # sshd accepts connections before cloud-init has finished writing the sudoers drop-in that gives
@@ -1140,6 +1165,32 @@ bench_gateway_once() {
     # before relying on it, rather than discovering it three commands later.
     for _ in 1 2 3 4 5 6 7 8 9 10; do sudo -n true 2>/dev/null && break; sleep 3; done
     sudo -n true 2>/dev/null || { echo "PROVISION FAILED: passwordless sudo never became available"; exit 1; }
+
+    # Pre-baked AMI fast path (fail closed): skip apt/rustup/pip only when every required tool,
+    # daemon setting (nofile=1048576), psutil, and responsive dockerd are already verified on box.
+    _prebaked_ok=0
+    if [ "${BENCH_PREBAKED_AMI:-0}" = 1 ]; then
+      export PATH="$HOME/.cargo/bin:$PATH"
+      if command -v docker >/dev/null \
+        && command -v curl >/dev/null \
+        && command -v jq >/dev/null \
+        && command -v git >/dev/null \
+        && command -v gcc >/dev/null \
+        && command -v cargo >/dev/null \
+        && python3 -c "import psutil" 2>/dev/null \
+        && grep -q "1048576" /etc/docker/daemon.json 2>/dev/null; then
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+          if sudo -n docker info >/dev/null 2>&1; then _prebaked_ok=1; break; fi
+          sudo -n systemctl start docker >/dev/null 2>&1 || true
+          sleep 2
+        done
+      fi
+      if [ "$_prebaked_ok" = 1 ]; then
+        echo "pre-baked AMI verified (docker, jq, git, gcc, cargo, psutil, nofile=1048576 ready)"
+        exit 0
+      fi
+      echo "pre-baked AMI check incomplete; falling back to full provisioning"
+    fi
 
     # SUDO HERE IS INTERMITTENT, NOT MERELY LATE - AND A ONE-SHOT WAIT DOES NOT COVER THAT.
     #
@@ -1196,7 +1247,7 @@ bench_gateway_once() {
       sleep 10
     done
     # A box that came up without docker cannot measure most entrants, and every launch on it fails
-    # with \"failed to run docker: No such file or directory\", which reads as a broken gateway rather
+    # with "failed to run docker: No such file or directory", which reads as a broken gateway rather
     # than a box that never finished provisioning. Better to lose the box here than to publish its
     # verdicts.
     #
@@ -1364,7 +1415,7 @@ bench_gateway_once() {
     return 1
   fi
   # Transfer exact committed sources over SSH; no repository credentials ever reach a box.
-  (set -o pipefail; git -C "$HERE" archive "$BENCH_COMMIT" "gateways/$gw" lib/rig.sh lib/gateway_build_provenance.py | \
+  (set -o pipefail; git -C "$HERE" archive "$BENCH_COMMIT" "gateways/$gw" lib/rig.sh lib/gateway_build_provenance.py lib/box_qualify_preflight.py | \
     ssh "${SSHOPT[@]}" ubuntu@"$ip" 'set -e; rm -rf ~/benchmarking; mkdir -p ~/benchmarking; tar -xf - -C ~/benchmarking')
   local _up_rc=$?
   if [ "$_up_rc" -ne 0 ]; then
@@ -1524,6 +1575,7 @@ bench_gateway_once() {
     # guard look alive when it is not.
     printf 'export OTB_QUALIFY_BASELINE=%q\n' "${OTB_QUALIFY_BASELINE:-}"
     printf 'export OTB_QUALIFY_MIN_RPS=%q\n' "${OTB_QUALIFY_MIN_RPS:-300000}"
+    printf 'export BENCH_QUALIFY=%q BENCH_QUALIFY_BAND_PCT=%q\n' "${BENCH_QUALIFY:-1}" "${BENCH_QUALIFY_BAND_PCT:-8}"
     printf 'export SUITES=%q\n' "$ALL_SUITES"
     # Narrow the grid for HARNESS iteration. The grid is dialects x dialects, so one dialect is one
     # cell and a debugging run costs seconds instead of the full 6x6. Unset for a real run, which is
@@ -1747,6 +1799,32 @@ if [ "$_mock_up" != 1 ]; then
   echo 125 > .run-done
   exit 0
 fi
+# FAIL-FAST BOX QUALIFICATION (BEFORE prefetch, docker pull/load, or gateway benchmark):
+# Run 3 x 8s direct mock windows at c=32 (matching 2026-11-10-d240badd-arm64.json), compute the
+# median, and enforce +-BENCH_QUALIFY_BAND_PCT (default +-8%). An out-of-band box aborts here in
+# ~3 min with sentinel 75 so the controller tears it down immediately and retries in another region.
+if [ "${BENCH_QUALIFY:-1}" = 1 ]; then
+  python3 lib/box_qualify_preflight.py run \
+    --otb ./otb \
+    --mock-addr 127.0.0.1:8000 \
+    --path /v1/chat/completions \
+    --concurrency 32 \
+    --duration 8 \
+    --windows 3 \
+    --load-cores "$LOADCORES" \
+    --baseline "${OTB_QUALIFY_BASELINE:-}" \
+    --band-pct "${BENCH_QUALIFY_BAND_PCT:-8}" \
+    --out box-qualify-preflight.json
+  _bq_rc=$?
+  if [ "$_bq_rc" -ne 0 ]; then
+    echo "[qualify] pre-benchmark qualification FAILED (rc=$_bq_rc) - skipping gateway benchmark"
+    echo 75 > .run-done
+    if sudoq shutdown -h +10 2>/dev/null; then
+      echo "[box] qualification failed; results held briefly for diagnostic pull, then self-terminate"
+    fi
+    exit 0
+  fi
+fi
 # Refuse the run outright if the setup is wrong, rather than discovering it as a gateway that will
 # not boot after the box-hours are already spent.
 # ENGINE v1.2 PREFETCH. The engine cuts every outbound name over to the mock once the gateway is set
@@ -1780,9 +1858,21 @@ fi
 ./otb validate "gateways/$gw" || { echo 127 > .run-done; exit 0; }
 # Pin the otb engine itself to LOADCORES so in-process streaming load never runs on the gateway's
 # cores (0-3). Gateways are explicitly pinned to OTB_GW_CORES via docker --cpuset-cpus or taskset.
-OTB_GW_CORES=$CORES LOADCORES=$LOADCORES \
-  taskset -c "$LOADCORES" ./otb run "gateways/$gw" 127.0.0.1:8000 results/snapshots
-echo $? > .run-done
+if [ -n "${LOADCORES:-}" ] && command -v taskset >/dev/null 2>&1; then
+  OTB_GW_CORES=$CORES LOADCORES=$LOADCORES \
+    taskset -c "$LOADCORES" ./otb run "gateways/$gw" 127.0.0.1:8000 results/snapshots
+else
+  OTB_GW_CORES=$CORES LOADCORES=$LOADCORES \
+    ./otb run "gateways/$gw" 127.0.0.1:8000 results/snapshots
+fi
+_otb_rc=$?
+if [ "$_otb_rc" -eq 0 ] && [ "${BENCH_QUALIFY:-1}" = 1 ] && [ -f box-qualify-preflight.json ]; then
+  python3 lib/box_qualify_preflight.py stamp \
+    --verdict box-qualify-preflight.json \
+    --snapshots-dir results/snapshots \
+    --gateway "$gw" || _otb_rc=1
+fi
+echo "$_otb_rc" > .run-done
 
 # A FINISHED BOX MUST NOT BE DESTROYED BY A TIMER SIZED FOR THE WORK.
 #
@@ -1935,17 +2025,30 @@ REMOTE
     fi
   fi
 
-  # Pull the remote run log into the fanout log (best-effort) so run-all.sh's output is preserved for
-  # debugging even though the run was detached rather than streamed over the blocking ssh.
+  # Pull the remote run log and preflight qualification diagnostic (best-effort) before teardown.
   if [ "$reachable" -eq 1 ]; then
     ssh "${SSHOPT[@]}" ubuntu@"$ip" 'cat ~/benchmarking/.run.log 2>/dev/null' >>"$glog" 2>/dev/null || true
+    local _bq_local="$QUALIFY_DIR/box-qualify-$RUN_ID-$gw${cells:+--$(unit_slug "$cells")}.json"
+    if scp "${SSHOPT[@]}" ubuntu@"$ip":benchmarking/box-qualify-preflight.json "$_bq_local" >>"$glog" 2>&1; then
+      python3 - "$_bq_local" "${AWS_DEFAULT_REGION:-${OTB_AWS_REGION:-}}" "$iid" "$gw" "$RUN_ID" <<'PY' 2>/dev/null || true
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+d = json.loads(p.read_text(encoding='utf-8'))
+d.update({'region': sys.argv[2], 'instance_id': sys.argv[3], 'gateway': sys.argv[4], 'run_id': sys.argv[5]})
+p.write_text(json.dumps(d, indent=2) + '\n', encoding='utf-8')
+PY
+      mkdir -p "$snapdir"
+      cp -f "$_bq_local" "$snapdir/box-qualify-preflight.json" 2>/dev/null || true
+    fi
   fi
 
-  # The engine rejects a failed machine before its gateway grid and logs the
-  # complete verdict. Retry only that explicit refusal, never a generic run/SSH failure.
-  if [ "$run_failed" -ne 0 ] && [ "$reachable" -eq 1 ] &&
-      ssh "${SSHOPT[@]}" ubuntu@"$ip" 'grep -q "BOX_QUALIFICATION_FAILED:" ~/benchmarking/.run.log' 2>/dev/null; then
-    glog_echo "engine rejected this box's qualification; no gateway measurement will be published"
+  # Pre-benchmark or engine qualification refusal: skip final pulls and return BQ_RC_REPLACE (75)
+  # immediately so the RETURN trap tears down the noisy box and the controller retries in another region.
+  if [ "$run_failed" -ne 0 ] && [ "$reachable" -eq 1 ] && {
+      [ "$sentinel" = "$BQ_RC_REPLACE" ] ||
+      ssh "${SSHOPT[@]}" ubuntu@"$ip" 'grep -q "BOX_QUALIFICATION_FAILED:" ~/benchmarking/.run.log' 2>/dev/null
+    }; then
+    glog_echo "box failed qualification (sentinel=${sentinel:-unknown}); skipping gateway measurement and terminating box"
     return "$BQ_RC_REPLACE"
   fi
 
@@ -1998,13 +2101,15 @@ $_sf
       glog_echo "NO FRESH SNAPSHOT for $gw - this run measured nothing, so it publishes nothing and the board keeps whatever it already had"
     fi
   fi
-  # THE OPTIONAL TIGHTER QUALIFICATION BAND (BENCH_QUALIFY_BAND_PCT; unset = the engine's own band only).
-  # A box outside it is a failed box job, so the field aborts exactly as for a refused qualification.
-  if [ -n "${BENCH_QUALIFY_BAND_PCT:-}" ] && [ "$snap_fresh" -eq 1 ]; then
+  # Defense-in-depth post-pull qualification band check (two-sided +-BENCH_QUALIFY_BAND_PCT).
+  # Preflight already gates before the gateway benchmark; this also catches any post-run anomaly.
+  local qualify_rejected=0
+  if [ "${BENCH_QUALIFY:-1}" = 1 ] && [ -n "${BENCH_QUALIFY_BAND_PCT:-}" ] && [ -n "${OTB_QUALIFY_BASELINE:-}" ] && [ "$snap_fresh" -eq 1 ]; then
     local _band_files=(); while IFS= read -r _sf; do [ -n "$_sf" ] && _band_files+=("$_sf"); done <<< "$_new_snaps"
     if ! python3 "$HERE/lib/box_band.py" "$BENCH_QUALIFY_BAND_PCT" "${_band_files[@]}" >>"$glog" 2>&1; then
-      glog_echo "box outside the tighter qualification band (${BENCH_QUALIFY_BAND_PCT}%) - this box job FAILS"
+      glog_echo "box outside the qualification band (+-${BENCH_QUALIFY_BAND_PCT}%) - rejecting box"
       run_failed=1
+      qualify_rejected=1
     fi
   fi
   if [ -n "${BENCH_CANDIDATE_IMAGE:-}" ] && [ "$reachable" -eq 1 ] && [ -n "$cells" ]; then
@@ -2073,6 +2178,7 @@ $_sf
   # Propagate the issue to the caller's `wait "$p" || fail=…` so the summary's issue count is accurate
   # and a run that measured nothing - OR a gateway whose publish never reached the remote - is never
   # reported as "0 issues".
+  if [ "$qualify_rejected" -ne 0 ]; then return "$BQ_RC_REPLACE"; fi
   if [[ "$pull_failed" -ne 0 || "$run_failed" -ne 0 || "$publish_failed" -ne 0 || "$snap_fresh" -eq 0 ]]; then return 1; fi
   return 0
 }
@@ -2084,6 +2190,7 @@ for gw in "${GATEWAYS[@]}"; do
   sleep 3   # stagger the AWS API calls a touch
 done
 fail=0
+qualify_failed=0
 # FIRST FAILURE ABORTS THE FIELD. A box job only fails when the RUN failed (no snapshot, crash, stall,
 # unreachable box, refused qualification) - a gateway that fails cells still completes its run. Such a
 # failure is usually systemic, and a field is expensive, so the remaining boxes are stopped at once and
@@ -2098,10 +2205,12 @@ while [ "${#_live[@]}" -gt 0 ]; do
   _left=${#_live[@]}
   if [ "$_rc" -ne 0 ]; then
     fail=$((fail+1))
+    [ "$_rc" -eq "$BQ_RC_REPLACE" ] && qualify_failed=$((qualify_failed+1))
     if [ "${BENCH_FIELD_ABORT:-1}" = 1 ]; then
       log "FIELD ABORT: a box job failed (rc=$_rc) - stopping the remaining $_left box job(s) and tearing down; see results/fanout-*.log"
       trap '' INT TERM HUP
       _stop_jobs
+      [ "$_rc" -eq "$BQ_RC_REPLACE" ] && exit "$BQ_RC_REPLACE"
       exit 1
     fi
   fi
@@ -2110,6 +2219,7 @@ log "all boxes done ($fail job(s) reported an issue - check results/fanout-*.log
 if [ "$CELL_MODE" = 1 ]; then
   log "per-cell units: pieces are in $BENCH_CELL_OUT; run-field.py merges them - no history, no publish here"
   publish_lock_release 2>/dev/null || true
+  if [ "$fail" -gt 0 ] && [ "$qualify_failed" -eq "$fail" ]; then exit "$BQ_RC_REPLACE"; fi
   exit "$fail"
 fi
 

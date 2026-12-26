@@ -42,15 +42,20 @@ const active=JSON.parse(readFileSync(join(ROOT,'results/active-field.json'),'utf
 const rankBaseline=JSON.parse(readFileSync(join(ROOT,'results/rank-baseline.json'),'utf8'));
 const august=JSON.parse(gunzipSync(readFileSync(join(ROOT,'results/baselines',rankBaseline.baseline,'collection.json.gz'))));
 const augustShas=new Set(august.measurements.map(m=>m.run_id.slice(-64)));
+const archivedSpecPath=join(ROOT,'gateways/archived.json');
+const archivedShas=new Set(existsSync(archivedSpecPath)
+ ? JSON.parse(readFileSync(archivedSpecPath,'utf8')).gateways.map(g=>createHash('sha256').update(readFileSync(join(ROOT,'results/snapshots',g.snapshot_file))).digest('hex'))
+ : []);
 const isCurrentField=s=>s.rig?.engine?.commit===active.engine_commit && Date.parse(s.measured_at)>=Date.parse(active.started_at);
-test('withdrawal list keeps exactly the August 2026 field and the current field',()=>{
+test('withdrawal list keeps exactly the August 2026 field, archived final runs, and the current field',()=>{
  assert.equal(augustShas.size,15);
  for(const sha of augustShas) assert.equal(withdrawnRuns[sha],undefined,`August run ${sha} must stay published`);
+ for(const sha of archivedShas) assert.equal(withdrawnRuns[sha],undefined,`Archived final run ${sha} must stay published`);
  const dir=join(ROOT,'results/snapshots');let intermediate=0;
  for(const f of readdirSync(dir).filter(f=>f.endsWith('.json'))){
   const bytes=readFileSync(join(dir,f)),sha=createHash('sha256').update(bytes).digest('hex'),snap=JSON.parse(bytes);
-  if(augustShas.has(sha)||isCurrentField(snap)) { assert.equal(withdrawnRuns[sha],undefined,f); continue; }
-  assert.ok(withdrawnRuns[sha],`${f} is neither the August field nor the current field and must be withdrawn`);
+  if(augustShas.has(sha)||archivedShas.has(sha)||isCurrentField(snap)) { assert.equal(withdrawnRuns[sha],undefined,f); continue; }
+  assert.ok(withdrawnRuns[sha],`${f} is neither the August field, an archived final run, nor the current field and must be withdrawn`);
   assert.equal(withdrawnRuns[sha].gateway,snap.gateway,f);
   if(snap.measured_at>='2026-11') { intermediate++; assert.match(withdrawnRuns[sha].reason,/Engine development run \(November 2026\)|Halted provisional field|Discarded refresh/,f); }
  }
@@ -65,14 +70,14 @@ test('built history lists only the August 2026 run and current-field runs, one r
  for(const r of runs){
   assert.ok(r.sha256 && !withdrawnRuns[r.sha256],`withdrawn run ${r.id} is still published`);
   assert.notEqual(r.disposition,'metadata_only',`metadata-only development record ${r.id} is still published`);
-  const isAugust=augustShas.has(r.sha256), isCurrent=r.engine===active.engine_commit && Date.parse(r.measured_at)>=Date.parse(active.started_at);
-  assert.ok(isAugust||isCurrent,`${r.id} measured ${r.measured_at} is neither August nor current field`);
-  (byFamily.get(r.gateway_family)||byFamily.set(r.gateway_family,[]).get(r.gateway_family)).push(isAugust?'august':'current');
+  const isAugust=augustShas.has(r.sha256), isArchived=archivedShas.has(r.sha256), isCurrent=r.engine===active.engine_commit && Date.parse(r.measured_at)>=Date.parse(active.started_at);
+  assert.ok(isAugust||isArchived||isCurrent,`${r.id} measured ${r.measured_at} is neither August, archived final run, nor current field`);
+  (byFamily.get(r.gateway_family)||byFamily.set(r.gateway_family,[]).get(r.gateway_family)).push(isAugust?'august':isCurrent?'current':'archived');
  }
  for(const [family,kinds] of byFamily){
   // An entrant that joined after August 2026 has no August run; every family still publishes at least one.
   assert.ok(kinds.filter(k=>k==='august').length<=1,family);
-  assert.ok(kinds.filter(k=>k==='current').length<=1,family);
+  assert.ok(kinds.filter(k=>k==='current'||k==='archived').length<=1,family);
   assert.ok(kinds.length>=1,family);
   const page=await (await get(`/api/v1/history?family=${family}`)).json();
   assert.equal(page.total,kinds.length,family);

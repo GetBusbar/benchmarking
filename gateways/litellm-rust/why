@@ -1,4 +1,4 @@
-Standalone Rust gateway from LiteLLM's official v1.108.3 tag, pinned to commit b7d579fab2818968322ef96e5b8e98dc8178fafc. This is the litellm-gateway Rust binary, not the similarly named Python gateway container.
+Standalone Rust gateway from LiteLLM's official v1.115.1 tag, pinned to commit e52bd401869cea105660e70d5232ea2a9219e33a. This is the litellm-gateway Rust binary, not the similarly named Python gateway container.
 
 The upstream release has no verified ARM64 image of this standalone Rust server. Build its locked Rust workspace in release mode before measurement, recording the exact source commit, lockfile and executable hashes. No Python interpreter or Python config bridge is used.
 

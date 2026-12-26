@@ -382,3 +382,28 @@ test("refuted upstream verification cannot appear as a served matrix pairing", a
     assert.equal(app.cellState(valid)[0],"served");
   }
  });
+
+test("archived gateways page publishes policy, final runs, engine SHA, and reasons", { skip: !process.env.OTB_TEST_ARTIFACT }, async () => {
+  const env = { ASSETS: fileAssets(process.env.OTB_TEST_ARTIFACT) };
+  const get = (path) => worker.fetch(new Request("https://onthebench.ai" + path), env);
+  const htmlRes = await get("/gateways/archived");
+  assert.equal(htmlRes.status, 200);
+  const html = await htmlRes.text();
+  assert.match(html, /Archived gateways/);
+  assert.match(html, /365\+ days/);
+  for (const [display, eng, reasonRe] of [
+    ["Helicone", "d240bad", /365\+ days/],
+    ["One-API", "d240bad", /365\+ days/],
+    ["TensorZero", "d240bad", /archived on GitHub/i],
+  ]) {
+    assert.match(html, new RegExp(display), `missing ${display} on /gateways/archived`);
+    assert.match(html, new RegExp(eng), `missing engine sha ${eng} for ${display}`);
+    assert.match(html, reasonRe, `missing reason for ${display}`);
+  }
+  const mdRes = await get("/gateways/archived.md");
+  assert.equal(mdRes.status, 200);
+  const md = await mdRes.text();
+  assert.match(md, /Helicone/);
+  assert.match(md, /One-API/);
+  assert.match(md, /TensorZero/);
+});

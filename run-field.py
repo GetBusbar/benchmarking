@@ -31,12 +31,20 @@ import per_cell
 import merge_cells
 
 INSTANCE_TYPE='m7g.4xlarge'
+BQ_RC_REPLACE=75
+DEFAULT_QUALIFY_BAND_PCT=8.0
 
 
 def aws():
     from aws_sdk import session, verify_account
     from bench_placement import live_prices, capacity, select
     return session, verify_account, live_prices, capacity, select
+
+
+def choose_region(prices, capacities, exclude_regions=(), min_slots=1):
+    """Pick the cheapest reachable region, excluding regions that already failed box_qualify."""
+    from bench_placement import pick_next_region
+    return pick_next_region(prices, capacities, exclude_regions=exclude_regions, min_slots=min_slots)
 
 
 def box_budget(quota_vcpus, in_use_vcpus, margin_vcpus, cap=None):
@@ -55,10 +63,22 @@ def field_units(gateways, cells=None):
 
 def launch_region(sdk, region):
     client=sdk.client('ec2',region_name=region)
-    parameter='/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id'
-    ami=sdk.client('ssm',region_name=region).get_parameter(Name=parameter)['Parameter']['Value']
+    ami=os.environ.get('BENCH_AMI_ID','').strip()
+    if not ami:
+        parameter='/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id'
+        ami=sdk.client('ssm',region_name=region).get_parameter(Name=parameter)['Parameter']['Value']
     image=client.describe_images(ImageIds=[ami])['Images'][0]
     return client,{'ami_id':ami,'name':image['Name'],'owner_id':image['OwnerId']}
+
+
+def shared_network(zone):
+    vpc_id=os.environ.get('BENCH_VPC_ID','').strip()
+    subnet_id=os.environ.get('BENCH_SUBNET_ID','').strip()
+    if bool(vpc_id) != bool(subnet_id):
+        raise ValueError('BENCH_VPC_ID and BENCH_SUBNET_ID must be set together')
+    if vpc_id:
+        return {'vpc_id':vpc_id,'subnet_id':subnet_id,'zone':zone,'shared':True}
+    return None
 
 
 def main():
@@ -66,10 +86,12 @@ def main():
     parser.add_argument('gateways',nargs='*')
     parser.add_argument('--placement',choices=['same-region','cheapest','per-cell'],default='same-region')
     parser.add_argument('--region',help='Optional explicit region; otherwise choose from current prices')
+    parser.add_argument('--exclude-regions',help='Comma-separated regions to avoid (e.g. regions that failed box_qualify on earlier attempts)')
     parser.add_argument('--state-dir',type=Path,help='Private directory outside the source tree for logs and SSH keys (required unless --dry-run)')
     parser.add_argument('--rig-dir',type=Path,help='Prebuilt rig (required unless --dry-run)')
     parser.add_argument('--plan-only',action='store_true')
-    parser.add_argument('--qualify-band-pct',type=float,help='Also refuse a box whose qualification drift is below -X%% (one-sided). Default: the engine band only (20%%)')
+    parser.add_argument('--qualify-band-pct',type=float,help='Two-sided box qualification band +-X%% against median of 3 windows (default: 8%%)')
+    parser.add_argument('--qualify-retries',type=int,default=1,help='Max attempts on fail-fast box qualification reject (rotates to a different AWS region on retry; default 1)')
     per=parser.add_argument_group('per-cell placement')
     per.add_argument('--cells',help='Comma-separated ingress>egress cells to run (default: every measured cell)')
     per.add_argument('--candidate-image',help='Candidate check: gateway image ref, or docker-archive:<path> from `docker save`')
@@ -85,6 +107,8 @@ def main():
         parser.error('--quota-vcpus/--hour-usd are dry-run assumptions; a live run reads quota and prices from AWS')
     if args.qualify_band_pct is not None and not 0<args.qualify_band_pct<=20:
         parser.error('--qualify-band-pct must be in (0, 20]: it can only tighten the engine band')
+    if args.qualify_retries < 1:
+        parser.error('--qualify-retries must be >= 1')
     gateways=args.gateways or sorted(p.parent.name for p in (ROOT/'gateways').glob('*/definition.json'))
     if not gateways or any(not (ROOT/'gateways'/g/'definition.json').is_file() for g in gateways):parser.error('Unknown gateway')
     cells=[c.strip() for c in args.cells.split(',') if c.strip()] if args.cells else None
@@ -106,18 +130,20 @@ def per_gateway_field(args, gateways):
     if directory==ROOT or ROOT in directory.parents:raise SystemExit('state-dir must be outside the source tree')
     directory.mkdir(parents=True,exist_ok=True)
     sdk=session(args.region or os.environ.get('OTB_AWS_REGION') or 'us-east-1');verify_account(sdk)
+    exclude_regions=[r.strip() for r in (args.exclude_regions or '').split(',') if r.strip()]
     prices=live_prices(sdk)
     if args.region:prices=[p for p in prices if p['region']==args.region]
     capacities={}
     # Query only as many cheapest eligible regions as needed to fit this field.
-    for row in prices:
+    ordered_probe=[p for p in prices if p['region'] not in set(exclude_regions)]+[p for p in prices if p['region'] in set(exclude_regions)]
+    for row in ordered_probe:
         try:capacities[row['region']]=capacity(sdk,row['region'],row['instance_type'])
         except Exception as exc:
             print(f"Region {row['region']} unavailable for placement: {exc}",file=sys.stderr,flush=True)
             continue
-        slots=[v['slots'] for v in capacities.values()]
+        slots=[v['slots'] for k,v in capacities.items() if k not in set(exclude_regions)]
         if (max(slots,default=0) if args.placement=='same-region' else sum(slots))>=len(gateways):break
-    assignments=select(gateways,prices,capacities,args.placement)
+    assignments=select(gateways,prices,capacities,args.placement,exclude_regions=exclude_regions)
     stamp=datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     run_id='otb-'+stamp
     plan={'run_id':run_id,'source_commit':subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD'],text=True).strip(),'engine_commit':(args.rig_dir/'engine-commit').read_text().strip(),'placement':args.placement,'assignments':assignments}
@@ -135,15 +161,24 @@ def per_gateway_field(args, gateways):
             images[region]=image
             plan['images']=images;save(directory/'plan.json',plan)
             journal=directory/f'network-{region}.json'
-            state=create(client,run_id,group[0]['zone'],journal);networks[region]=(client,state,journal)
+            pre=shared_network(group[0]['zone'])
+            if pre:
+                state=pre;save(journal,state)
+            else:
+                state=create(client,run_id,group[0]['zone'],journal);networks[region]=(client,state,journal)
             env=child_env(args,directory/region,region,image['ami_id'],state,run_id+'-'+region)
             log=(directory/f'run-{region}.log').open('w')
             # Own session: a terminal Ctrl-C reaches only this orchestrator, which then
             # signals the child exactly once below.
             child=subprocess.Popen(['bash',str(ROOT/'run-on-ec2.sh'),*[a['gateway'] for a in group]],env=env,cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
             log.close();children.append(child)
-        failed=0
-        for child in children:failed+=child.wait()!=0
+        failed=0;qualify_failed=0
+        for child in children:
+            rc=child.wait()
+            if rc!=0:
+                failed+=1
+                if rc==BQ_RC_REPLACE:qualify_failed+=1
+        if failed and qualify_failed==failed:return BQ_RC_REPLACE
         return 1 if failed else 0
     finally:
         stop_children(children)
@@ -162,7 +197,10 @@ def install_interrupt():
 
 def child_env(args, state_dir, region, ami, network, run_id, extra=None):
     env={**os.environ,'OTB_AWS_REGION':region,'AWS_DEFAULT_REGION':region,'BENCH_AMI_ID':ami,'BENCH_VPC_ID':network['vpc_id'],'BENCH_SUBNET_ID':network['subnet_id'],'BENCH_STATE_DIR':str(state_dir),'BENCH_RIG_DIR':str(args.rig_dir.resolve()),'RUN_ID':run_id,'PUBLISH':'0'}
-    if args.qualify_band_pct is not None:env['BENCH_QUALIFY_BAND_PCT']=f'{args.qualify_band_pct:g}'
+    if args.qualify_band_pct is not None:
+        env['BENCH_QUALIFY_BAND_PCT']=f'{args.qualify_band_pct:g}'
+    elif 'BENCH_QUALIFY_BAND_PCT' not in env:
+        env['BENCH_QUALIFY_BAND_PCT']=f'{DEFAULT_QUALIFY_BAND_PCT:g}'
     env.update(extra or {})
     return env
 
@@ -182,21 +220,52 @@ def cleanup_networks(networks):
     if errors:raise RuntimeError('Network cleanup incomplete: '+'; '.join(errors))
 
 
+def probe_per_cell_region(sdk, prices, capacity_fn, explicit_region=None, exclude_regions=(), margin_vcpus=32, max_boxes_cap=None):
+    """Select the cheapest reachable region with >=1 box slot, excluding already-failed regions first."""
+    candidates=[p for p in prices if p['region']==explicit_region] if explicit_region else list(prices)
+    excluded=set(exclude_regions or ())
+    ordered=[p for p in candidates if p['region'] not in excluded]+[p for p in candidates if p['region'] in excluded]
+    capacities={}
+    for row in ordered:
+        reg=row['region']
+        try:
+            cap=capacity_fn(sdk,reg,INSTANCE_TYPE)
+        except Exception as exc:
+            print(f'Region {reg} unavailable for placement: {exc}',file=sys.stderr,flush=True)
+            continue
+        quota=cap.get('quota_vcpus',0)
+        in_use=quota-cap['slots']*per_cell.VCPUS_PER_BOX if 'quota_vcpus' in cap else quota
+        if box_budget(quota,in_use,margin_vcpus,max_boxes_cap)>=1:
+            capacities[reg]=cap
+            if reg not in excluded:
+                break
+    row=choose_region(candidates,capacities,exclude_regions=excluded,min_slots=1)
+    cap=capacities[row['region']]
+    quota=cap.get('quota_vcpus',0)
+    in_use=quota-cap['slots']*per_cell.VCPUS_PER_BOX if 'quota_vcpus' in cap else quota
+    return row,cap,quota,in_use
+
+
 def per_cell_field(args, gateways, cells):
     units=field_units(gateways,cells)
     if not units:raise SystemExit('No measurable cell selected')
-    sdk=None
+    sdk=None;prices=[];capacity_fn=None
+    exclude_regions=[r.strip() for r in (getattr(args,'exclude_regions',None) or '').split(',') if r.strip()]
     if args.dry_run and args.quota_vcpus is not None:
         quota,in_use,region,hour=args.quota_vcpus,0.0,args.region or '(assumed)',args.hour_usd
     else:
-        session,verify_account,live_prices,capacity,_=aws()
+        session,verify_account,live_prices,capacity_fn,_=aws()
         sdk=session(args.region or os.environ.get('OTB_AWS_REGION') or 'us-east-1');verify_account(sdk)
         prices=live_prices(sdk)
-        if args.region:prices=[p for p in prices if p['region']==args.region]
         if not prices:raise SystemExit('No priced region')
-        row=prices[0]  # cheapest priced region (or the one named); per-cell keeps the field in one region
-        region=row['region'];cap=capacity(sdk,region,INSTANCE_TYPE)
-        quota=cap.get('quota_vcpus',0);in_use=quota-cap['slots']*per_cell.VCPUS_PER_BOX if 'quota_vcpus' in cap else quota
+        row,cap,quota,in_use=probe_per_cell_region(
+            sdk,prices,capacity_fn,
+            explicit_region=args.region,
+            exclude_regions=exclude_regions,
+            margin_vcpus=args.quota_margin_vcpus,
+            max_boxes_cap=args.max_boxes,
+        )
+        region=row['region']
         hour=args.hour_usd if args.hour_usd is not None else row['estimated_hour_usd']
     max_boxes=box_budget(quota,in_use,args.quota_margin_vcpus,args.max_boxes)
     batches=per_cell.schedule(units,max_boxes) if max_boxes else []
@@ -210,7 +279,26 @@ def per_cell_field(args, gateways, cells):
             for b in summary['batches']:
                 for u in b['units']:print(f"    batch {b['batch']} {u['gateway']}@{','.join(u['cells'])} ~{u['est_s']/60:.0f} min")
         return 0
-    return run_per_cell(args,sdk,region,units,max_boxes,cells,gateways,hour)
+    failed_regions=list(exclude_regions)
+    for attempt in range(1,args.qualify_retries+1):
+        rc=run_per_cell(args,sdk,region,units,max_boxes,cells,gateways,hour)
+        if rc!=BQ_RC_REPLACE or attempt>=args.qualify_retries:
+            return rc
+        if region not in failed_regions:
+            failed_regions.append(region)
+        row,cap,quota,in_use=probe_per_cell_region(
+            sdk,prices,capacity_fn,
+            explicit_region=None,
+            exclude_regions=failed_regions,
+            margin_vcpus=args.quota_margin_vcpus,
+            max_boxes_cap=args.max_boxes,
+        )
+        next_region=row['region']
+        print(f'qualify retry {attempt+1}/{args.qualify_retries}: region {region} failed box_qualify; rotating to {next_region}',file=sys.stderr,flush=True)
+        region=next_region
+        hour=args.hour_usd if args.hour_usd is not None else row['estimated_hour_usd']
+        max_boxes=box_budget(quota,in_use,args.quota_margin_vcpus,args.max_boxes)
+    return BQ_RC_REPLACE
 
 
 def run_per_cell(args, sdk, region, units, max_boxes, cells, gateways, hour):
@@ -248,7 +336,11 @@ def run_per_cell(args, sdk, region, units, max_boxes, cells, gateways, hour):
         plan['images']={region:image};save(directory/'plan.json',plan)
         zone=capacity(sdk,region,INSTANCE_TYPE)['zone']
         journal=directory/f'network-{region}.json'
-        state=create(client,run_id,zone,journal);networks[region]=(client,state,journal)
+        pre=shared_network(zone)
+        if pre:
+            state=pre;save(journal,state)
+        else:
+            state=create(client,run_id,zone,journal);networks[region]=(client,state,journal)
         n=0
         while remaining:
             n+=1
@@ -268,6 +360,9 @@ def run_per_cell(args, sdk, region, units, max_boxes, cells, gateways, hour):
             rc=child.wait()
             if rc!=0:
                 # FIRST FAILED BOX JOB ABORTS THE FIELD (run-on-ec2.sh already stopped its own peers).
+                if rc==BQ_RC_REPLACE:
+                    print(f'QUALIFY REJECT: batch {n} failed box_qualify in {region} (rc={rc}); see {directory}/run-{region}-b{n}.log.',file=sys.stderr,flush=True)
+                    return BQ_RC_REPLACE
                 print(f'FIELD ABORT: batch {n} failed (rc={rc}); see {directory}/run-{region}-b{n}.log. No further batch is launched.',file=sys.stderr,flush=True)
                 return 1
             batch_ids={id(u) for u in batch}

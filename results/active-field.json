@@ -10,14 +10,11 @@
     "busbar",
     "choreolabs",
     "gomodel",
-    "helicone",
     "higress",
     "kong",
     "litellm-python",
     "litellm-rust",
-    "one-api",
     "plano",
-    "portkey",
-    "tensorzero"
+    "portkey"
   ]
 }

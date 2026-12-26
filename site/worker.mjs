@@ -34,7 +34,7 @@ async function storedFieldWithdrawn(env, id, shas) {
   return namesWithdrawn(await env.PUBLICATIONS?.get(`fields/${id}`), shas) || namesWithdrawn(await env.PUBLICATIONS?.get(`field-evidence/${id}`), shas);
 }
 const WITHDRAWN = () => error(410, "This publication includes withdrawn runs and is unavailable.");
-const dashboard = new Set(["/", "/gateways", ...["memory", "performance", "frontier", "streaming", "matrix", "charts", "method"].map(v => `/gateways/${v}`)]);
+const dashboard = new Set(["/", "/gateways", ...["memory", "performance", "frontier", "streaming", "matrix", "charts", "archived", "method"].map(v => `/gateways/${v}`)]);
 function parameters(url, allowed) {
   for (const key of url.searchParams.keys()) {
     if (!allowed.includes(key)) throw new RangeError(`Unknown parameter: ${key}`);
