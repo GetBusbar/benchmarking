@@ -87,16 +87,15 @@ export const FRONTIER_BOUNDS_MS = [1, 5, 10, 50, 100];
 
 // WHICH BOUND THE BOARD SHOWS BEFORE THE READER PICKS ONE.
 //
-// It has to default to something to render a table, and this is the honest way to choose: 10 ms sits at
-// the middle of where the field population actually separates (of 1632 recorded rungs, 16% hold 1 ms,
-// 47% hold 10 ms, 88% hold 100 ms, and 96% hold 1 s - so a looser default would put nearly every gateway
-// on the same side of it and discriminate between almost nothing).
+// `null` selects the unbounded peak reading (maximum clean throughput with no tail-latency cap,
+// zero failures only), so every measured gateway gets a headline throughput and cost reading on
+// first load without being dropped behind a tight tail filter.
 //
 // IT IS A VIEW, NOT A VERDICT, and that is the whole difference from the constant it replaces.
 // `SUSTAINED_P99_CEILING_US` decided which measurements existed; this decides which column opens first.
 // Every bound is published on every cell, the UI names the one it is showing, and switching it re-ranks
 // the board in front of the reader.
-export const DEFAULT_BOUND_MS = 10;
+export const DEFAULT_BOUND_MS = null;
 
 // What `sealMetric` will publish for a raw value, as a pure function of the same inputs.
 //

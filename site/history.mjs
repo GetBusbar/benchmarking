@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { projectMeasurements, compareMeasurements, compactRecords } from './public-data.mjs';
+import { DEFAULT_BOUND_MS } from './seal.mjs';
+const DEFAULT_BOUND_TOKEN = DEFAULT_BOUND_MS == null ? 'none' : String(DEFAULT_BOUND_MS);
+const resolveBoundMs = b => (b == null || b === '' ? DEFAULT_BOUND_MS : b === 'none' ? null : Number(b));
 import { sealMatrixCellsInPlace } from './seal-matrix.mjs';
 import { applyRunReview } from './run-reviews.mjs';
 import { esc, mdSpan, metricLabel, stateLabel, numberHtml, timeHtml, formatTimestamp } from './render.mjs';
@@ -58,9 +61,9 @@ const trendHtml = t => `<span class="history-trend trend-${t?.state || 'not_comp
 export function historyPoints(records, q) {
   const ordered = records.filter(m => m.test.ingress_protocol === q.ingress && m.test.upstream_protocol === q.egress).sort((a,b) => (Date.parse(a.measured_at)||0)-(Date.parse(b.measured_at)||0));
   return ordered.map((m,index) => {
-    const metric = q.metric === 'throughput_rps' ? m.frontier.find(f => f.bound_ms === (q.bound === 'none' ? null : Number(q.bound || 10)))?.rps : m.metrics[q.metric];
+    const metric = q.metric === 'throughput_rps' ? m.frontier.find(f => f.bound_ms === resolveBoundMs(q.bound))?.rps : m.metrics[q.metric];
     const previous = ordered.slice(0,index).reverse().find(p => Number.isFinite(Date.parse(p.measured_at)) && Date.parse(p.measured_at) < Date.parse(m.measured_at) && compareRuns(p,m,q.metric,q.bound).comparability.status === 'comparable');
-    const priorMetric = previous && (q.metric === 'throughput_rps' ? previous.frontier.find(f=>f.bound_ms === (q.bound === 'none' ? null : Number(q.bound || 10)))?.rps : previous.metrics[q.metric]);
+    const priorMetric = previous && (q.metric === 'throughput_rps' ? previous.frontier.find(f=>f.bound_ms === resolveBoundMs(q.bound))?.rps : previous.metrics[q.metric]);
     const trend = trendIndicator(priorMetric?.value,metric?.value,metricDirection(q.metric),!!previous);
     const latestEarlier = ordered.slice(0,index).reverse().find(p => Date.parse(p.measured_at) < Date.parse(m.measured_at));
     const reasons = previous ? [] : latestEarlier ? compareRuns(latestEarlier,m,q.metric,q.bound).comparability.reasons : ['no_earlier_measurement'];
@@ -160,11 +163,11 @@ export function historyArticle(family, page, q, comparisons = [], display = fami
   // One row per run: the catalog never repeats a run, and a repeated id would be a projection fault, not a second run.
   const points = page.points.filter((p, i, all) => all.findIndex(o => o.run_id === p.run_id) === i);
   const runOption = p => `<option value="${esc(p.run_id)}">${esc(formatTimestamp(p.measured_at) || p.measured_at || 'Undated')} — ${esc(p.gateway_build?.split('@')[0] || 'build not recorded')}</option>`;
-  const metricName = q.metric === 'throughput_rps' ? readingLabel({ metric: q.metric, bound: q.bound || '10' }) : metricLabel(q.metric);
+  const metricName = q.metric === 'throughput_rps' ? readingLabel({ metric: q.metric, bound: q.bound || DEFAULT_BOUND_TOKEN }) : metricLabel(q.metric);
   return `<h1>${esc(display)} history</h1><nav aria-label="Gateway"><a href="${link}">Overview</a> · <strong>History</strong> · <a href="${link}/evidence">Evidence</a></nav>
   ${summaryHtml(page.summary)}
   <h2>Runs</h2>
-  <form method="get" class="history-controls"><label>Ingress ${protocol('ingress', q.ingress)}</label><label>Upstream ${protocol('egress', q.egress)}</label><label>Metric <select name="metric">${options(page.metrics)}</select></label><label>Throughput p99 bound <select name="bound">${['1','5','10','50','100','none'].map(b=>`<option value="${b}"${b === (q.bound || '10') ? ' selected' : ''}>${b === 'none' ? 'Unbounded' : `${b} ms`}</option>`).join('')}</select></label><label>From <input type="date" name="from" value="${esc(q.from || '')}"></label><label>Through <input type="date" name="to" value="${esc(q.to || '')}"></label><button>Show runs</button></form>
+  <form method="get" class="history-controls"><label>Ingress ${protocol('ingress', q.ingress)}</label><label>Upstream ${protocol('egress', q.egress)}</label><label>Metric <select name="metric">${options(page.metrics)}</select></label><label>Throughput p99 bound <select name="bound">${['1','5','10','50','100','none'].map(b=>`<option value="${b}"${b === (q.bound || DEFAULT_BOUND_TOKEN) ? ' selected' : ''}>${b === 'none' ? 'Unbounded' : `${b} ms`}</option>`).join('')}</select></label><label>From <input type="date" name="from" value="${esc(q.from || '')}"></label><label>Through <input type="date" name="to" value="${esc(q.to || '')}"></label><button>Show runs</button></form>
   <p class="history-note">${page.total} published run${page.total === 1 ? '' : 's'} · ${esc(metricName)}, ${esc(q.ingress)} → ${esc(q.egress)} · values describe the recorded local-mock configuration; a missing reading is never zero. Hover a trend for its comparability details.</p>
   <div class="table-scroll"><table class="history-runs"><caption class="sr-only">${esc(metricName)}, ${esc(q.ingress)} → ${esc(q.egress)}</caption><thead><tr><th>Measured</th><th>Build</th><th>Engine</th><th>Result</th><th>Trend</th><th>Field placement</th><th>Evidence</th></tr></thead><tbody>${points.map(p=>`<tr><td class="nw" data-label="Measured">${timeHtml(p.measured_at, 'Undated')}</td><td class="nw" data-label="Build">${buildHtml(p.gateway_build)}</td><td class="nw" data-label="Engine">${shortSha(p.engine)}</td><td class="nw" data-label="Result">${p.value == null ? mdSpan(`<span class="muted">${esc(stateLabel(p.state))}</span>`, String(p.state).replaceAll('_', ' ')) : valueHtml(p.value, q.metric)}</td><td data-label="Trend">${shortTrendHtml(p.trend)}</td><td data-label="Field placement">${p.placements?.length ? p.placements.map(r=>`<a href="/api/v1/fields/${esc(r.field_id)}" title="${esc(`${r.rank} of ${r.eligible} eligible / ${r.rostered} rostered — ${r.field_label || fieldName(r.field_name)}`)}">${r.rank} of ${r.eligible}</a> <span class="muted">${esc(r.field_label || fieldName(r.field_name))}</span>`).join("<br>") : '<span class="muted">Not ranked</span>'}</td><td class="nw" data-label="Evidence"><a href="${esc(p.provenance?.run_url || '#')}">Run evidence</a></td></tr>`).join('')}</tbody></table></div>
   ${page.next ? `<p><a href="${esc(page.next)}">Next page of runs</a></p>` : ''}
@@ -192,7 +195,7 @@ export function historicalComparison(left, right) {
 export function fieldRankings(collection, q) {
   const rows=collection.measurements.filter(m=>m.test.ingress_protocol===q.ingress && m.test.upstream_protocol===q.egress);
   const direction=metricDirection(q.metric);
-  const value=m=>q.metric==='throughput_rps' ? m.frontier.find(f=>f.bound_ms===(q.bound==='none'?null:Number(q.bound||10)))?.rps?.value : m.metrics[q.metric]?.value;
+  const value=m=>q.metric==='throughput_rps' ? m.frontier.find(f=>f.bound_ms===resolveBoundMs(q.bound))?.rps?.value : m.metrics[q.metric]?.value;
   const groups=[],excluded=[];
   for(const row of rows) {
     const self=compareMeasurements([{...row,gateway_id:'a'},{...row,gateway_id:'b'}],{a:'a',b:'b',ingress:q.ingress,egress:q.egress,metric:q.metric,bound:q.bound});

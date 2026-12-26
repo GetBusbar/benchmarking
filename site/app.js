@@ -79,9 +79,9 @@ const VIEW_ALIASES = { results: "performance", peak: "performance", matched: "pe
 // discriminator that a user actually feels first and it does not saturate.
 // The frontier tab lands on the DEFAULT BOUND's column, and follows the reader's selection from there
 // (renderTable moves the sort with the bound, so switching re-ranks the board in front of them).
-// "f10" is `boundColId(DEFAULT_BOUND_MS)` written out, because this object is initialised before that
+// "fnone" is `boundColId(DEFAULT_BOUND_MS)` written out, because this object is initialised before that
 // constant exists; site/test.mjs asserts the two agree, so the literal cannot outlive the default.
-const VIEW_SORT = { performance: "rps", frontier: "f10", streaming: "sttft", memory: "mempeak" };
+const VIEW_SORT = { performance: "rps", frontier: "fnone", streaming: "sttft", memory: "mempeak" };
 /* RETIRED SORT IDS, remapped so a shared permalink still lands on a ranking. `?sort=rps20` and
    `?sort=rpsmax` are in every link ever shared to the Performance tab and in the charts' deep links; the
    columns they name are gone with the two scalar metrics, and an unrecognised sort id silently falls back to
@@ -115,34 +115,30 @@ const CHOOSER_MODES = new Set(["peak", "same", "custom"]);
 const MEM_CHOOSER_MODES = new Set(["min", "max", "same", "custom"]);
 // The modes a view offers, and the mode it lands on when none is pinned.
 //
-// MEMORY DEFAULTS TO MIN, NOT SAME. Same is the like-for-like comparison and it is the right tool
-// when you want one shared cell, but it makes the DEFAULT view depend on which dialect happens to be
-// the widest on a part-published board: a gateway that does not serve the chosen cell reads n/a and
-// drops out, correctly and by design, so a reader arriving at the tab can see a row missing for a
-// gateway that measured perfectly well on a cell it does declare. one-api declares exactly one cell
-// (openai) and vanished from a board whose widest dialect was anthropic. Min shows every gateway on
-// its own lowest steady-state cell, so nobody drops out of the default view, and the row states the
-// size of the set the minimum came from so the comparison discloses its own basis.
+// MEMORY DEFAULTS TO SAME on the widest-coverage dialect (computed from the live data by
+// widestDialect(), never hard-coded). That puts every gateway serving that dialect on the exact
+// same identity cell for a like-for-like comparison on first load; Min, Max, and Custom remain
+// one click away in the chooser.
 function modesFor(view) { return view === "memory" ? MEM_CHOOSER_MODES : CHOOSER_MODES; }
-function defaultMode(view) { return view === "memory" ? "min" : "peak"; }
+function defaultMode(view) { return view === "memory" ? "same" : "peak"; }
 /* Which chooser family a view belongs to. The perf lanes offer Peak/Same/Custom; memory offers
    Min/Max/Same/Custom. They overlap on Same/Custom but not on the mode most readers want, which is
    why a single carried-across `mode` cannot serve both. */
 function modeFamily(view) { return view === "memory" ? "memory" : "perf"; }
 /* resolveMode: coerce a mode onto a view that offers it. This is what a SHARED URL hits: a link carrying
    ?mode=peak that lands on the memory tab must NOT render a throughput-selected memory number, so it falls
-   back to the memory default (defaultMode("memory"), Min); the reverse (?mode=min on Performance) falls back to Peak rather than reading nothing. */
+   back to the memory default (defaultMode("memory"), Same); the reverse (?mode=min on Performance) falls back to Peak rather than reading nothing. */
 function resolveMode(mode, view) { return modesFor(view).has(mode) ? mode : defaultMode(view); }
 /* modeOnArrival(fromView, toView, mode, memo): the mode and the family memo after navigating fromView->toView.
 
    EACH FAMILY REMEMBERS ITS OWN MODE, because coercing across them is LOSSY. The tabs do not offer the same
    modes: Peak is meaningless (and dishonest) on memory, Min/Max are meaningless on the perf lanes. Coercing on
    arrival keeps the control and the numbers agreeing, but it also OVERWRITES the mode - Performance(Custom) ->
-   Memory coerces to Min, and coming back to Performance kept Min's coercion instead of the Custom the reader
+   Memory coerces to Same, and coming back to Performance kept the coercion instead of the Custom the reader
    had chosen. Stashing the OUTGOING family's mode before coercing makes a tab flip lossless in both directions.
 
    A SAME-FAMILY ARRIVAL MUST NOT CONSULT THE MEMO AT ALL, and that is the half that was broken: the memo is
-   pre-seeded (newState gives it perf:"peak", memory:"min"), so `memo[arriving] ?? mode` never falls through to
+   pre-seeded (newState gives it perf:"peak", memory:"same"), so `memo[arriving] ?? mode` never falls through to
    `mode`, and reading it on every arrival - including the first render of a deep link, and every re-render of
    the view you are already on - overwrote the mode decodeUrl had just parsed out of the URL. Frontier ->
    Performance is one family; so is a plain re-render; neither is a place where a remembered mode can be more
@@ -157,7 +153,7 @@ function modeOnArrival(fromView, toView, mode, memo) {
 }
 /* memoryMode: THE choke point for the memory lane's mode. Every memory reader routes through it, so even a
    state hand-built with mode:"peak" (a stale in-memory state, a test, a future caller) cannot produce a
-   peak-selected memory number - it reads the memory default (Min) instead. */
+   peak-selected memory number - it reads the memory default (Same) instead. */
 function memoryMode(st = state) { return MEM_CHOOSER_MODES.has(st.mode) ? st.mode : defaultMode("memory"); }
 /* The segmented control's copy, one entry per mode across both mode sets.
    `peak` READS "Own cell", not "Peak": see CHOOSER_MODES. Min/Max keep their names because they really
@@ -672,10 +668,10 @@ function mval(env) {
 // cannot import the module, so the list is duplicated and the duplication is CHECKED: site/test.mjs asserts
 // these two constants equal seal.mjs's, so a bound added on one side cannot quietly shorten the other's table.
 const FRONTIER_BOUNDS_MS = [1, 5, 10, 50, 100];
-// WHICH BOUND THE BOARD OPENS ON. A VIEW, NOT A VERDICT (seal.mjs says why 10 ms): it decides which column
-// opens first, never which measurement exists. Every bound is published on every cell and the reader can
-// switch, which re-ranks the board in front of them.
-const DEFAULT_BOUND_MS = 10;
+// WHICH BOUND THE BOARD OPENS ON. A VIEW, NOT A VERDICT (seal.mjs says why null / unbounded peak): it
+// decides which column opens first, never which measurement exists. Every bound is published on every cell
+// and the reader can switch, which re-ranks the board in front of them.
+const DEFAULT_BOUND_MS = null;
 // The readings in published order: each declared bound, then the unbounded one (`null` = no latency bound,
 // zero failures only). `null` is a first-class choice here, not a missing value.
 const BOUND_CHOICES = [...FRONTIER_BOUNDS_MS, null];
@@ -1275,7 +1271,11 @@ function rigResolutionPct(data = (typeof state !== "undefined" ? state.data : nu
 
    ONE REGISTRY, because the metrics are structurally identical: a number per gateway, a direction, a
    formatter. A chart per metric would be nine near-copies drifting apart. */
+const PRICED_BOUND_PHRASE = DEFAULT_BOUND_MS == null ? "the unbounded peak" : `the ${DEFAULT_BOUND_MS} ms tail bound`;
 const CHART_METRICS = [
+  { id: "rps", label: "Throughput", unit: "req/s", log: false, desc: true,
+    note: "Maximum clean requests/sec the chosen cell carried under the selected tail-latency bound (or with no latency bound when unbounded). Higher is better.",
+    get: (g, st) => { const r = frontierAt(frontierOf(chooserCellPerf(g, st)), selectedBound(st)); return r ? mval(r.rps) : null; } },
   { id: "cpu", label: "CPU per request", unit: "µs", log: false, desc: false,
     note: "Microseconds of gateway CPU per completed request, measured at one concurrency held identical for every gateway. Lower is better.",
     get: (g, st) => mval((chooserCellPerf(g, st) || {}).cpu_us_per_request) },
@@ -1283,19 +1283,16 @@ const CHART_METRICS = [
     // PRICED AT ONE FIXED BOUND, NOT THE SELECTED ONE. gen-data costLanes() computes both dollar lanes once,
     // from the frontier reading at DEFAULT_BOUND_MS (the record's `priced_at_bound_ms`); they do not follow
     // the bound selector, so the note must not say they do.
-    note: `Requests per second per dollar of hourly instance cost, priced at the ${DEFAULT_BOUND_MS} ms tail bound whatever bound is selected. Higher is better.`,
+    note: `Requests per second per dollar of hourly instance cost, priced at ${PRICED_BOUND_PHRASE} whatever bound is selected. Higher is better.`,
     get: (g, st) => mval((chooserCellPerf(g, st) || {}).rps_per_dollar) },
   { id: "permillion", label: "Cost per million requests", unit: "USD", log: false, desc: false,
-    note: `Instance cost to serve a million requests, priced at the ${DEFAULT_BOUND_MS} ms tail bound whatever bound is selected. Lower is better.`,
+    note: `Instance cost to serve a million requests, priced at ${PRICED_BOUND_PHRASE} whatever bound is selected. Lower is better.`,
     // NOT mval: mval ranks a below_resolution absence as 0, which on a lower-is-better DOLLAR axis is
     // "free", the cheapest bar on the chart. A cost with no resolvable rate is undefined, never $0.
     get: (g, st) => mcode((chooserCellPerf(g, st) || {}).cost_per_million_usd) },
   { id: "lat", label: "Added latency (p99)", unit: "µs", log: false, desc: false,
     note: "Gateway p99 minus direct-to-mock p99 at concurrency 1. Lower is better.",
     get: (g, st) => mval((chooserCellPerf(g, st) || {}).added_latency_p99_us) },
-  { id: "rps", label: "Throughput at the selected bound", unit: "req/s", log: false, desc: true,
-    note: "The most requests/sec the chosen cell carried while 99% of requests finished under the selected bound. Higher is better.",
-    get: (g, st) => { const r = frontierAt(frontierOf(chooserCellPerf(g, st)), selectedBound(st)); return r ? mval(r.rps) : null; } },
   { id: "rss", label: "Peak memory", unit: "MiB", log: false, desc: false,
     note: "Highest resident memory observed while the fixed load ran on the chosen cell. Lower is better.",
     get: (g, st) => mval((memoryFor(g, st) || {}).peak_rss_mib) },
@@ -1398,14 +1395,14 @@ function stateData(st) {
 /* widestDialect(data): the identity cell the MOST gateways serve: the default for memory's Same mode.
    Derived from the data, never named: no gateway or protocol may be special-cased, and "the dialect most
    of the field can actually be compared on" is a property of the run, not an editorial choice. Ties break
-   alphabetically so the answer is deterministic. Null when nothing is served (no data yet). */
+   in canonical MATRIX_CELLS order so the answer is deterministic. Null when nothing is served (no data yet). */
 function widestDialect(data = (typeof state !== "undefined" ? state.data : null)) {
   const gws = (data && data.gateways) || [];
   if (!gws.length) return null;
   let best = null, bestN = 0;
   for (const d of MATRIX_CELLS) {
     const n = gws.filter((g) => servesXlatePair(g, d, d)).length;
-    if (n > bestN || (n === bestN && n > 0 && best && d.localeCompare(best) < 0)) { best = d; bestN = n; }
+    if (n > bestN) { best = d; bestN = n; }
   }
   return best;
 }
@@ -2694,8 +2691,8 @@ function newState() {
     q: "",
     sortCol: "rps",
     sortDesc: true,
-    /* THE TAIL-LATENCY BOUND THE BOARD IS SHOWING. `null` is a real choice (the unbounded reading), so the
-       absent state is DEFAULT_BOUND_MS and never null.
+    /* THE TAIL-LATENCY BOUND THE BOARD IS SHOWING. `null` is a first-class choice (the unbounded peak
+       reading) and is the default (`DEFAULT_BOUND_MS`).
        IT IS A VIEW, NOT A VERDICT. The constant it replaces, the engine's `SUSTAINED_P99_CEILING_US`,
        decided which measurements existed and no surface said so; this decides which column opens first,
        every bound is published on every cell, and switching it re-ranks the board in front of the reader. */
@@ -2705,7 +2702,8 @@ function newState() {
     // The mode each chooser family was last left on, so crossing tabs restores the reader's own
     // choice rather than the coercion the other family forced. Never encoded into the URL: a link
     // carries ONE mode, for the view it names.
-    modeMemo: { perf: "peak", memory: "min" },
+    modeMemo: { perf: "peak", memory: "same" },
+    chartMetric: "rps",
     needStream: false,
     needXlate: false,
     // CELL CHOOSER (Performance + Streaming): which cell(s) of the ONE 6x6 run to show.
@@ -2867,7 +2865,7 @@ function decodeUrl(pathname, search, hash) {
   /* Coerce the mode onto the view that received it. This is the shared-link case that matters: a
      ?mode=peak link opened on the memory tab must NOT render a throughput-selected memory number, because
      selecting on throughput and reporting memory is the defect per-cell measurement exists to remove. It
-     lands on the memory default (Min) instead. (And ?mode=min on a perf tab lands on Peak rather than reading nothing.) */
+     lands on the memory default (Same) instead. (And ?mode=min on a perf tab lands on Peak rather than reading nothing.) */
   st.mode = resolveMode(st.mode, st.view);
   return st;
 }
@@ -5056,7 +5054,10 @@ function chartBasis(metric, st = state) {
       : st.mode === "custom" ? `the ${MATRIX_LABELS[st.xlateIn] || st.xlateIn}→${MATRIX_LABELS[st.xlateOut] || st.xlateOut} cell on every gateway`
       : "each gateway's own representative same-dialect cell";
   }
-  const bound = metric.id === "rps" ? ` at the ${boundLabel(selectedBound(st))} tail-latency bound` : "";
+  const sb = selectedBound(st);
+  const bound = metric.id === "rps"
+    ? (sb == null ? " with no tail-latency bound" : ` at the ${boundLabel(sb)} tail-latency bound`)
+    : "";
   return `Read on ${cell}${bound}, as last chosen on the table tabs.`;
 }
 function renderCharts() {

@@ -95,6 +95,7 @@ const GATEWAY_HOURLY_USD = Number(process.env.GATEWAY_HOURLY_USD || 0.1632);
    zero requests per dollar genuinely is zero. 0 is a number; n/a is not. */
 function costLanes(cell) {
   const r = frontierAt((cell || {}).frontier, DEFAULT_BOUND_MS);
+  const pricedBoundDesc = DEFAULT_BOUND_MS == null ? "the unbounded peak" : `the ${DEFAULT_BOUND_MS} ms bound`;
   /* AN ABSENT RATE IS NOT A ZERO RATE, AND BOTH LANES USED TO SAY IT WAS.
      `rate` collapsed "no measurement" into the same 0 as "measured zero", and that 0 went through
      `sealMetric` with no absence - emerging CERTIFIED. On the 2026-07-31 board one-api, plano and
@@ -118,7 +119,7 @@ function costLanes(cell) {
     ? {
         reason: (rateEnv && rateEnv.reason) || "not_measured",
         detail: (rateEnv && rateEnv.detail)
-          || `no reading resolved at the ${DEFAULT_BOUND_MS} ms bound, so this lane is undefined rather than zero`,
+          || `no reading resolved at ${pricedBoundDesc}, so this lane is undefined rather than zero`,
       }
     : null;
   return {
@@ -134,10 +135,10 @@ function costLanes(cell) {
         // spell it below_resolution. Either way the cost at this bound is undefined, never $0.
         absent: (rateAbsent && BOUND_ZERO_REASONS.includes(rateAbsent.reason)
           ? { reason: "not_applicable",
-              detail: `${rateAbsent.detail} - so cost per request at the ${DEFAULT_BOUND_MS} ms bound is undefined, not $0` }
+              detail: `${rateAbsent.detail} - so cost per request at ${pricedBoundDesc} is undefined, not $0` }
           : rateAbsent)
           || (rate === 0
-            ? { reason: "not_applicable", detail: "the gateway carried zero throughput at this bound, so cost per request is undefined rather than infinite" }
+            ? { reason: "not_applicable", detail: `the gateway carried zero throughput at ${pricedBoundDesc}, so cost per request is undefined rather than infinite` }
             : null),
       },
     ),

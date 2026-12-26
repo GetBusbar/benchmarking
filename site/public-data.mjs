@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Public records are a projection of the checked board, never a new measurement.
 import { canonicalCellState } from "./states.mjs";
-import { sampleCounts, PERF_SAMPLE_FIELDS, STREAM_SAMPLE_FIELDS } from "./seal.mjs";
+import { DEFAULT_BOUND_MS, sampleCounts, PERF_SAMPLE_FIELDS, STREAM_SAMPLE_FIELDS } from "./seal.mjs";
+const resolveBoundMs = b => (b == null || b === "" ? DEFAULT_BOUND_MS : b === "none" ? null : Number(b));
 export const ORIGIN = "https://onthebench.ai";
 export const DISCLOSURE = { operator: "Busbar team", operator_is_entrant: true };
 export const PROTOCOLS = ["openai", "openai-responses", "anthropic", "gemini", "cohere", "bedrock"];
@@ -125,7 +126,7 @@ export function compareMeasurements(measurements, query) {
   const pick = gateway => measurements.find(m => m.gateway_id === gateway && m.test.ingress_protocol === ingress && m.test.upstream_protocol === egress);
   const left = pick(a), right = pick(b);
   const result = {
-    comparison: { gateway_a: a, gateway_b: b, ingress_protocol: ingress, upstream_protocol: egress, metric, ...(metric === "throughput_rps" ? { bound_ms: query.bound === "none" ? null : Number(query.bound || 10) } : {}) },
+    comparison: { gateway_a: a, gateway_b: b, ingress_protocol: ingress, upstream_protocol: egress, metric, ...(metric === "throughput_rps" ? { bound_ms: resolveBoundMs(query.bound) } : {}) },
     comparability: { status: "insufficient_evidence", policy: POLICY.id, conditions_matched: [], reasons: [], warnings: [] },
     results: { gateway_a: left ?? null, gateway_b: right ?? null, gateway_b_over_a: null },
     interpretation: { scope: "Gateway measurements against a local mock", generalizable_to_real_model_latency: false, statistical_significance: "not_established" },
@@ -133,7 +134,7 @@ export function compareMeasurements(measurements, query) {
   };
   const c = result.comparability;
   if (!left || !right) { c.reasons.push("requested_cell_not_measured"); return result; }
-  const bound = query.bound === "none" ? null : Number(query.bound || 10);
+  const bound = resolveBoundMs(query.bound);
   const frontier = m => m.frontier?.find(f => f.bound_ms === bound);
   const throughput = m => ({ ...frontier(m)?.rps, definition: m.test.definitions?.["perf.frontier"], section: "perf" });
   const x = metric === "throughput_rps" ? throughput(left) : left.metrics[metric];
