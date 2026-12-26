@@ -1,82 +1,67 @@
 {
  "agentgateway": {
-  "stars": 6992,
+  "stars": 7053,
   "first_commit": "2025-03-18",
-  "as_of": "2026-12-22"
+  "as_of": "2026-12-26"
  },
  "aisix": {
   "stars": 256,
   "first_commit": "2026-04-17",
-  "as_of": "2026-12-22"
+  "as_of": "2026-12-26"
  },
  "apisix": {
-  "stars": 17469,
+  "stars": 17474,
   "first_commit": "2019-04-10",
-  "as_of": "2026-12-22"
+  "as_of": "2026-12-26"
  },
  "bifrost": {
-  "stars": 10609,
+  "stars": 10677,
   "first_commit": "2025-03-19",
-  "as_of": "2026-12-22"
+  "as_of": "2026-12-26"
  },
  "busbar": {
-  "stars": 256,
+  "stars": 311,
   "first_commit": "2026-05-29",
-  "as_of": "2026-12-22"
+  "as_of": "2026-12-26"
  },
  "choreolabs": {
   "stars": 88,
   "first_commit": "2024-08-22",
-  "as_of": "2026-12-22"
+  "as_of": "2026-12-26"
  },
  "gomodel": {
-  "stars": 1488,
+  "stars": 1497,
   "first_commit": "2025-12-13",
-  "as_of": "2026-12-22"
- },
- "helicone": {
-  "stars": 652,
-  "first_commit": "2025-04-01",
-  "as_of": "2026-12-22"
+  "as_of": "2026-12-26"
  },
  "higress": {
-  "stars": 10024,
+  "stars": 10038,
   "first_commit": "2022-10-27",
-  "as_of": "2026-12-22"
+  "as_of": "2026-12-26"
  },
  "kong": {
-  "stars": 44534,
+  "stars": 44551,
   "first_commit": "2014-11-17",
-  "as_of": "2026-12-22"
+  "as_of": "2026-12-26"
  },
  "litellm-python": {
-  "stars": 65531,
+  "stars": 66094,
   "first_commit": "2023-07-27",
-  "as_of": "2026-12-22"
+  "as_of": "2026-12-26"
  },
  "litellm-rust": {
-  "stars": 65531,
+  "stars": 66094,
   "first_commit": "2023-07-27",
-  "as_of": "2026-12-22"
- },
- "one-api": {
-  "stars": 37604,
-  "first_commit": "2023-04-22",
-  "as_of": "2026-12-22"
+  "as_of": "2026-12-26"
  },
  "plano": {
-  "stars": 7156,
+  "stars": 7160,
   "first_commit": "2024-07-09",
-  "as_of": "2026-12-22"
+  "as_of": "2026-12-26"
  },
  "portkey": {
-  "stars": 13548,
+  "stars": 13564,
   "first_commit": "2023-08-23",
-  "as_of": "2026-12-22"
- },
- "tensorzero": {
-  "stars": 11704,
-  "first_commit": "2024-07-16",
-  "as_of": "2026-12-22"
+  "as_of": "2026-12-26"
  }
 }

@@ -167,7 +167,9 @@ function declaredVersion(d) {
 // too: `COMMIT="${SOME_COMMIT:-<sha>}"`, optionally followed by a `# tag vX.Y.Z` the pin came from,
 // which is the more useful thing to show when it exists.
 function builtFromSourceVersion(key) {
-  const path = join(gatewaysDir, key, "build.sh");
+  const path = existsSync(join(gatewaysDir, key, "build.sh"))
+    ? join(gatewaysDir, key, "build.sh")
+    : join(gatewaysDir, "archived", key, "build.sh");
   if (!existsSync(path)) return null;
   let text = "";
   try { text = readFileSync(path, "utf8"); } catch { return null; }
@@ -212,13 +214,27 @@ function parseManifest(text) {
 
 const contributorsBook = existsSync(join(HERE,"contributors.json")) ? JSON.parse(readFileSync(join(HERE,"contributors.json"),"utf8")) : {};
 const gatewaysDir = join(ROOT, "gateways");
-const gatewayKeys = existsSync(gatewaysDir)
+const archivedGatewaysDir = join(gatewaysDir, "archived");
+function gatewayManifestDir(key) {
+  if (existsSync(join(gatewaysDir, key, "definition.json"))) return join(gatewaysDir, key);
+  if (existsSync(join(archivedGatewaysDir, key, "definition.json"))) return join(archivedGatewaysDir, key);
+  return join(gatewaysDir, key);
+}
+const activeGatewayKeys = existsSync(gatewaysDir)
   ? readdirSync(gatewaysDir).filter((d) => {
       try {
-        return statSync(join(gatewaysDir, d)).isDirectory() && existsSync(join(gatewaysDir, d, "definition.json"));
+        return d !== "archived" && statSync(join(gatewaysDir, d)).isDirectory() && existsSync(join(gatewaysDir, d, "definition.json"));
       } catch { return false; }
     }).sort()
   : [];
+const archivedManifestKeys = BASELINE_RUNS && existsSync(archivedGatewaysDir)
+  ? readdirSync(archivedGatewaysDir).filter((d) => {
+      try {
+        return statSync(join(archivedGatewaysDir, d)).isDirectory() && existsSync(join(archivedGatewaysDir, d, "definition.json"));
+      } catch { return false; }
+    }).sort()
+  : [];
+const gatewayKeys = [...new Set([...activeGatewayKeys, ...archivedManifestKeys])].sort();
 
 // snapshotDegradedMode(m): the phases this run was told NOT to measure, as a human string, or "" when it
 // ran everything. Reads the producer's OWN mode flags (matrix/run.sh emits cell_perf_sweep / cell_stream /
@@ -326,7 +342,7 @@ const starsSnap = readJson(join(gatewaysDir, "stars.json")) || {};
 // (data.definitions), not a per-row field - so this stays a private side table, never emitted raw.
 const snapshotDefinitionsByKey = new Map();
 const allGateways = gatewayKeys.map((key) => {
-  const meta = parseManifest(readFileSync(join(gatewaysDir, key, "definition.json"), "utf8"));
+  const meta = parseManifest(readFileSync(join(gatewayManifestDir(key), "definition.json"), "utf8"));
   const g = {
     key,
     display: meta.display || key,
@@ -648,7 +664,7 @@ if (activeField) for (const g of allGateways) {
   if (current) continue;
   const identity = new Set(["contributed_by", "key", "display", "lang", "cls", "repo", "stars", "stars_as_of", "first_commit"]);
   for (const key of Object.keys(g)) if (!identity.has(key)) g[key] = null;
-  g.version = parseManifest(readFileSync(join(gatewaysDir, g.key, "definition.json"), "utf8")).version || builtFromSourceVersion(g.key);
+  g.version = parseManifest(readFileSync(join(gatewayManifestDir(g.key), "definition.json"), "utf8")).version || builtFromSourceVersion(g.key);
   g.awaiting_engine = activeField.engine_commit.slice(0, 7);
 }
 const gateways = !activeField && allGateways.some(wasMeasured)
@@ -1182,6 +1198,73 @@ const data = {
   repo: "https://github.com/GetBusbar/benchmarking",
   gateways,
 };
+
+// ARCHIVED GATEWAYS (gateways/archived.json): projects archived on GitHub or inactive for 365+ days.
+// Every metric published on /gateways/archived is derived directly from the committed snapshot JSON
+// named in gateways/archived.json (never hand-copied), carrying its exact engine commit, run date,
+// raw snapshot SHA-256, and drop reason.
+const archivedSpecPath = join(ROOT, "gateways", "archived.json");
+if (!BASELINE_RUNS && existsSync(archivedSpecPath)) {
+  const archivedSpec = JSON.parse(readFileSync(archivedSpecPath, "utf8"));
+  data.archived_policy = archivedSpec.policy ?? null;
+  data.archived_gateways = (archivedSpec.gateways || []).map((entry) => {
+    const snapPath = join(ROOT, "results", "snapshots", entry.snapshot_file);
+    if (!existsSync(snapPath)) {
+      throw new Error(`gateways/archived.json: missing snapshot ${entry.snapshot_file} for ${entry.key}`);
+    }
+    const rawBytes = readFileSync(snapPath);
+    const sha256 = createHash("sha256").update(rawBytes).digest("hex");
+    const snap = JSON.parse(rawBytes.toString("utf8"));
+    const ups = snap.matrix?.upstreams || {};
+    const oo = ups.openai?.cells?.openai || null;
+    const perf = oo?.perf || null;
+    const mem = oo?.memory || null;
+    const frontier = Array.isArray(perf?.frontier) ? perf.frontier : [];
+    const rpsAt = (boundUs) => {
+      const hit = frontier.find((f) => f.p99_bound_us === boundUs);
+      return typeof hit?.rps === "number" ? hit.rps : null;
+    };
+    let servedPairs = 0;
+    for (const up of Object.values(ups)) {
+      for (const cell of Object.values(up?.cells || {})) {
+        if (cell && cell.ok === true) servedPairs++;
+      }
+    }
+    const engineCommit = snap.rig?.engine?.commit ?? null;
+    return {
+      key: entry.key,
+      display: entry.display,
+      lang: entry.lang,
+      repo: entry.repo,
+      version: entry.version,
+      archived_at: entry.archived_at,
+      last_commit_date: entry.last_commit_date ?? null,
+      last_code_commit_date: entry.last_code_commit_date ?? null,
+      github_archived: Boolean(entry.github_archived),
+      reason: entry.reason,
+      snapshot_file: entry.snapshot_file,
+      run_id: `run-${entry.key}-${sha256}`,
+      sha256,
+      measured_at: snap.measured_at ?? null,
+      build: snap.build ?? null,
+      hardware: snap.hardware ?? null,
+      arch: snap.arch ?? null,
+      engine_commit: engineCommit,
+      engine_short: engineCommit ? engineCommit.slice(0, 7) : null,
+      served_pairs: servedPairs,
+      openai_to_openai: oo ? {
+        added_latency_p50_us: typeof perf?.added_latency_p50_us === "number" ? perf.added_latency_p50_us : null,
+        added_latency_p99_us: typeof perf?.added_latency_p99_us === "number" ? perf.added_latency_p99_us : null,
+        rps_10ms: rpsAt(10000),
+        rps_50ms: rpsAt(50000),
+        rps_100ms: rpsAt(100000),
+        rps_unbounded: rpsAt(null),
+        steady_state_rss_mib: typeof mem?.steady_state_rss_mib === "number" ? mem.steady_state_rss_mib : null,
+        idle_rss_mib: typeof mem?.idle_rss_mib === "number" ? mem.idle_rss_mib : null,
+      } : null,
+    };
+  });
+}
 // Omit the key entirely rather than publish `{}` when no boardEngine row has it yet: app.js reads
 // `data.definitions` null-safely, and an empty object is indistinguishable from "every metric here
 // has no definition", which is not the honest reading of "the engine hasn't told us yet".

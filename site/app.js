@@ -49,8 +49,8 @@ const HOME_VIEW = "home";
 // A `frontier` TAB rather than six more columns on Performance, or a taller Performance page: the whole
 // curve is a different question ("what shape is this gateway") from the ranking ("who is fastest at my
 // bound"), and the layout rule here is that less scrolling wins even at the cost of another tab.
-const VIEWS = ["gateways", "memory", "performance", "frontier", "streaming", "matrix", "charts", "method"];
-const VIEW_LABELS = { gateways: "Gateways", memory: "Memory", performance: "Performance", frontier: "Frontier", streaming: "Streaming", matrix: "Protocol matrix", charts: "Charts", method: "Method" };
+const VIEWS = ["gateways", "memory", "performance", "frontier", "streaming", "matrix", "charts", "archived", "method"];
+const VIEW_LABELS = { gateways: "Gateways", memory: "Memory", performance: "Performance", frontier: "Frontier", streaming: "Streaming", matrix: "Protocol matrix", charts: "Charts", archived: "Archived", method: "Method" };
 // The default (bare /gateways) view: the roster overview.
 const DEFAULT_VIEW = "gateways";
 // The tabs whose columns read a PERF/STREAM cell of the one 6x6 run (Peak | Same | Custom).
@@ -5618,6 +5618,58 @@ function renderGateways() {
   }
 }
 
+function renderArchived() {
+  const tbody = document.querySelector("#archived-table tbody");
+  const policyEl = document.getElementById("archived-policy");
+  const emptyEl = document.getElementById("archived-empty");
+  if (!tbody || !state.data) return;
+  const rows = Array.isArray(state.data.archived_gateways) ? state.data.archived_gateways : [];
+  if (policyEl) {
+    policyEl.textContent = state.data.archived_policy
+      || "A gateway is moved to Archived Gateways when its upstream repository is archived on GitHub or has had no upstream commits for 365+ days.";
+  }
+  if (emptyEl) emptyEl.classList.toggle("hidden", rows.length > 0);
+  const fmtUs = (v) => (typeof v === "number" && Number.isFinite(v)
+    ? (v >= 1000 ? `${(v / 1000).toFixed(1)} ms` : `${Math.round(v)} µs`)
+    : "n/a");
+  const fmtRps = (v) => (typeof v === "number" && Number.isFinite(v) ? fmtInt(Math.round(v)) : "n/a");
+  const fmtRss = (v) => (typeof v === "number" && Number.isFinite(v) ? `${v.toFixed(1)} MiB` : "n/a");
+  tbody.innerHTML = rows.map((g) => {
+    const c = LANG_COLORS[g.lang] || LANG_COLORS.Other;
+    const name = gwLink(g);
+    const measuredDate = typeof g.measured_at === "string" && g.measured_at ? g.measured_at.slice(0, 10) : null;
+    const engShort = g.engine_short || (g.engine_commit ? g.engine_commit.slice(0, 7) : null);
+    const engHtml = g.engine_commit
+      ? `<a href="${esc(BENCH_REPO)}/tree/${esc(g.engine_commit)}/engine" target="_blank" rel="noopener" title="${esc(g.engine_commit)}"><code>${esc(engShort)}</code></a>`
+      : `<span class="muted">n/a</span>`;
+    const oo = g.openai_to_openai || {};
+    const latTxt = (oo.added_latency_p50_us != null || oo.added_latency_p99_us != null)
+      ? `${fmtUs(oo.added_latency_p50_us)} / ${fmtUs(oo.added_latency_p99_us)}`
+      : "n/a";
+    const rps10 = fmtRps(oo.rps_10ms);
+    const rpsMax = fmtRps(oo.rps_unbounded);
+    const rpsTxt = (oo.rps_10ms != null || oo.rps_unbounded != null) ? `${rps10} / ${rpsMax}` : "n/a";
+    const pairsTxt = typeof g.served_pairs === "number" ? `${g.served_pairs}/36` : "n/a";
+    const evidenceLinks = [
+      g.run_id ? `<a href="/gateways/runs/${encodeURIComponent(g.run_id)}">Run evidence</a>` : "",
+      `<a href="/gateways/${encodeURIComponent(g.key)}/history">History</a>`,
+    ].filter(Boolean).join(" · ");
+    return `<tr data-archived-gw="${esc(g.key)}">
+      <td class="name">${name}</td>
+      <td><span class="lang-chip" style="background:${c}">${esc(g.lang || "Other")}</span></td>
+      <td class="build"><span title="${esc(g.build || g.version || "")}">${esc(g.version || "n/a")}</span></td>
+      <td class="lastrun">${measuredDate ? `<time datetime="${esc(g.measured_at)}" title="${esc(g.measured_at)}">${esc(measuredDate)}</time>` : `<span class="muted">n/a</span>`}</td>
+      <td class="nw">${engHtml}</td>
+      <td class="nw">${esc(latTxt)}</td>
+      <td class="nw">${esc(rpsTxt)}</td>
+      <td class="nw">${esc(fmtRss(oo.steady_state_rss_mib))}</td>
+      <td class="nw">${esc(pairsTxt)}</td>
+      <td class="archived-reason">${esc(g.reason || "")}</td>
+      <td class="nw">${evidenceLinks}</td>
+    </tr>`;
+  }).join("");
+}
+
 /* ---- home landing page ------------------------------------------------------
    The site root (/) is a designed landing page, not a data dump: hero, pitch,
    neutrality line, and one CTA card per CATEGORY (the extension seam: a new
@@ -5814,6 +5866,7 @@ function renderAll() {
   showView(state.view);
   renderHome();
   renderGateways();
+  renderArchived();
   // showView() already rendered the filters and the table for a table view; rendering them again doubled
   // the most expensive step of every renderAll (theme toggle, navigation, popstate).
   if (!(TABLE_VIEWS.has(state.view) && state.data)) { renderFilters(); renderTable(); }
@@ -5972,7 +6025,7 @@ if (NODE) {
     memoryCaption, memWindows, boardMemWindows, memLoadCellLabel, memLoadRecipeTip, memDisclosure,
     canonicalPerf, canonicalXlate, canonicalStreaming, canonicalMemory, metric, mval, mcode, samplesNote, isEnvelope, caption, SWEEP_CAPTION, gatewayResultsJson, DEFAULT_VIEW, VIEW_LABELS, rosterRows, fmtStars,
     configCorrectionUrl, BENCH_REPO, fmtInt, fmtAdded,
-    HOME_VIEW, homeCardsHtml,
+    HOME_VIEW, homeCardsHtml, renderArchived,
     metricTd, rankMovements, rankMoveMarkup, rankBaselineNote,
     // The roster's row order, the compare row's tied-best set, the lane served predicate and the
     // memory-tab dialect seed: pure functions the suite drives directly, because each of them was a

@@ -1045,7 +1045,8 @@ test("the unified tab order: Gateways · Memory · Performance · Frontier · St
   // CHARTS SITS AFTER EVERY DATA TAB, next to Method. It replaced 25 static PNGs, and the reading
   // order is "the numbers, then the same numbers as a picture" - a gallery a reader meets before
   // knowing what is in it teaches nothing.
-  assert.deepEqual(app.VIEWS, ["gateways", "memory", "performance", "frontier", "streaming", "matrix", "charts", "method"]);
+  assert.deepEqual(app.VIEWS, ["gateways", "memory", "performance", "frontier", "streaming", "matrix", "charts", "archived", "method"]);
+  assert.equal(app.VIEW_LABELS.archived, "Archived");
   assert.equal(app.VIEW_LABELS.gateways, "Gateways");
   assert.equal(app.VIEW_LABELS.memory, "Memory");
   assert.equal(app.VIEW_LABELS.performance, "Performance");
@@ -5971,8 +5972,8 @@ test("every repo href escapes, and all FOUR render sites route through the one h
   // fail here, which is the direction a refactor breaks it in.
   const callSites = src.split("\n").filter((ln) => /\bgwLink\(g\)/.test(ln) &&
     !/^\s*(\/\/|\*|\/\*)/.test(ln) && !/^\s*function\b/.test(ln));
-  assert.equal(callSites.length, 4, `expected four gwLink call sites, got ${callSites.length}`);
-  for (const fn of ["renderMatrix", "renderGateways"]) {
+  assert.equal(callSites.length, 5, `expected five gwLink call sites, got ${callSites.length}`);
+  for (const fn of ["renderMatrix", "renderGateways", "renderArchived"]) {
     const body = src.slice(src.indexOf(`function ${fn}(`));
     assert.match(body.slice(0, body.indexOf("\n}\n") + 3), /gwLink\(g\)/,
       `${fn} must render the gateway name through gwLink`);
@@ -7180,7 +7181,7 @@ function v11Bundle() {
   try {
     const snap = JSON.parse(readFileSync(join(HERE, "fixtures", "result_tensorzero_v11-fixture.json"), "utf8"));
     snap.gateway = V11_KEY; snap.matrix.gateway = V11_KEY;
-    const def = JSON.parse(readFileSync(join(ROOT, "gateways", "tensorzero", "definition.json"), "utf8"));
+    const def = JSON.parse(readFileSync(join(ROOT, "gateways", "archived", "tensorzero", "definition.json"), "utf8"));
     mkdirSync(join(root, "gateways", V11_KEY), { recursive: true });
     writeFileSync(join(root, "gateways", V11_KEY, "definition.json"), JSON.stringify({ ...def, name: V11_KEY, display: "V11 Fixture" }));
     mkdirSync(join(root, "results", "snapshots"), { recursive: true });

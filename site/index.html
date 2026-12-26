@@ -73,6 +73,7 @@
       <a class="tab" data-view="streaming" href="/gateways/streaming">Streaming</a>
       <a class="tab" data-view="matrix" href="/gateways/matrix">Protocol matrix</a>
       <a class="tab" data-view="charts" href="/gateways/charts">Charts</a>
+      <a class="tab" data-view="archived" href="/gateways/archived">Archived</a>
       <a class="tab" data-view="method" href="/gateways/method">Method</a>
     </nav>
   </div>
@@ -281,8 +282,37 @@
       <h3>When we refuse to grade</h3>
       <p>Some protocols expect requests to be cryptographically signed. Bedrock is the clear case: a real client signs with AWS SigV4. Authentication support depends on the recorded harness version and configuration. A rejection caused by unsupported client authentication is a harness limitation. Marking that as a failure would be marking a gateway down for doing its job, on evidence that is entirely about our limitations. Read the cell state: unprobed auth means authentication was not tested, while untestable means the recorded harness could not pose the test. Neither establishes a gateway failure.</p>
       <p>A route that is not offered, a harness limitation, and a measured gateway failure are different states. Metrics close to the mock ceiling must be interpreted using the state and qualification evidence recorded by that run. Missing and below-resolution values are not exact zeroes.</p>
+
+      <h3>When a gateway is archived</h3>
+      <p>Every full field run costs real cloud hardware. To keep the active board focused on maintained software, a gateway is moved to <a data-nav href="/gateways/archived">Archived gateways</a> when its upstream repository is archived on GitHub or has had no upstream commits for 365 days or more.</p>
+      <p>Archived gateways are no longer re-benchmarked on new engine revisions. Their final recorded measurements remain preserved on the Archived page alongside the exact date of the last run, the benchmark engine commit that produced them, links to the immutable raw snapshot and run history, and the specific reason the gateway was archived. Because archived rows were measured on an earlier engine revision, they are kept separate from the active board rather than mixed into current rankings. If an archived project resumes active maintenance, it can return to the active field in a future refresh.</p>
     </article>
 
+  </section>
+
+  <section id="view-archived" class="view hidden">
+    <h2>Archived gateways</h2>
+    <p id="archived-policy" class="fineprint"></p>
+    <p class="fineprint muted">Static historical results from each gateway’s final benchmark run. Measurements from an earlier engine revision are not directly comparable to the active board.</p>
+    <div class="table-scroll">
+      <table id="archived-table">
+        <thead><tr>
+          <th>Gateway</th>
+          <th>Language</th>
+          <th class="build">Version</th>
+          <th class="lastrun">Last run</th>
+          <th>Engine</th>
+          <th>OpenAI → OpenAI (p50 / p99)</th>
+          <th>Peak RPS (≤10 ms / max)</th>
+          <th>Steady RSS</th>
+          <th>Pairs</th>
+          <th>Reason archived</th>
+          <th>Evidence</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p id="archived-empty" class="muted hidden">No gateways are currently archived.</p>
   </section>
 
   <section id="view-charts" class="view hidden">
