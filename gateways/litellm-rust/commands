@@ -1,3 +1,3 @@
-# The standalone Rust gateway reads YAML directly. Verify its configured
-# OpenAI-compatible provider before starting measurements.
-curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8101/v1/chat/completions -H 'content-type: application/json' -H 'Authorization: Bearer gwbench' -d '{"model":"bench-openai","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}' > /dev/null
+# The standalone Rust gateway in v1.115.1 mounts /v1/messages (and /v1/ocr); verify its configured
+# Anthropic Messages provider before starting measurements.
+curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8101/v1/messages -H 'content-type: application/json' -H 'x-api-key: gwbench' -H 'anthropic-version: 2023-06-01' -d '{"model":"bench-anthropic","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}' > /dev/null

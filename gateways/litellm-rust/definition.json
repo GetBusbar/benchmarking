@@ -10,13 +10,11 @@
   ],
   "display": "LiteLLM \u00b7 Rust",
   "egress": [
-    "openai",
-    "openai-responses",
-    "anthropic",
-    "bedrock"
+    "anthropic"
   ],
   "headers": [
-    "Authorization: Bearer {GW_AUTH}"
+    "x-api-key: {GW_AUTH}",
+    "anthropic-version: 2023-06-01"
   ],
   "lang": "Rust",
   "launch": {
@@ -27,9 +25,9 @@
     "build": "build.sh",
     "kind": "native"
   },
-  "model": "bench-openai",
+  "model": "bench-anthropic",
   "name": "litellm-rust",
-  "path": "/v1/chat/completions",
+  "path": "/v1/messages",
   "port": 8101,
   "repo": "https://github.com/BerriAI/litellm",
   "runtime": {
@@ -37,18 +35,15 @@
     "proc_match": "src/litellm/rust/target/release/litellm-gateway"
   },
   "egress_models": {
-    "openai": "bench-openai",
-    "openai-responses": "bench-responses",
-    "anthropic": "bench-anthropic",
-    "bedrock": "bench-bedrock"
+    "anthropic": "bench-anthropic"
   },
   "matrix": [
-    "101001",
-    "010000",
+    "000000",
+    "000000",
     "001000",
     "000000",
     "000000",
     "000000"
   ],
-  "matrix_note": "Pinned v1.108.3 standalone Rust source b7d579fab2818968322ef96e5b8e98dc8178fafc: gateway-inference/src/lib.rs registers Chat, Responses and Messages ingress. inference-chat/src/common_utils.rs registers OpenAI-like, Anthropic and Bedrock Converse adapters; inference-responses/src/prepare.rs supports native OpenAI Responses; inference-messages/src/common_utils.rs has native Anthropic, but no OpenAI cross-conversion. Its Bedrock Messages path uses Invoke, not this matrix's Converse wire. Native Gemini, Cohere and Bedrock ingress are not registered. OpenAI Chat to Bedrock Converse is configured and probed with the standard workload request, which includes max_tokens; the released gateway answers HTTP 501 (\"unsupported by the rust path: unrecognized request parameter\"), which the engine records as not configured. Pairs outside the routes above are not configured. Evidence: results/diagnostics/refresh-configuration/litellm-rust-exploratory-preflight.json"
+  "matrix_note": "Pinned v1.115.1 standalone Rust source e52bd401869cea105660e70d5232ea2a9219e33a: in upstream PR #51119 (2026-11-12), litellm/rust/crates/gateway-inference/src/lib.rs scoped the standalone Rust router to POST /v1/messages (plus /ocr and /v1/ocr), returning HTTP 501 (code: \"route\") for /v1/chat/completions and /v1/responses. inference-messages/src/common_utils.rs supports native Anthropic Messages upstream (its Bedrock Messages path rejects converse/ and uses InvokeModel, outside this matrix's Converse wire). Consequently anthropic>anthropic is the sole supported 6x6 cell on standalone litellm-gateway v1.115.1."
 }

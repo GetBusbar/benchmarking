@@ -98,7 +98,7 @@ class CiParallelSupportTests(unittest.TestCase):
         gws = sorted(p.parent.name for p in (ROOT / 'gateways').glob('*/definition.json'))
         self.assertEqual(len(gws), 13)
         total_units = sum(len(per_cell.units_for(g, per_cell.load_manifest(ROOT, g))) for g in gws)
-        self.assertEqual(total_units, 192)
+        self.assertEqual(total_units, 188)
 
         # Simulate 36 per-cell snapshots and verify merge_cells produces a valid full 6x6 grid
         pieces = []
