@@ -27,6 +27,7 @@ import { sealMetric, displayedValue, THROUGHPUT_FIELDS, isMetricField, zeroNoteF
 import { oracleExpected } from "./check-consistency.mjs";
 import { projectMeasurements } from "./public-data.mjs";
 import { gatewayArticle } from "./evidence.mjs";
+import { formatNumber } from "./render.mjs";
 // A HAND-BUILT fixture has no results/matrix/<key>.json oracle, so it needs an EXPLICIT opt-in
 // (the CLI never passes it) to waive the oracle-verifiable requirement.
 const SYNTH = { syntheticFixture: true };
@@ -7395,4 +7396,37 @@ test("charts clip an outlier by default and draw everything to scale on Full ran
   const full = draw("full");
   assert.deepEqual(full.out.clipped, [], "Full range draws every bar to scale");
   assert.ok(Math.abs(full.rects[14] / full.rects[12] - 182200 / 1500) < 0.5, "outlier drawn to its true length");
+});
+
+test("formatters never emit negative zero (-0 or -0.0) while preserving genuine negatives", () => {
+  assert.equal(app.fmt1(-0.01), "0.0");
+  assert.equal(app.fmt1(-0.04), "0.0");
+  assert.equal(app.fmt1(-0.0), "0.0");
+  assert.equal(app.fmt1(0), "0.0");
+  assert.equal(app.fmt1(-0.05), "-0.1");
+  assert.equal(app.fmt1(-0.2), "-0.2");
+  assert.equal(app.fmt1(1.1), "1.1");
+
+  assert.equal(app.fmtInt(-0.0), "0");
+  assert.equal(app.fmtInt(-0.01), "0");
+  assert.equal(app.fmtInt(-0.49), "0");
+  assert.equal(app.fmtInt(-1), "-1");
+  assert.equal(app.fmtInt(1), "1");
+
+  assert.equal(app.fmtRate(-0.0), "0");
+  assert.equal(app.fmtRate(-0.01), "0");
+  assert.equal(app.fmtRate(0.25), "0.25");
+
+  assert.equal(app.fmt2(-0.0), "0");
+  assert.equal(app.fmt2(-0.01), "-0.01");
+
+  assert.equal(app.fmtPct(-0.0), "0.0%");
+  assert.equal(app.fmtPct(-0.01), "0.0%");
+  assert.equal(app.fmtPct(-0.04), "0.0%");
+  assert.equal(app.fmtPct(-0.2), "-0.2%");
+  assert.equal(app.fmtPct(1.1), "+1.1%");
+
+  assert.equal(formatNumber(-0), "0");
+  assert.equal(formatNumber(-0.2), "-0.2");
+  assert.equal(formatNumber(1.1), "1.1");
 });

@@ -178,7 +178,10 @@ const LANG_COLORS = {
 /* Distinct series colours for compare overlays (max 3 gateways). */
 const CMP_COLORS = ["#4cc38a", "#6cb6ff", "#e5a54b"];
 
-const fmtInt = (v) => Math.round(v).toLocaleString("en-US");
+const fmtInt = (v) => {
+  const s = Math.round(v).toLocaleString("en-US");
+  return s === "-0" ? "0" : s;
+};
 /* A RATE, WHICH IS THE ONE METRIC THAT CAN LEGITIMATELY BE BELOW 1.
    `Math.round` sends 0.25 req/s to "0", and "0" on this board means "measured, and it carried nothing"
    - so a gateway serving one request every four seconds would be reported as serving none. The engine
@@ -190,17 +193,26 @@ const fmtRate = (v) => (v > 0 && v < 1 ? v.toFixed(2) : fmtInt(v));
 // suite the per-frame value is noise-dominated and can flip sign run-to-run; the honest
 // per-frame number comes from the CPU-bound stream suite, not from massaging this one.
 const fmtAdded = fmtInt;
-const fmt1 = (v) => v.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const fmt1 = (v) => {
+  const s = v.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  return s === "-0.0" ? "0.0" : s;
+};
 /* Three significant figures for a quantity whose whole point is that it can be TINY. The idle window's
    span is the case: litellm-rust moves 0.008 MiB (one 8 KiB page) and bifrost moves 64.7, and fmt1 rounds
    the first to "0.0" - a flat zero, which is precisely the "nothing happened" claim the span exists to
    distinguish from. maximumSignificantDigits keeps 0.00781 legible without giving 64.7 five decimals. */
-const fmt2 = (v) => v.toLocaleString("en-US", { maximumSignificantDigits: 3 });
+const fmt2 = (v) => {
+  const s = v.toLocaleString("en-US", { maximumSignificantDigits: 3 });
+  return s === "-0" ? "0" : s;
+};
 // Streaming latency cells: the column is µs (headers say so), but several gateways land in the
 // hundreds of ms where a bare "596,693" invites misreading. Annotate any value >= 1 ms with its
 // ms equivalent ("596,693 (596.7 ms)"); the charts' auto-ms relabel tells the same story.
 const fmtUsMs = (v) => (v >= 1000 ? `${fmtInt(v)} (${fmt1(v / 1000)} ms)` : fmtAdded(v));
-const fmtPct = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
+const fmtPct = (v) => {
+  const s = v.toFixed(1);
+  return `${v > 0 ? "+" : ""}${s === "-0.0" ? "0.0" : s}%`;
+};
 
 /* Footer timestamps: a clean UTC date/time plus a COARSE relative age (hours or
    days only, deliberately imprecise). Age is computed client-side against now,
@@ -518,7 +530,7 @@ function rankMoveMarkup(move, baseline) {
   if (move.state === "no_baseline") {
     title = `No ${label} reading for this column, so no movement is shown.`;
   } else {
-    const pct = move.change_percent == null ? "no percentage baseline" : `${move.change_percent > 0 ? "+" : ""}${move.change_percent.toFixed(1)}%`;
+    const pct = move.change_percent == null ? "no percentage baseline" : fmtPct(move.change_percent);
     title = `Position ${move.before} → ${move.after}; value change ${pct} ${since(move.baseline_measured_at)}` +
 "." + ` Compared with the ${label}; the engine changed between the runs.`;
     if (move.change > 0) text = `+${move.change}`;
@@ -6025,7 +6037,7 @@ if (NODE) {
     chooserCaption, chooserLead, streamingProvenance,
     memoryCaption, memWindows, boardMemWindows, memLoadCellLabel, memLoadRecipeTip, memDisclosure,
     canonicalPerf, canonicalXlate, canonicalStreaming, canonicalMemory, metric, mval, mcode, samplesNote, isEnvelope, caption, SWEEP_CAPTION, gatewayResultsJson, DEFAULT_VIEW, VIEW_LABELS, rosterRows, fmtStars,
-    configCorrectionUrl, BENCH_REPO, fmtInt, fmtAdded,
+    configCorrectionUrl, BENCH_REPO, fmtInt, fmtAdded, fmt1, fmtRate, fmtPct,
     HOME_VIEW, homeCardsHtml, renderArchived,
     metricTd, rankMovements, rankMoveMarkup, rankBaselineNote,
     // The roster's row order, the compare row's tied-best set, the lane served predicate and the

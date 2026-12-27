@@ -57,7 +57,12 @@ const reasonText = r => r.replaceAll('_', ' ').replace(/\bsha256\b/g, 'SHA-256')
 // Retained fields are named by their baseline directory, e.g. 2026-11-08-before-refresh.
 const fieldName = n => { const m = /^(\d{4}-\d{2}-\d{2})-?(.*)$/.exec(n || ''); return m ? `field of ${formatTimestamp(m[1])}${m[2] ? `, ${m[2].replaceAll('-', ' ')}` : ''}` : (n || ''); };
 const metricOptionLabel = m => { const b = /^(.*?) \((.*)\)$/.exec(m); return b ? `${metricLabel(b[1])}, ${b[2]}` : metricLabel(m); };
-const trendHtml = t => `<span class="history-trend trend-${t?.state || 'not_comparable'}">${esc(t?.symbol || '·')} ${TREND_LABELS[t?.label] ? mdSpan(esc(TREND_LABELS[t.label]), t.label) : esc(t?.label || 'No comparable predecessor')}${t?.change_percent == null ? '' : ` (${t.change_percent > 0 ? '+' : ''}${t.change_percent.toFixed(2)}%)`}</span>${t?.reasons?.length ? `<small class="history-comparison-reasons">${t.reasons.map(r => mdSpan(esc(reasonText(r)), r.replaceAll('_', ' '))).join('; ')}</small>` : ''}`;
+const fmtSignedPct = (v, digits = 1) => {
+  const s = v.toFixed(digits);
+  const zero = (0).toFixed(digits);
+  return `${v > 0 ? '+' : ''}${s === `-${zero}` ? zero : s}%`;
+};
+const trendHtml = t => `<span class="history-trend trend-${t?.state || 'not_comparable'}">${esc(t?.symbol || '·')} ${TREND_LABELS[t?.label] ? mdSpan(esc(TREND_LABELS[t.label]), t.label) : esc(t?.label || 'No comparable predecessor')}${t?.change_percent == null ? '' : ` (${fmtSignedPct(t.change_percent, 2)})`}</span>${t?.reasons?.length ? `<small class="history-comparison-reasons">${t.reasons.map(r => mdSpan(esc(reasonText(r)), r.replaceAll('_', ' '))).join('; ')}</small>` : ''}`;
 export function historyPoints(records, q) {
   const ordered = records.filter(m => m.test.ingress_protocol === q.ingress && m.test.upstream_protocol === q.egress).sort((a,b) => (Date.parse(a.measured_at)||0)-(Date.parse(b.measured_at)||0));
   return ordered.map((m,index) => {
@@ -131,7 +136,7 @@ const valueHtml = (v, metric) => v == null ? '<span class="muted">n/a</span>' : 
 const placeHtml = p => p ? `<span title="${esc(`${p.rank} of ${p.eligible} eligible / ${p.rostered} rostered — ${p.field}`)}">${p.rank} of ${p.eligible}</span>` : '<span class="muted">—</span>';
 const changeHtml = r => !r.trend ? '' : r.change_percent == null
   ? `<span class="history-trend trend-not_comparable" title="${esc(r.trend.label)}">·</span>`
-  : `<span class="history-trend trend-${r.trend.state}" title="${esc(`${r.trend.label}; ±${r.trend.tolerance_percent}% counts as roughly unchanged`)}">${esc(r.trend.symbol)} ${r.change_percent > 0 ? '+' : ''}${r.change_percent.toFixed(1)}%</span>`;
+  : `<span class="history-trend trend-${r.trend.state}" title="${esc(`${r.trend.label}; ±${r.trend.tolerance_percent}% counts as roughly unchanged`)}">${esc(r.trend.symbol)} ${fmtSignedPct(r.change_percent, 1)}</span>`;
 export function summaryHtml(summary) {
   if (!summary) return '';
   const { from, to } = summary;
@@ -153,7 +158,7 @@ function shortTrendHtml(t) {
     const label = SHORT_TREND[t.label] || t.label || 'Not comparable';
     return `<span class="history-trend trend-not_comparable"${reasons ? ` title="${esc(reasons)}"` : ''}>${mdSpan(esc(label), t.label || label)}</span>`;
   }
-  return `<span class="history-trend trend-${t.state}" title="${esc(`${t.label} vs the previous comparable run${reasons ? `. ${reasons}` : ''}`)}">${esc(t.symbol)} ${t.change_percent > 0 ? '+' : ''}${t.change_percent.toFixed(1)}%</span>`;
+  return `<span class="history-trend trend-${t.state}" title="${esc(`${t.label} vs the previous comparable run${reasons ? `. ${reasons}` : ''}`)}">${esc(t.symbol)} ${fmtSignedPct(t.change_percent, 1)}</span>`;
 }
 const PROTOCOL_OPTIONS = ['openai','openai-responses','anthropic','gemini','cohere','bedrock'];
 export function historyArticle(family, page, q, comparisons = [], display = family) {
@@ -172,7 +177,7 @@ export function historyArticle(family, page, q, comparisons = [], display = fami
   <div class="table-scroll"><table class="history-runs"><caption class="sr-only">${esc(metricName)}, ${esc(q.ingress)} → ${esc(q.egress)}</caption><thead><tr><th>Measured</th><th>Build</th><th>Engine</th><th>Result</th><th>Trend</th><th>Field placement</th><th>Evidence</th></tr></thead><tbody>${points.map(p=>`<tr><td class="nw" data-label="Measured">${timeHtml(p.measured_at, 'Undated')}</td><td class="nw" data-label="Build">${buildHtml(p.gateway_build)}</td><td class="nw" data-label="Engine">${shortSha(p.engine)}</td><td class="nw" data-label="Result">${p.value == null ? mdSpan(`<span class="muted">${esc(stateLabel(p.state))}</span>`, String(p.state).replaceAll('_', ' ')) : valueHtml(p.value, q.metric)}</td><td data-label="Trend">${shortTrendHtml(p.trend)}</td><td data-label="Field placement">${p.placements?.length ? p.placements.map(r=>`<a href="/api/v1/fields/${esc(r.field_id)}" title="${esc(`${r.rank} of ${r.eligible} eligible / ${r.rostered} rostered — ${r.field_label || fieldName(r.field_name)}`)}">${r.rank} of ${r.eligible}</a> <span class="muted">${esc(r.field_label || fieldName(r.field_name))}</span>`).join("<br>") : '<span class="muted">Not ranked</span>'}</td><td class="nw" data-label="Evidence"><a href="${esc(p.provenance?.run_url || '#')}">Run evidence</a></td></tr>`).join('')}</tbody></table></div>
   ${page.next ? `<p><a href="${esc(page.next)}">Next page of runs</a></p>` : ''}
   ${points.length > 1 ? `<details><summary>Compare two runs across every recorded metric</summary><form method="get" class="history-controls"><input type="hidden" name="ingress" value="${esc(q.ingress)}"><input type="hidden" name="egress" value="${esc(q.egress)}"><label>Earlier run <select name="a">${points.slice().reverse().map(runOption).join('')}</select></label><label>Later run <select name="b">${points.map(runOption).join('')}</select></label><button>Compare</button></form></details>` : ''}
-  ${comparisons.length ? `<h2>Selected run comparison</h2><div class="table-scroll"><table class="history-runs"><thead><tr><th>Metric</th><th>Earlier</th><th>Later</th><th>Comparison</th></tr></thead><tbody>${comparisons.map(c=>`<tr><td data-label="Metric">${mdSpan(esc(metricOptionLabel(c.metric)), c.metric)}</td><td data-label="Earlier">${c.before == null ? 'n/a' : numberHtml(c.before)}</td><td data-label="Later">${c.after == null ? 'n/a' : numberHtml(c.after)}</td><td data-label="Comparison">${trendHtml(c.trend)} · ${mdSpan(esc(stateLabel(c.status)), c.status)}${c.change_percent == null ? '' : `: ${c.change_percent.toFixed(2)}%`}${c.reasons.length ? `; ${mdSpan(esc(c.reasons.map(reasonText).join(', ')), c.reasons.join(', '))}` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  ${comparisons.length ? `<h2>Selected run comparison</h2><div class="table-scroll"><table class="history-runs"><thead><tr><th>Metric</th><th>Earlier</th><th>Later</th><th>Comparison</th></tr></thead><tbody>${comparisons.map(c=>`<tr><td data-label="Metric">${mdSpan(esc(metricOptionLabel(c.metric)), c.metric)}</td><td data-label="Earlier">${c.before == null ? 'n/a' : numberHtml(c.before)}</td><td data-label="Later">${c.after == null ? 'n/a' : numberHtml(c.after)}</td><td data-label="Comparison">${trendHtml(c.trend)} · ${mdSpan(esc(stateLabel(c.status)), c.status)}${c.change_percent == null ? '' : `: ${c.change_percent.toFixed(2) === '-0.00' ? '0.00' : c.change_percent.toFixed(2)}%`}${c.reasons.length ? `; ${mdSpan(esc(c.reasons.map(reasonText).join(', ')), c.reasons.join(', '))}` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
   <p><a href="/api/v1/history?family=${esc(family)}">History JSON</a> · <a href="/gateways/runs">All gateways</a></p>`;
 }
 export function historicalComparison(left, right) {
