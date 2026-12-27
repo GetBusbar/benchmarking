@@ -416,6 +416,33 @@ fi
 # unreadable tree is not evidence of a clean one, and dirty=false is the claim C8 trusts.
 if ! _eng_status="$(git -C "$HERE" status --porcelain -- . ':(exclude)results' 2>/dev/null)" || [ -n "$_eng_status" ]; then BENCH_ENGINE_DIRTY=1; else BENCH_ENGINE_DIRTY=0; fi
 export BENCH_COMMIT BENCH_ENGINE_COMMIT BENCH_ENGINE_DIRTY
+case "$ARCH" in
+  arm64|aarch64|graviton)
+    ARCH=arm64
+    # 4xlarge (16 cores): the gateway-under-test still gets EXACTLY 4 pinned cores (the fair,
+    # comparable basis - perf/RPS/memory are unchanged vs the old 2xlarge), but the mock + load
+    # generator get 6 cores each instead of 2. At 2 cores the mock topped out ~48k frames/sec, so a
+    # 1024-stream sweep (~51k fps needed) saturated the MOCK, not the gateway, and mock-late frames
+    # showed up as gateway "stalls". With 6 mock cores the ceiling is ~3x, so the high-concurrency
+    # streaming rungs measure the gateway, not the rig.
+    ITYPE="${ITYPE:-m7g.4xlarge}"
+    SSM="/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id"
+    CPU_LABEL="Graviton3" ;;
+  x86|x86_64|amd64|intel)
+    ARCH=x86
+    ITYPE="${ITYPE:-m7i.4xlarge}"
+    SSM="/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+    case "$ITYPE" in
+      m7a.*) CPU_LABEL="AMD EPYC (Genoa)" ;;
+      *)     CPU_LABEL="Intel (Sapphire Rapids)" ;;
+    esac ;;
+  amd|epyc|m7a)
+    ARCH=x86
+    ITYPE="${ITYPE:-m7a.4xlarge}"
+    SSM="/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+    CPU_LABEL="AMD EPYC (Genoa)" ;;
+  *) echo "unknown ARCH='$ARCH' (use arm64, x86, or amd)"; exit 2 ;;
+esac
 if [ "$_NOGATE" = 0 ]; then
   python3 "$HERE/lib/verify_rig.py" "$BENCH_RIG_DIR" "$BENCH_ENGINE_COMMIT" "$ARCH" || exit 1
 fi
@@ -440,26 +467,6 @@ fi
 # rig.box_qualify.outcome is "pass" or "seed" contributes, and only a numeric observed_rps. A grep of
 # every "observed_rps" took failed boxes' observations too (dragging the median toward the boxes the
 # gate exists to reject) and read an unmeasured `null` as an empty value that awk counted as 0.
-
-case "$ARCH" in
-  arm64|aarch64|graviton)
-    ARCH=arm64
-    # 4xlarge (16 cores): the gateway-under-test still gets EXACTLY 4 pinned cores (the fair,
-    # comparable basis - perf/RPS/memory are unchanged vs the old 2xlarge), but the mock + load
-    # generator get 6 cores each instead of 2. At 2 cores the mock topped out ~48k frames/sec, so a
-    # 1024-stream sweep (~51k fps needed) saturated the MOCK, not the gateway, and mock-late frames
-    # showed up as gateway "stalls". With 6 mock cores the ceiling is ~3x, so the high-concurrency
-    # streaming rungs measure the gateway, not the rig.
-    ITYPE="${ITYPE:-m7g.4xlarge}"
-    SSM="/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id"
-    CPU_LABEL="Graviton3" ;;
-  x86|x86_64|amd64|intel)
-    ARCH=x86
-    ITYPE="${ITYPE:-m7i.4xlarge}"
-    SSM="/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
-    CPU_LABEL="Intel (Sapphire Rapids)" ;;
-  *) echo "unknown ARCH='$ARCH' (use arm64 or x86)"; exit 2 ;;
-esac
 OTB_QUALIFY_BASELINE=""
 if [ "$_NOGATE" = 0 ]; then
   OTB_QUALIFY_BASELINE="$(python3 "$HERE/lib/qualification_baseline.py" "$HERE" "$BENCH_RIG_DIR" "$BENCH_ENGINE_COMMIT" "$ARCH" "$ITYPE")" || exit 1
@@ -485,9 +492,9 @@ case "$ITYPE" in
   *.4xlarge) ;;
   *) [ "$_NOGATE" = 1 ] || { echo "REFUSING: ITYPE=$ITYPE - the core split (0-3 / 4-9 / 10-15) and the published hardware label require a 16-vCPU *.4xlarge" >&2; exit 2; } ;;
 esac
-# The two known types keep the exact string every published snapshot already carries (gen-data picks
+# The known 4xlarge types keep the exact string published snapshots carry (gen-data picks
 # the board's hardware stamp by frequency, so a reworded label would split it).
-case "$ITYPE" in m7g.4xlarge|m7i.4xlarge) _HW_SIZE="16 cores / 64 GB" ;; *) _HW_SIZE="16 vCPUs, memory not asserted" ;; esac
+case "$ITYPE" in m7g.4xlarge|m7i.4xlarge|m7a.4xlarge) _HW_SIZE="16 cores / 64 GB" ;; *) _HW_SIZE="16 vCPUs, memory not asserted" ;; esac
 HW_LABEL="AWS ${ITYPE} (${CPU_LABEL}, ${_HW_SIZE}). Gateway-under-test pinned to 4 cores (the comparable basis); mock and load generator on 6 cores each so the mock never bottlenecks the streaming sweep. Ubuntu 24.04. One dedicated box per gateway."
 # LONG-LIVED STATE DOES NOT LIVE IN $TMPDIR, BECAUSE THE OS REAPS IT MID-RUN.
 #
@@ -1430,8 +1437,12 @@ bench_gateway_once() {
   glog_echo "fetched $_n file(s) in $((SECONDS-_t0))s"
 
   # Identical CI artifacts on every box; no rolling release fetch and no build on the measurement path.
+  local _rig_arch="$ARCH"
+  if [ "$ARCH" = "x86" ] && [ ! -f "$BENCH_RIG_DIR/otb-x86" ] && [ -f "$BENCH_RIG_DIR/otb-amd64" ]; then
+    _rig_arch="amd64"
+  fi
   ssh "${SSHOPT[@]}" ubuntu@"$ip" 'mkdir -p ~/benchmarking/rig' || return 1
-  scp "${SSHOPT[@]}" "$BENCH_RIG_DIR/otb-$ARCH" "$BENCH_RIG_DIR/mock-$ARCH" "$BENCH_RIG_DIR/SHA256SUMS" ubuntu@"$ip":benchmarking/rig/ >>"$glog" 2>&1 || return 1
+  scp "${SSHOPT[@]}" "$BENCH_RIG_DIR/otb-$_rig_arch" "$BENCH_RIG_DIR/mock-$_rig_arch" "$BENCH_RIG_DIR/SHA256SUMS" ubuntu@"$ip":benchmarking/rig/ >>"$glog" 2>&1 || return 1
   ssh "${SSHOPT[@]}" ubuntu@"$ip" 'set -e; cd ~/benchmarking; ln -s rig verification-rig; sed "s@rig/@verification-rig/@g" rig/SHA256SUMS | sha256sum -c -; chmod +x rig/otb-* rig/mock-*; printf "{\"assets\":[]}" > rig/release.json' >>"$glog" 2>&1 || return 1
   # A candidate built locally (`docker save` archive) travels to the box; a registry ref is pulled there.
   if [ -n "${BENCH_CANDIDATE_ARCHIVE:-}" ]; then

@@ -19,11 +19,22 @@ def median_for(records, engine, mock_sha):
     return statistics.median(values) if values else None
 
 
+def _rig_binary_path(rig_dir, prefix, arch):
+    norm = {"aarch64": "arm64", "graviton": "arm64", "x86": "amd64", "x86_64": "amd64", "amd": "amd64", "epyc": "amd64"}.get(arch, arch)
+    candidates = [norm]
+    if norm == "amd64":
+        candidates.extend(["x86", "x86_64"])
+    for cand in candidates:
+        p = rig_dir / f'{prefix}-{cand}'
+        if p.is_file():
+            return p
+    return rig_dir / f'{prefix}-{norm}'
+
+
 def calibration_file(root, rig_dir, engine, arch, instance_type):
     """The frozen control calibration matching this exact instrument, or None."""
-    arch={"aarch64":"arm64","graviton":"arm64","x86":"amd64","x86_64":"amd64"}.get(arch,arch)
-    mock=hashlib.sha256((rig_dir/f'mock-{arch}').read_bytes()).hexdigest()
-    loadgen=hashlib.sha256((rig_dir/f'otb-{arch}').read_bytes()).hexdigest()
+    mock=hashlib.sha256(_rig_binary_path(rig_dir, 'mock', arch).read_bytes()).hexdigest()
+    loadgen=hashlib.sha256(_rig_binary_path(rig_dir, 'otb', arch).read_bytes()).hexdigest()
     for path in sorted((root/'results/calibrations').glob('*.json'), reverse=True):
         c=json.loads(path.read_text())
         if (c.get('engine_commit'),c.get('mock_sha256'),c.get('load_generator_sha256'),c.get('instance_type')) == (engine,mock,loadgen,instance_type):return path
@@ -31,8 +42,7 @@ def calibration_file(root, rig_dir, engine, arch, instance_type):
 
 
 def resolve(root, rig_dir, engine, arch, instance_type):
-    arch={"aarch64":"arm64","graviton":"arm64","x86":"amd64","x86_64":"amd64"}.get(arch,arch)
-    mock=hashlib.sha256((rig_dir/f'mock-{arch}').read_bytes()).hexdigest()
+    mock=hashlib.sha256(_rig_binary_path(rig_dir, 'mock', arch).read_bytes()).hexdigest()
     # A frozen control calibration takes precedence over moving field history.
     path=calibration_file(root,rig_dir,engine,arch,instance_type)
     if path is not None:
