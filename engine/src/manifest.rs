@@ -340,6 +340,111 @@ pub struct Manifest {
     /// is running - which is every manifest today, because nothing in the tree could launch one.
     #[serde(default)]
     pub launch: Option<LaunchDecl>,
+    /// Third-party companion containers (e.g. database, cache) started in order BEFORE the gateway
+    /// and stopped in reverse order AFTER it. Every companion is pinned strictly to the gateway's
+    /// own CPU core set (`--cpuset-cpus <gw_cores>`): the gateway and everything it brings along
+    /// share one core budget, and companions can never declare cores of their own.
+    #[serde(default)]
+    pub companions: Vec<CompanionDecl>,
+}
+
+/// How the harness waits for a companion container to become healthy before starting the next
+/// companion or the gateway.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CompanionHealthcheck {
+    /// Run a command inside the companion container via `docker exec <container> <cmd...>`.
+    Exec {
+        cmd: Vec<String>,
+        #[serde(default = "default_health_interval_s")]
+        interval_s: u64,
+        #[serde(default = "default_health_timeout_s")]
+        timeout_s: u64,
+        #[serde(default = "default_health_retries")]
+        retries: u32,
+    },
+    /// Poll TCP connect on `127.0.0.1:<port>` until held.
+    Tcp {
+        port: u16,
+        #[serde(default = "default_health_interval_s")]
+        interval_s: u64,
+        #[serde(default = "default_health_retries")]
+        retries: u32,
+    },
+    /// Poll Docker's built-in container health status (`{{.State.Health.Status}}`).
+    DockerHealth {
+        #[serde(default = "default_health_interval_s")]
+        interval_s: u64,
+        #[serde(default = "default_health_retries")]
+        retries: u32,
+    },
+}
+
+fn default_health_interval_s() -> u64 {
+    1
+}
+
+fn default_health_timeout_s() -> u64 {
+    5
+}
+
+fn default_health_retries() -> u32 {
+    60
+}
+
+/// One companion container required by a gateway. Deliberately carries NO `cores` field: the
+/// harness always pins companions to the gateway's own `gw_cores`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompanionDecl {
+    /// Short stable identifier within this gateway (`[a-z0-9-]`, unique in `companions`).
+    pub name: String,
+    /// Base Docker container name (run-scoped identically to the gateway container).
+    pub container: String,
+    /// Digest-pinned OCI image reference.
+    pub image: String,
+    /// Optional TCP port this companion listens on (checked free before spawn, released on stop).
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// Environment variables handed to the companion container, in declaration order.
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
+    /// Arguments appended after the image.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Optional bind mounts relative to the gateway directory.
+    #[serde(default)]
+    pub mounts: Vec<MountDecl>,
+    /// Readiness healthcheck polled before the next companion or the gateway launches.
+    pub healthcheck: CompanionHealthcheck,
+}
+
+impl CompanionDecl {
+    /// The run-scoped `Runtime::Docker` identity for this companion, sharing the gateway's run
+    /// scope so concurrent runs on one host cannot collide.
+    pub fn runtime(&self, run_scope: Option<&str>) -> Runtime {
+        Runtime::Docker {
+            container: self.container.clone(),
+            run_scope: run_scope.map(str::to_string),
+        }
+    }
+
+    /// Environment variable name exported to post-boot `commands` carrying this companion's
+    /// run-scoped container name (e.g. `"postgres"` -> `"OTB_COMPANION_POSTGRES_CONTAINER"`).
+    pub fn container_env_var(&self) -> String {
+        let norm: String = self
+            .name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_uppercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        format!("OTB_COMPANION_{norm}_CONTAINER")
+    }
 }
 
 /// One config file: a template beside the gateway, and where the rendered result goes.
@@ -598,6 +703,8 @@ pub enum ManifestError {
     BadMatrix(String),
     /// A header line with no colon, which cannot be sent as "Name: value".
     HeaderWithoutColon(String),
+    /// A companion container declaration that is malformed, colliding, or missing a healthcheck.
+    InvalidCompanion(String),
 }
 
 /// How deep a constant may refer to other constants before it is treated as a cycle. One real chain
@@ -619,6 +726,7 @@ impl std::fmt::Display for ManifestError {
                 "header {line:?} has no colon, so it cannot be sent - write it as it appears on the \
                  wire, \"Name: value\""
             ),
+            ManifestError::InvalidCompanion(why) => write!(f, "companion {why}"),
             ManifestError::ConstantCycle { name } => {
                 write!(f, "constant {name:?} refers to itself, directly or through a ring of others")
             }
@@ -857,6 +965,125 @@ impl Manifest {
         }
         if let Some(why) = matrix_shape_problem(&self.matrix) {
             return Err(ManifestError::BadMatrix(why));
+        }
+        self.validate_companions()?;
+        Ok(())
+    }
+
+    fn validate_companions(&self) -> Result<(), ManifestError> {
+        let mut names = std::collections::BTreeSet::new();
+        let mut containers = std::collections::BTreeSet::new();
+        let mut ports = std::collections::BTreeSet::new();
+        if self.runtime.is_docker() {
+            containers.insert(self.runtime.declared_identity().to_string());
+        }
+        ports.insert(self.port);
+
+        for c in &self.companions {
+            let name = c.name.trim();
+            if name.is_empty() {
+                return Err(ManifestError::InvalidCompanion(
+                    "name must not be empty".to_string(),
+                ));
+            }
+            if !name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            {
+                return Err(ManifestError::InvalidCompanion(format!(
+                    "{name:?} must use lowercase ASCII letters, digits, or hyphens"
+                )));
+            }
+            if !names.insert(name.to_string()) {
+                return Err(ManifestError::InvalidCompanion(format!(
+                    "duplicate companion name {name:?}"
+                )));
+            }
+            let container = c.container.trim();
+            if container.is_empty() {
+                return Err(ManifestError::InvalidCompanion(format!(
+                    "{name:?} container must not be empty"
+                )));
+            }
+            if container.contains('$') {
+                return Err(ManifestError::UnexpandedVariable {
+                    field: "companion container",
+                    raw: c.container.clone(),
+                });
+            }
+            if !containers.insert(container.to_string()) {
+                return Err(ManifestError::InvalidCompanion(format!(
+                    "{name:?} container {container:?} collides with the gateway or another companion"
+                )));
+            }
+            if c.image.trim().is_empty() {
+                return Err(ManifestError::InvalidCompanion(format!(
+                    "{name:?} image must not be empty"
+                )));
+            }
+            if c.image.contains('$') {
+                return Err(ManifestError::UnexpandedVariable {
+                    field: "companion image",
+                    raw: c.image.clone(),
+                });
+            }
+            if let Some(p) = c.port {
+                if p == 0 {
+                    return Err(ManifestError::InvalidCompanion(format!(
+                        "{name:?} port must be non-zero"
+                    )));
+                }
+                if !ports.insert(p) {
+                    return Err(ManifestError::InvalidCompanion(format!(
+                        "{name:?} port {p} collides with the gateway or another companion"
+                    )));
+                }
+            }
+            match &c.healthcheck {
+                CompanionHealthcheck::Exec {
+                    cmd,
+                    interval_s,
+                    timeout_s,
+                    retries,
+                } => {
+                    if cmd.is_empty() || cmd.first().is_none_or(|x| x.trim().is_empty()) {
+                        return Err(ManifestError::InvalidCompanion(format!(
+                            "{name:?} exec healthcheck cmd must not be empty"
+                        )));
+                    }
+                    if *interval_s == 0 || *timeout_s == 0 || *retries == 0 {
+                        return Err(ManifestError::InvalidCompanion(format!(
+                            "{name:?} healthcheck interval_s, timeout_s, and retries must be >= 1"
+                        )));
+                    }
+                }
+                CompanionHealthcheck::Tcp {
+                    port,
+                    interval_s,
+                    retries,
+                } => {
+                    if *port == 0 {
+                        return Err(ManifestError::InvalidCompanion(format!(
+                            "{name:?} tcp healthcheck port must be non-zero"
+                        )));
+                    }
+                    if *interval_s == 0 || *retries == 0 {
+                        return Err(ManifestError::InvalidCompanion(format!(
+                            "{name:?} healthcheck interval_s and retries must be >= 1"
+                        )));
+                    }
+                }
+                CompanionHealthcheck::DockerHealth {
+                    interval_s,
+                    retries,
+                } => {
+                    if *interval_s == 0 || *retries == 0 {
+                        return Err(ManifestError::InvalidCompanion(format!(
+                            "{name:?} healthcheck interval_s and retries must be >= 1"
+                        )));
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -1113,6 +1340,100 @@ impl Manifest {
         }))
     }
 
+    /// Run-scoped `Runtime::Docker` identities for every declared companion, sharing the gateway's
+    /// run scope. Used by memory and CPU readers so the whole gateway + companion stack is measured
+    /// together.
+    pub fn companion_runtimes(&self) -> Vec<Runtime> {
+        let scope = self.runtime.run_scope();
+        self.companions.iter().map(|c| c.runtime(scope)).collect()
+    }
+
+    /// Build launchable `CompanionSpec`s for every declared companion, pinned STRICTLY to `cores`
+    /// (the gateway's own core set, identical to `launch_spec`) and sharing the gateway's run scope.
+    pub fn companion_specs(
+        &self,
+        cores: &str,
+        mock_port: u16,
+        gw_dir: &std::path::Path,
+    ) -> Result<Vec<crate::launch::CompanionSpec>, ManifestError> {
+        let subst = |v: &str| self.substitute(v, cores, mock_port, gw_dir);
+        let subst_all = |xs: &[String]| -> Result<Vec<String>, ManifestError> {
+            xs.iter().map(|x| subst(x)).collect()
+        };
+        let subst_env = |xs: &[(String, String)]| -> Result<Vec<(String, String)>, ManifestError> {
+            xs.iter().map(|(k, v)| Ok((k.clone(), subst(v)?))).collect()
+        };
+        let scope = self.runtime.run_scope();
+        let gw_id = self.runtime.declared_identity().to_string();
+        let mut out = Vec::with_capacity(self.companions.len());
+        for c in &self.companions {
+            let env = subst_env(&c.env)?;
+            let command = subst_all(&c.args)?;
+            let healthcheck = match &c.healthcheck {
+                CompanionHealthcheck::Exec {
+                    cmd,
+                    interval_s,
+                    timeout_s,
+                    retries,
+                } => crate::launch::CompanionHealthcheckSpec::Exec {
+                    cmd: subst_all(cmd)?,
+                    interval: std::time::Duration::from_secs(*interval_s),
+                    timeout: std::time::Duration::from_secs(*timeout_s),
+                    retries: *retries,
+                },
+                CompanionHealthcheck::Tcp {
+                    port,
+                    interval_s,
+                    retries,
+                } => crate::launch::CompanionHealthcheckSpec::Tcp {
+                    port: *port,
+                    interval: std::time::Duration::from_secs(*interval_s),
+                    retries: *retries,
+                },
+                CompanionHealthcheck::DockerHealth {
+                    interval_s,
+                    retries,
+                } => crate::launch::CompanionHealthcheckSpec::DockerHealth {
+                    interval: std::time::Duration::from_secs(*interval_s),
+                    retries: *retries,
+                },
+            };
+            let mounts = c
+                .mounts
+                .iter()
+                .map(|m| crate::launch::Mount {
+                    host_path: {
+                        let p = gw_dir.join(&m.host_path);
+                        std::fs::canonicalize(&p)
+                            .unwrap_or_else(|_| {
+                                std::env::current_dir().map(|cur| cur.join(&p)).unwrap_or(p)
+                            })
+                            .to_string_lossy()
+                            .into_owned()
+                    },
+                    container_path: m.container_path.clone(),
+                    read_only: m.read_only,
+                })
+                .collect();
+            out.push(crate::launch::CompanionSpec {
+                name: c.name.clone(),
+                gateway_identity: gw_id.clone(),
+                runtime: c.runtime(scope),
+                image: c.image.clone(),
+                cores: cores.to_string(),
+                port: c.port,
+                env: env
+                    .into_iter()
+                    .chain(pinned_parallelism(core_count(cores)))
+                    .collect(),
+                mounts,
+                command,
+                healthcheck,
+            });
+        }
+        Ok(out)
+    }
+
     /// Everything wrong with this gateway's setup, in one pass.
     ///
     /// ALL of it, not the first thing found. Someone adding a gateway wants the list, not a game of
@@ -1259,6 +1580,41 @@ impl Manifest {
                         "launch mounts {:?}, but no config_files entry renders it and no such file exists. Either add a config_files entry whose output is {:?}, or check the path",
                         m.host_path, m.host_path
                     ));
+                }
+            }
+        }
+
+        // Companion containers: validate mounts and placeholder substitution before box-hours are
+        // spent.
+        for c in &self.companions {
+            for m in &c.mounts {
+                let rendered = self.config_files.iter().any(|f| f.output == m.host_path);
+                let on_disk = gw_dir.join(&m.host_path).exists();
+                if !rendered && !on_disk {
+                    out.push(format!(
+                        "companion {:?} mounts {:?}, but no config_files entry renders it and no such file exists",
+                        c.name, m.host_path
+                    ));
+                }
+            }
+            for (k, v) in &c.env {
+                if let Err(e) = self.substitute(v, "0-3", 8000, gw_dir) {
+                    out.push(format!("companion {:?} env {k}: {e}", c.name));
+                }
+            }
+            for arg in &c.args {
+                if let Err(e) = self.substitute(arg, "0-3", 8000, gw_dir) {
+                    out.push(format!("companion {:?} arg {arg:?}: {e}", c.name));
+                }
+            }
+            if let CompanionHealthcheck::Exec { cmd, .. } = &c.healthcheck {
+                for part in cmd {
+                    if let Err(e) = self.substitute(part, "0-3", 8000, gw_dir) {
+                        out.push(format!(
+                            "companion {:?} healthcheck cmd {part:?}: {e}",
+                            c.name
+                        ));
+                    }
                 }
             }
         }
@@ -1672,6 +2028,7 @@ pub(crate) fn test_fixture() -> Manifest {
         cell_paths: Default::default(),
         config: vec![],
         launch: None,
+        companions: vec![],
         config_files: vec![],
         constants: Default::default(),
         egress_headers: Default::default(),
@@ -2624,6 +2981,44 @@ mod real_field_tests {
                     "{name} left an unresolved placeholder: {a}"
                 );
             }
+            // Any declared companion must also build a valid invocation pinned strictly to the
+            // gateway's own core set ("0-3") on host networking with no unresolved placeholders.
+            let companions = m
+                .companion_specs("0-3", 8000, std::path::Path::new("/gw"))
+                .unwrap_or_else(|e| panic!("{name} companion_specs failed: {e}"));
+            for comp in &companions {
+                assert!(
+                    comp.validate().is_ok(),
+                    "{name} companion {}: {:?}",
+                    comp.name,
+                    comp.validate()
+                );
+                let cinv = crate::launch::build_companion_invocation(comp);
+                assert_eq!(cinv.program, "docker", "{name} companion {}", comp.name);
+                assert!(
+                    cinv.args
+                        .windows(2)
+                        .any(|w| w == ["--cpuset-cpus".to_string(), "0-3".to_string()]),
+                    "{name} companion {} must be pinned strictly to gateway cores: {:?}",
+                    comp.name,
+                    cinv.args
+                );
+                assert!(
+                    cinv.args
+                        .windows(2)
+                        .any(|w| w == ["--network".to_string(), "host".to_string()]),
+                    "{name} companion {} must use host networking: {:?}",
+                    comp.name,
+                    cinv.args
+                );
+                for a in &cinv.args {
+                    assert!(
+                        !a.contains('{') || !a.contains('}'),
+                        "{name} companion {} left an unresolved placeholder: {a}",
+                        comp.name
+                    );
+                }
+            }
             launchable += 1;
         }
         // EVERY discovered entrant, not a literal count. A frozen number here fails the moment the
@@ -3149,5 +3544,143 @@ mod unknown_field_tests {
             n += 1;
         }
         assert!(n >= 14, "expected the whole field, saw {n}");
+    }
+}
+
+#[cfg(test)]
+mod companion_manifest_tests {
+    use super::*;
+
+    fn sample_companion(name: &str, container: &str, port: Option<u16>) -> CompanionDecl {
+        CompanionDecl {
+            name: name.into(),
+            container: container.into(),
+            image: format!("{name}:1.0@sha256:abcd"),
+            port,
+            env: vec![("PORT".into(), "{GW_PORT}".into())],
+            args: vec![],
+            mounts: vec![],
+            healthcheck: CompanionHealthcheck::Exec {
+                cmd: vec!["pg_isready".into(), "-h".into(), "127.0.0.1".into()],
+                interval_s: 1,
+                timeout_s: 5,
+                retries: 30,
+            },
+        }
+    }
+
+    #[test]
+    fn companions_parse_and_inherit_gateway_cores_and_run_scope() {
+        let mut m = test_fixture();
+        m.runtime = m.runtime.scoped_to_run("otb-99");
+        m.companions = vec![
+            sample_companion("postgres", "gw-pg-bench", Some(5432)),
+            sample_companion("valkey", "gw-vk-bench", Some(6379)),
+        ];
+        assert!(m.validate().is_ok(), "{:?}", m.validate());
+        let specs = m
+            .companion_specs("0-3", 8000, std::path::Path::new("/gw"))
+            .expect("specs build cleanly");
+        assert_eq!(specs.len(), 2);
+        for spec in &specs {
+            assert_eq!(spec.cores, "0-3", "companion must inherit gateway cores");
+            assert_eq!(spec.runtime.run_scope(), Some("otb-99"));
+            assert!(
+                spec.env.contains(&("GOMAXPROCS".into(), "4".into())),
+                "harness parallelism variables must be appended from gateway cores"
+            );
+            let inv = crate::launch::build_companion_invocation(spec);
+            assert!(
+                inv.args
+                    .windows(2)
+                    .any(|w| w == ["--cpuset-cpus".to_string(), "0-3".to_string()]),
+                "{:?}",
+                inv.args
+            );
+        }
+        assert_eq!(specs[0].runtime.identity(), "gw-pg-bench-otb-99");
+        assert_eq!(specs[1].runtime.identity(), "gw-vk-bench-otb-99");
+        assert_eq!(
+            m.companions[0].container_env_var(),
+            "OTB_COMPANION_POSTGRES_CONTAINER"
+        );
+    }
+
+    #[test]
+    fn companion_decl_rejects_unknown_cores_field_at_deserialize() {
+        let json = r#"{
+            "name": "db",
+            "container": "gw-db-bench",
+            "image": "postgres:18",
+            "cores": "10-15",
+            "healthcheck": { "kind": "tcp", "port": 5432 }
+        }"#;
+        let err = serde_json::from_str::<CompanionDecl>(json)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("cores"),
+            "companions must not be allowed to declare their own cores: {err}"
+        );
+    }
+
+    #[test]
+    fn companion_validation_catches_collisions_and_bad_healthchecks() {
+        let mut m = test_fixture();
+        m.companions = vec![sample_companion("db", "gw-bench", Some(5432))];
+        assert!(
+            matches!(m.validate(), Err(ManifestError::InvalidCompanion(_))),
+            "companion container colliding with gateway container must be rejected"
+        );
+
+        m.companions = vec![sample_companion("db", "gw-db-bench", Some(8080))];
+        assert!(
+            matches!(m.validate(), Err(ManifestError::InvalidCompanion(_))),
+            "companion port colliding with gateway port must be rejected"
+        );
+
+        m.companions = vec![
+            sample_companion("db", "gw-db-1", Some(5432)),
+            sample_companion("db", "gw-db-2", Some(5433)),
+        ];
+        assert!(
+            matches!(m.validate(), Err(ManifestError::InvalidCompanion(_))),
+            "duplicate companion name must be rejected"
+        );
+
+        let mut bad_hc = sample_companion("db", "gw-db-1", Some(5432));
+        bad_hc.healthcheck = CompanionHealthcheck::Exec {
+            cmd: vec![],
+            interval_s: 1,
+            timeout_s: 5,
+            retries: 10,
+        };
+        m.companions = vec![bad_hc];
+        assert!(
+            matches!(m.validate(), Err(ManifestError::InvalidCompanion(_))),
+            "empty exec healthcheck cmd must be rejected"
+        );
+    }
+
+    #[test]
+    fn companion_unknown_placeholder_and_missing_mount_are_validate_problems() {
+        let mut m = test_fixture();
+        let mut c = sample_companion("db", "gw-db-1", Some(5432));
+        c.env.push(("BAD".into(), "{NO_SUCH_VAR}".into()));
+        c.mounts.push(MountDecl {
+            host_path: "missing.conf".into(),
+            container_path: "/etc/db.conf".into(),
+            read_only: true,
+        });
+        m.companions = vec![c];
+        let problems = m.problems(std::path::Path::new("/tmp"));
+        assert!(
+            problems.iter().any(|p| p.contains("NO_SUCH_VAR")),
+            "expected unknown placeholder problem, got: {problems:?}"
+        );
+        assert!(
+            problems.iter().any(|p| p.contains("missing.conf")),
+            "expected missing mount problem, got: {problems:?}"
+        );
     }
 }

@@ -251,6 +251,11 @@ pub fn sample_live(root_pid: u32) -> Measurement<Counters> {
     sample(&crate::rss::RealProc, root_pid)
 }
 
+/// Sample the live process trees of the gateway and all its companions together.
+pub fn sample_live_many(root_pids: &[u32]) -> Measurement<Counters> {
+    sample_many(&crate::rss::RealProc, root_pids)
+}
+
 /// The field AFTER the command name, by zero-based index into what follows the LAST `)`.
 ///
 /// Indexing from the last `)` rather than by splitting the whole line is not defensive tidiness: a
@@ -287,14 +292,26 @@ pub fn sample<S: CounterSource>(source: &S, root_pid: u32) -> Measurement<Counte
     if root_pid == 0 {
         return Measurement::absent_because(Absent::NotMeasured, "no root pid to sample");
     }
+    sample_many(source, &[root_pid])
+}
+
+/// Sum every counter across the union of process trees rooted at `root_pids` (deduplicated).
+pub fn sample_many<S: CounterSource>(source: &S, root_pids: &[u32]) -> Measurement<Counters> {
+    if root_pids.is_empty() || root_pids.contains(&0) {
+        return Measurement::absent_because(Absent::NotMeasured, "no root pid to sample");
+    }
     let ppid_map: BTreeMap<u32, u32> = source.ppid_map();
+    let mut pids = std::collections::BTreeSet::new();
+    for &root in root_pids {
+        pids.extend(tree_pids(root, &ppid_map));
+    }
     let mut acc = Counters::default();
     let mut read_any = false;
     // Per counter family: did ANY process in the tree yield it? One that none did is recorded in
     // `unread`, so it publishes as an absence instead of the 0 it was never added to.
     let (mut got_majflt, mut got_threads, mut got_ctxt, mut got_io) = (false, false, false, false);
 
-    for pid in tree_pids(root_pid, &ppid_map) {
+    for pid in pids {
         if let Some(stat) = source.stat(pid) {
             // utime+stime are the metric; a stat line we cannot parse contributes nothing.
             if let (Some(u), Some(s)) = (stat_field(&stat, 11), stat_field(&stat, 12)) {
@@ -342,7 +359,7 @@ pub fn sample<S: CounterSource>(source: &S, root_pid: u32) -> Measurement<Counte
     if !read_any {
         return Measurement::absent_because(
             Absent::NotMeasured,
-            format!("no readable /proc/<pid>/stat in the tree rooted at pid {root_pid}"),
+            format!("no readable /proc/<pid>/stat in the trees rooted at {root_pids:?}"),
         );
     }
     Measurement::Measured(acc)
@@ -885,5 +902,22 @@ mod tests {
         };
         assert_eq!(c.cpu_jiffies, 1000);
         assert_eq!(c.rchar, 0);
+    }
+
+    #[test]
+    fn sample_many_sums_gateway_and_companion_trees_together() {
+        let mut f = Fixture::default();
+        f.ppids.insert(101, 100);
+        f.ppids.insert(201, 200);
+        f.stats.insert(100, stat_line(0, 100, 50, 4));
+        f.stats.insert(101, stat_line(0, 50, 0, 2));
+        f.stats.insert(200, stat_line(1, 200, 100, 8));
+        f.stats.insert(201, stat_line(0, 25, 25, 1));
+        let Measurement::Measured(c) = sample_many(&f, &[100, 200]) else {
+            panic!("expected combined sample");
+        };
+        assert_eq!(c.cpu_jiffies, 550);
+        assert_eq!(c.majflt, 1);
+        assert_eq!(c.threads, 15);
     }
 }

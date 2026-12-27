@@ -1,0 +1,7 @@
+{
+  "matrix": {
+    "ag-ui": "000000",
+    "ui-message-stream": "000000"
+  },
+  "note": "Pinned Kaeso 0.11.9 (crates/kaeso-server/src/app.rs and crates/kaeso-server/src/model_api/mod.rs): no AG-UI (/v1/ag-ui/{model}) and no Vercel AI SDK UI Message Stream (/v1/ui-message-stream/{model}) ingress routes exist."
+}

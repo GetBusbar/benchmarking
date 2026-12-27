@@ -1860,9 +1860,22 @@ PY
   echo "CANDIDATE image: $(cat candidate-image.json)"
 fi
 ./otb validate "gateways/$gw" || { echo 127 > .run-done; exit 0; }
+export OTB_RUN_ID="__RUN_ID__"
+_otb_finished=0
+_box_cleanup() {
+  trap '' INT TERM HUP
+  if [ "$_otb_finished" != 1 ]; then
+    ./otb cleanup "$OTB_RUN_ID" >/dev/null 2>&1 || true
+    if [ -e /etc/resolv.conf.otb-saved ] || [ -L /etc/resolv.conf.otb-saved ]; then
+      sudoq mv -f /etc/resolv.conf.otb-saved /etc/resolv.conf 2>/dev/null || true
+    fi
+  fi
+}
+trap _box_cleanup EXIT INT TERM
 OTB_GW_CORES=$CORES LOADCORES=$LOADCORES \
   ./otb run "gateways/$gw" 127.0.0.1:8000 results/snapshots
 _otb_rc=$?
+_otb_finished=1
 if [ "$_otb_rc" -eq 0 ] && [ "${BENCH_QUALIFY:-1}" = 1 ] && [ -f box-qualify-preflight.json ]; then
   python3 lib/box_qualify_preflight.py stamp \
     --verdict box-qualify-preflight.json \
@@ -1899,6 +1912,7 @@ REMOTE
   # heredoc precisely so nothing in it is interpreted locally, which also means it cannot read an
   # orchestrator variable.
   _run_sh="${_run_sh//__HARVEST_GRACE_MIN__/$HARVEST_GRACE_MIN}"
+  _run_sh="${_run_sh//__RUN_ID__/$RUN_ID}"
   printf '%s\n' "$_run_sh" | ssh "${SSHOPT[@]}" ubuntu@"$ip" "cat > ~/benchmarking/.run.sh" >>"$glog" 2>&1
   local launch_rc=$?
   local run_failed=0

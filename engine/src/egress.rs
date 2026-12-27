@@ -319,6 +319,31 @@ fn verify_box_resolver(ip: Ipv4Addr) -> Result<(), String> {
     Ok(())
 }
 
+/// Pull a single OCI image if it is not already cached on this host.
+pub fn pull_docker_image(image: &str) -> Result<(), String> {
+    let present = Command::new("docker")
+        .args(["image", "inspect", "--format", "{{.Id}}", image])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !present {
+        let out = Command::new("docker")
+            .args(["pull", image])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("cannot run docker pull: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "docker pull {image} failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Setup that needs the real internet: the image (docker) and the source build (pre-launch step),
 /// once. The build is then removed from `spec`, so the launch that follows - and every restart, see
 /// `suite.rs` - never repeats it under the catch-all DNS.
@@ -327,26 +352,7 @@ pub fn setup_with_internet(
     spec: &mut LaunchSpec,
 ) -> Result<(), String> {
     if let LaunchKind::Docker { image, .. } = &spec.kind {
-        let present = Command::new("docker")
-            .args(["image", "inspect", "--format", "{{.Id}}", image])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        if !present {
-            let out = Command::new("docker")
-                .args(["pull", image])
-                .stdin(Stdio::null())
-                .output()
-                .map_err(|e| format!("cannot run docker pull: {e}"))?;
-            if !out.status.success() {
-                return Err(format!(
-                    "docker pull {image} failed: {}",
-                    String::from_utf8_lossy(&out.stderr).trim()
-                ));
-            }
-        }
+        pull_docker_image(image)?;
     }
     if let Some(step) = spec.pre_launch.take() {
         launcher
@@ -354,6 +360,19 @@ pub fn setup_with_internet(
             .map_err(|why| format!("pre-launch step {:?} failed: {why}", step.command))?;
     }
     Ok(())
+}
+
+/// Pull all declared companion images while real internet DNS is still active, then pull/build the
+/// gateway itself. Called before `isolate()` switches `/etc/resolv.conf` to catch-all DNS.
+pub fn setup_with_internet_and_companions(
+    launcher: &mut impl Launcher,
+    spec: &mut LaunchSpec,
+    companions: &[crate::launch::CompanionSpec],
+) -> Result<(), String> {
+    for c in companions {
+        pull_docker_image(&c.image)?;
+    }
+    setup_with_internet(launcher, spec)
 }
 
 /// Steps 2 and 3 of the module header, after `setup_with_internet`. `Ok(None)` when switched off by

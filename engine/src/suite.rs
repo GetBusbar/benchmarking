@@ -786,9 +786,11 @@ fn qualify_box(cfg: &SuiteConfig, history: &[f64]) -> serde_json::Value {
         runtime: crate::manifest::Runtime::Native {
             proc_match: String::new(),
         },
+        companion_runtimes: Vec::new(),
         // The reference drives the MOCK directly. There is no gateway process behind it, so there is
         // nothing to restart, and a spec here would let a reference measurement bounce the gateway.
         relaunch: None,
+        relaunch_companions: Vec::new(),
         relaunch_commands: Vec::new(),
         relaunch_launcher: Default::default(),
         // The reference drives the MOCK, which serves every dialect at its standard path. A
@@ -1061,6 +1063,10 @@ fn run_suite_qualified(
                 spec.pre_launch = None;
                 spec
             }),
+        relaunch_companions: cfg
+            .manifest
+            .companion_specs(&cfg.gw_cores, cfg.mock_addr.port(), &cfg.gw_dir)
+            .unwrap_or_default(),
         // Replayed on every restart: a docker stop destroys the writable layer, and with it any
         // configuration these commands wrote (one-api's channels and quota live in an in-container
         // database). See `RunConfig::relaunch_commands`.
@@ -1069,6 +1075,7 @@ fn run_suite_qualified(
         // child it spawns is still reachable - and reapable - the next time this same gateway is
         // put back at rest.
         relaunch_launcher: Default::default(),
+        companion_runtimes: cfg.manifest.companion_runtimes(),
         // The gateway's own headers, resolved once for the run. A column whose headers cannot be
         // resolved gets NONE rather than a partial set: sending half a routing header selects the
         // wrong upstream and publishes a number for a pairing that was never driven.

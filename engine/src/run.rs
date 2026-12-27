@@ -50,6 +50,10 @@ pub struct RunConfig {
     /// value the launcher's --name and the stop path take: there is no second name for a reader to
     /// disagree with.
     pub runtime: crate::manifest::Runtime,
+    /// Run-scoped identities for any companion containers the gateway requires. Empty for
+    /// single-container or native gateways. Memory and CPU cost sum across `[runtime]` plus every
+    /// entry here so companion footprint is never hidden.
+    pub companion_runtimes: Vec<crate::manifest::Runtime>,
     /// THE INGRESS PATH THIS GATEWAY DECLARES, when it is not the dialect's standard one.
     ///
     /// Most gateways serve the OpenAI API at `/v1/chat/completions`. Some mount their compatible
@@ -82,6 +86,10 @@ pub struct RunConfig {
     /// a run against an already-up target). The memory group then publishes idle as ABSENT rather
     /// than as a reading it knows was taken under load - see `Memory::measure`.
     pub relaunch: Option<crate::launch::LaunchSpec>,
+    /// Companion specs restarted alongside `relaunch` (stopped AFTER the gateway in reverse order,
+    /// started BEFORE the gateway in declaration order) so every cold-start memory window measures
+    /// a clean stack.
+    pub relaunch_companions: Vec<crate::launch::CompanionSpec>,
     /// The manifest's post-boot `commands`, REPLAYED ON EVERY RESTART. A gateway with no config
     /// file is configured through its own admin API after it boots, and for docker a stop is
     /// `docker rm -f`: the container's writable layer - the database those commands wrote - is
@@ -975,6 +983,18 @@ pub fn restart_to_rest(
     launcher: &std::sync::Mutex<crate::launch::RealLauncher>,
     commands: &[String],
 ) -> Result<(), String> {
+    restart_to_rest_with_companions(spec, &[], launcher, commands)
+}
+
+/// Cold-restart the gateway AND any companion containers it depends on.
+/// Ordering invariant: stop gateway FIRST, stop companions in reverse order, start companions in
+/// declaration order (waiting on healthchecks), start gateway, then replay `commands`.
+pub fn restart_to_rest_with_companions(
+    spec: &crate::launch::LaunchSpec,
+    companions: &[crate::launch::CompanionSpec],
+    launcher: &std::sync::Mutex<crate::launch::RealLauncher>,
+    commands: &[String],
+) -> Result<(), String> {
     let mut launcher = launcher
         .lock()
         .map_err(|_| "the launcher lock was poisoned".to_string())?;
@@ -984,9 +1004,25 @@ pub fn restart_to_rest(
     // here through the SAME launcher that spawned it is a wait, never a hang - and it is the only
     // safe way this process can collect a pid the next `pkill` is about to kill.
     launcher.reap_previous_native_child();
-    crate::launch::launch_default(&mut *launcher, spec)
-        .map(|_| ())
-        .map_err(|e| format!("it did not come back up: {e:?}"))?;
+    if !companions.is_empty() {
+        let stop_errs = crate::launch::stop_companions(companions);
+        if !stop_errs.is_empty() {
+            let detail = stop_errs
+                .into_iter()
+                .map(|(n, e)| format!("{n}: {e}"))
+                .collect::<Vec<_>>()
+                .join("; ");
+            return Err(format!("stopping companions failed: {detail}"));
+        }
+        crate::launch::start_companions(companions)
+            .map_err(|e| format!("companions did not come back up: {e}"))?;
+    }
+    if let Err(e) = crate::launch::launch_default(&mut *launcher, spec) {
+        if !companions.is_empty() {
+            let _ = crate::launch::stop_companions(companions);
+        }
+        return Err(format!("it did not come back up: {e:?}"));
+    }
     // REPLAY THE POST-BOOT COMMANDS, exactly as the initial launch ran them. For docker the stop
     // above was `docker rm -f`: any configuration those commands wrote into the container (an
     // admin-API-configured gateway's database - its channels, its quota) died with the writable
@@ -995,8 +1031,14 @@ pub fn restart_to_rest(
     // worse than a down one, because every later metric would measure the missing configuration
     // and publish it as the gateway's own failure.
     for line in commands {
-        crate::launch::run_line(line, Duration::from_secs(120))
-            .map_err(|why| format!("its post-boot configuration failed: {line}: {why}"))?;
+        if let Err(why) = crate::launch::run_line(line, Duration::from_secs(120)) {
+            let _ =
+                crate::supervise::stop_and_wait(&spec.runtime, spec.port, Duration::from_secs(15));
+            if !companions.is_empty() {
+                let _ = crate::launch::stop_companions(companions);
+            }
+            return Err(format!("its post-boot configuration failed: {line}: {why}"));
+        }
     }
     Ok(())
 }
@@ -1048,9 +1090,9 @@ pub fn load_window_costed(
     } else {
         crate::procsample::cpu_busy_total(&crate::rss::RealProc, &cores)
     };
-    let pid = crate::rss::root_pid(&cfg.runtime).copied();
-    let before = match pid {
-        Some(p) => crate::procsample::sample_live(p),
+    let pids = crate::rss::root_pids(&cfg.runtime, &cfg.companion_runtimes);
+    let before = match pids.value() {
+        Some(ps) => crate::procsample::sample_live_many(ps),
         None => crate::measurement::Measurement::absent_because(
             crate::measurement::Absent::NotMeasured,
             "the gateway's root pid did not resolve, so its cost cannot be attributed to this window",
@@ -1063,12 +1105,13 @@ pub fn load_window_costed(
     // gateway's process tree and so differed by gateway.
     let started = std::time::Instant::now();
     let stats = load_window_at(cfg, cfg.gateway_addr, path, body, headers, concurrency);
-    // Re-resolve rather than reuse `pid`: a gateway is free to restart between the two reads, and a
-    // second sample taken from a DIFFERENT process would be subtracted from the first as though it
-    // were the same one. Re-resolving means a restart shows up as a backwards counter, which
-    // `procsample::cost` already refuses as a harness error rather than publishing a negative.
-    let after = match crate::rss::root_pid(&cfg.runtime).copied() {
-        Some(p) => crate::procsample::sample_live(p),
+    // Re-resolve rather than reuse `pids`: a gateway or companion is free to restart between the
+    // two reads, and a second sample taken from a DIFFERENT process would be subtracted from the
+    // first as though it were the same one. Re-resolving means a restart shows up as a backwards
+    // counter, which `procsample::cost` already refuses as a harness error rather than publishing
+    // a negative.
+    let after = match crate::rss::root_pids(&cfg.runtime, &cfg.companion_runtimes).value() {
+        Some(ps) => crate::procsample::sample_live_many(ps),
         None => crate::measurement::Measurement::absent_because(
             crate::measurement::Absent::NotMeasured,
             "the gateway's root pid did not resolve after the window",
@@ -2987,7 +3030,12 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
                                                  carried c={proven_clean} - restarting the gateway to find out whether \
                                                  it stopped serving or the rig is still dirty"
                                             );
-                                            match restart_to_rest(spec, &cfg.relaunch_launcher, &cfg.relaunch_commands) {
+                                            match restart_to_rest_with_companions(
+                                                spec,
+                                                &cfg.relaunch_companions,
+                                                &cfg.relaunch_launcher,
+                                                &cfg.relaunch_commands,
+                                            ) {
                                                 Ok(()) => stream_window(cfg.gateway_addr, &p.path, &p.body, &p.headers, p.dialect, ceiling)
                                                     .map(|w3| {
                                                         let passed3 = streams_gate_passes(&w3);
@@ -3611,7 +3659,12 @@ pub fn run_grid_cells(
             if let (Served::Untestable(ref why), Some(spec)) = (&served, cfg.relaunch.as_ref()) {
                 if why.contains(NO_CONNECTION_PREFIX) {
                     eprintln!("[cell {done}/{total}] {id}: {why} - restarting the gateway before writing off the rest of the grid");
-                    match restart_to_rest(spec, &cfg.relaunch_launcher, &cfg.relaunch_commands) {
+                    match restart_to_rest_with_companions(
+                        spec,
+                        &cfg.relaunch_companions,
+                        &cfg.relaunch_launcher,
+                        &cfg.relaunch_commands,
+                    ) {
                         Ok(()) => {
                             served = probe_cell(cfg, &id, healthy);
                             eprintln!(
@@ -3772,6 +3825,7 @@ pub(crate) fn test_fixture(gw: SocketAddr, mock: SocketAddr) -> RunConfig {
         runtime: crate::manifest::Runtime::Native {
             proc_match: "test-fixture".into(),
         },
+        companion_runtimes: Vec::new(),
         declared_path: String::new(),
         cell_paths: Default::default(),
         matrix: Vec::new(),
@@ -3780,6 +3834,7 @@ pub(crate) fn test_fixture(gw: SocketAddr, mock: SocketAddr) -> RunConfig {
         untestable_cells: Vec::new(),
         untestable_note: String::new(),
         relaunch: None,
+        relaunch_companions: Vec::new(),
         relaunch_commands: Vec::new(),
         relaunch_launcher: Default::default(),
     }

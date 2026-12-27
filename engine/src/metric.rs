@@ -663,19 +663,15 @@ impl Metric for Memory {
     }
 
     fn measure(&self, ctx: &CellCtx<'_>) -> Measured {
-        // The tree to measure comes from the ONE declared identity, the same one the launcher's
-        // --name and the stop path use.
-        let mut pid = match crate::rss::root_pid(&ctx.cfg.runtime).copied() {
-            Some(p) => p,
-            None => {
+        // The tree(s) to measure come from the ONE declared identity (plus any declared companion
+        // containers), the same ones the launcher's --name and the stop path use.
+        let mut pids = match crate::rss::root_pids(&ctx.cfg.runtime, &ctx.cfg.companion_runtimes) {
+            Measurement::Measured(ps) => ps,
+            Measurement::Absent { reason, detail } => {
                 // No process to measure. Every field carries the SAME reason: one cause, one
                 // explanation, rather than three independently-worded absences for one fact.
-                let why = crate::rss::root_pid(&ctx.cfg.runtime);
-                let reason = why.reason().cloned().unwrap_or(Absent::NotMeasured);
-                let detail = why
-                    .detail()
-                    .unwrap_or("the gateway's process tree could not be found")
-                    .to_string();
+                let detail = detail
+                    .unwrap_or_else(|| "the gateway's process tree could not be found".to_string());
                 let fields: Filled = self
                     .fields()
                     .iter()
@@ -716,15 +712,16 @@ impl Metric for Memory {
                  post-load RSS under another name"
                     .to_string(),
             ),
-            Some(spec) => match crate::run::restart_to_rest(
+            Some(spec) => match crate::run::restart_to_rest_with_companions(
                 spec,
+                &ctx.cfg.relaunch_companions,
                 &ctx.cfg.relaunch_launcher,
                 &ctx.cfg.relaunch_commands,
             ) {
                 // A FAILED RESTART ABORTS THE WHOLE GROUP, not just the idle reading. The old
                 // behaviour marked idle absent and fell through to the sampler and the load
                 // window - against a gateway in an unknown state (possibly relaunched but with
-                // its post-boot configuration half-replayed), with `pid` still pointing at the
+                // its post-boot configuration half-replayed), with `pids` still pointing at the
                 // pre-restart tree. Every number that window produced would be the rig's own
                 // failure wearing the gateway's name. HarnessError, because that is what it is.
                 Err(e) => {
@@ -746,69 +743,70 @@ impl Metric for Memory {
                         .collect();
                     return f.into();
                 }
-                // Re-resolve the pid: a restart gives the tree a NEW root, and reading the old one
-                // would measure a process that no longer exists.
+                // Re-resolve the pids: a restart gives the trees NEW roots, and reading the old
+                // ones would measure processes that no longer exist.
                 //
                 // A RESTART THAT LOSES THE TREE ABORTS THE GROUP TOO, exactly like a failed restart:
                 // carrying on ran the load window, the sampler and the high-water mark against the
                 // PRE-restart pid - a process that no longer exists, or a recycled pid that is not
                 // the gateway at all - and published those readings as this gateway's memory.
-                Ok(()) => match crate::rss::root_pid(&ctx.cfg.runtime) {
-                    Measurement::Absent { reason, detail } => {
-                        let detail = format!(
-                            "the gateway restarted but its process tree could not be found \
+                Ok(()) => {
+                    match crate::rss::root_pids(&ctx.cfg.runtime, &ctx.cfg.companion_runtimes) {
+                        Measurement::Absent { reason, detail } => {
+                            let detail = format!(
+                                "the gateway restarted but its process tree could not be found \
                              afterwards, so the memory window did not run: {}",
-                            detail
-                                .as_deref()
-                                .unwrap_or("no process matched its declared identity")
-                        );
-                        let f: Filled = self
-                            .fields()
-                            .iter()
-                            .map(|x| {
-                                (
-                                    *x,
-                                    Measurement::absent_because(reason.clone(), detail.clone()),
-                                )
-                            })
-                            .collect();
-                        return f.into();
-                    }
-                    Measurement::Measured(fresh) => {
-                        pid = fresh;
-                        // WATCH IT DO NOTHING, FOR AS LONG AS THE RECOVERY WINDOW WATCHES IT REST.
-                        //
-                        // This was one instantaneous read. A process still settling read low, which
-                        // overstated every growth figure derived from idle, and a gateway that leaks
-                        // with no load at all was invisible because one sample has nothing to
-                        // compare against. The window is sampled at the same interval as the load
-                        // window, so `idle_series` is the same shape of evidence as `rss_series`.
-                        let idle_start = std::time::Instant::now();
-                        while idle_start.elapsed().as_secs() < MEMORY_IDLE_S {
-                            if let Some(v) = crate::rss::rss_tree_mib(fresh).copied() {
-                                idle_series.push(crate::stats::Sample {
-                                    t_s: idle_start.elapsed().as_secs_f64(),
-                                    mib: v,
-                                });
+                                detail
+                                    .as_deref()
+                                    .unwrap_or("no process matched its declared identity")
+                            );
+                            let f: Filled = self
+                                .fields()
+                                .iter()
+                                .map(|x| {
+                                    (
+                                        *x,
+                                        Measurement::absent_because(reason.clone(), detail.clone()),
+                                    )
+                                })
+                                .collect();
+                            return f.into();
+                        }
+                        Measurement::Measured(fresh) => {
+                            pids = fresh;
+                            // WATCH IT DO NOTHING, FOR AS LONG AS THE RECOVERY WINDOW WATCHES IT REST.
+                            //
+                            // This was one instantaneous read. A process still settling read low, which
+                            // overstated every growth figure derived from idle, and a gateway that leaks
+                            // with no load at all was invisible because one sample has nothing to
+                            // compare against. The window is sampled at the same interval as the load
+                            // window, so `idle_series` is the same shape of evidence as `rss_series`.
+                            let idle_start = std::time::Instant::now();
+                            while idle_start.elapsed().as_secs() < MEMORY_IDLE_S {
+                                if let Some(v) = crate::rss::rss_trees_mib(&pids).copied() {
+                                    idle_series.push(crate::stats::Sample {
+                                        t_s: idle_start.elapsed().as_secs_f64(),
+                                        mib: v,
+                                    });
+                                }
+                                std::thread::sleep(MEMORY_SAMPLE_INTERVAL);
                             }
-                            std::thread::sleep(MEMORY_SAMPLE_INTERVAL);
-                        }
-                        // The MEDIAN of the window, not its first or last reading: the same
-                        // discipline `steady_state` uses, so one allocator spike cannot set the
-                        // baseline every other memory figure is measured against.
-                        let vals: Vec<f64> = idle_series.iter().map(|s| s.mib).collect();
-                        if vals.is_empty() {
-                            Measurement::absent_because(
-                                Absent::NotMeasured,
-                                format!(
-                                    "the {MEMORY_IDLE_S}s idle window produced no readable sample of the process tree"
-                                ),
-                            )
-                        } else {
-                            crate::stats::median(&vals)
+                            // The MEDIAN of the window, not its first or last reading: the same
+                            // discipline `steady_state` uses, so one allocator spike cannot set the
+                            // baseline every other memory figure is measured against.
+                            let vals: Vec<f64> = idle_series.iter().map(|s| s.mib).collect();
+                            if vals.is_empty() {
+                                let msg = format!(
+                                    "the {MEMORY_IDLE_S}s idle window produced no readable sample \
+                                     of the process tree"
+                                );
+                                Measurement::absent_because(Absent::NotMeasured, msg)
+                            } else {
+                                crate::stats::median(&vals)
+                            }
                         }
                     }
-                },
+                }
             },
         };
 
@@ -830,9 +828,10 @@ impl Metric for Memory {
             let peak_seen = std::sync::Arc::clone(&peak_seen);
             let series = std::sync::Arc::clone(&series);
             let started = sampler_started;
+            let sample_pids = pids.clone();
             std::thread::spawn(move || {
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                    if let Some(v) = crate::rss::rss_tree_mib(pid).copied() {
+                    if let Some(v) = crate::rss::rss_trees_mib(&sample_pids).copied() {
                         if let Ok(mut p) = peak_seen.lock() {
                             *p = p.max(v);
                         }
@@ -970,7 +969,7 @@ impl Metric for Memory {
         // The kernel's high-water mark is read BEFORE the recovery window, while it still describes
         // the loaded process. It survives the load ending, but reading it here keeps it beside the
         // peak it belongs to.
-        let hwm = crate::rss::hwm_tree_mib(pid);
+        let hwm = crate::rss::hwm_trees_mib(&pids);
         // Where the recovery window starts on the series' clock: `recovered` may only be read from
         // samples taken after this point, never from the load phase.
         let recovery_from_s = sampler_started.elapsed().as_secs_f64();
@@ -1029,12 +1028,16 @@ impl Metric for Memory {
             // claims, so it is an absence.
             (None, _) => Measurement::absent_because(
                 Absent::NotMeasured,
-                "the load window did not run, so no memory reading was taken under load".to_string(),
+                "the load window did not run, so no memory reading was taken under load"
+                    .to_string(),
             ),
             (Some(_), Some(v)) if v.is_finite() => Measurement::Measured(v),
             (Some(_), _) => Measurement::absent_because(
                 Absent::NotMeasured,
-                format!("the load window ran but no /proc reading of the tree rooted at pid {pid} succeeded"),
+                format!(
+                    "the load window ran but no /proc reading of the trees rooted at {pids:?} \
+                     succeeded"
+                ),
             ),
         };
 
