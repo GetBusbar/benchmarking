@@ -2842,8 +2842,10 @@ function encodeUrl(st) {
     if (mem && mem !== defaultMode("memory")) p.set("mem", mem);
     if (mode === "same" || mem === "same") {
       // Memory's Same default is the widest-coverage dialect, derived from the run rather than named, so
-      // the pristine memory URL stays clean when the dialect IS that default.
-      const isDefault = st.view === "memory" && st.sameDialect === widestDialect(st.data);
+      // the pristine memory and charts URLs stay clean when the dialect IS that default.
+      const widest = widestDialect(st.data);
+      const isDefault = (st.view === "memory" || (st.view === "charts" && mode === "peak"))
+        && (widest ? st.sameDialect === widest : !st.sameDialectPinned && st.sameDialect === "openai");
       if (!isDefault) p.set("d", st.sameDialect);
     } else if (mode === "custom" || mem === "custom") { p.set("in", st.xlateIn); p.set("out", st.xlateOut); }
   }

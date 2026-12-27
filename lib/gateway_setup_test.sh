@@ -44,7 +44,7 @@ chmod +x "$TMP/bin/"*
 reset() { rm -f "$TMP"/tries.* "$TMP/dead" "$TMP/deadurl" "$TMP/setup-link" "$TMP/flaky" /tmp/oa-auth-check; }
 
 # ── one-api: the channel verification line of its `commands` file ─────────────────────────────────
-line="$(grep '^for m in ' "$ROOT/gateways/one-api/commands")"
+line="$(grep '^for m in ' "$ROOT/gateways/archived/one-api/commands")"
 oneapi() { PATH="$TMP/bin:$PATH" /bin/sh -c "$line" > "$TMP/out" 2>&1; RC=$?; }
 reset; oneapi
 check "one-api: every channel answering is accepted" "$RC" 0

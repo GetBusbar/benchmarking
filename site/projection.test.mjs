@@ -286,7 +286,8 @@ async function publishedBoard(t, files = null) {
   files ??= readdirSync(join(REPO, "results/snapshots")).filter(f => /^result_(litellm-rust|helicone)_2026-08/.test(f) && !withdrawn[sha256(readFileSync(join(REPO, "results/snapshots", f)))]);
   for (const f of files) {
     const key = f.split("_")[1];
-    cpSync(join(REPO, "gateways", key), join(root, "gateways", key), { recursive: true });
+    const gwDir = existsSync(join(REPO, "gateways", key)) ? join(REPO, "gateways", key) : join(REPO, "gateways/archived", key);
+    cpSync(gwDir, join(root, "gateways", key), { recursive: true });
     cpSync(join(REPO, "results/snapshots", f), join(root, "results/snapshots", f));
   }
   const { status, stderr, data } = genData(root);

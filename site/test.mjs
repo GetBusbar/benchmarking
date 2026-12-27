@@ -7429,7 +7429,7 @@ test("charts: a rate that is absent because no rung met the bound draws no bar, 
       assert.deepEqual(rows.map((r) => r.key), ["held"], `${id}: ${reason} is an absence, not a 0 req/s bar`);
     }
     // It is named under the chart instead of vanishing.
-    const { doc, page } = paint({ gateways: [held, unmet] }, "/gateways/performance");
+    const { doc, page } = paint({ gateways: [held, unmet] }, "/gateways/performance?bound=10");
     page.state.chartMetric = "rps";
     page.showView("charts");
     assert.match(doc.getElementById("chart-note").innerHTML, /Not shown \(no value on the chosen cell\): unmet \(bound not met\)\./);
@@ -7439,10 +7439,10 @@ test("charts: a rate that is absent because no rung met the bound draws no bar, 
 test("charts: when no gateway shown has a value, each is still named with its own reason", () => {
   const cells = (served) => ({ matrix: { upstreams: { openai: { cells: { openai: served } } } } });
   const priced = (g, env) => Object.assign(g.best_cell, { rps_per_dollar: env, cost_per_million_usd: env });
-  const unmet = perfGwAt("unmet", { 10: null, none: 40 }, UNMET);
+  const unmet = perfGwAt("unmet", { 10: null, none: null }, UNMET);
   priced(unmet, seal(null, { absent: { reason: "not_applicable", detail: "undefined at this bound" } }));
-  const old = perfGwAt("old", { 10: null, none: 40 }, { ...UNMET, reason: "below_resolution" });
-  const rig = perfGwAt("rig", { 10: null, none: 40 }, { reason: "rig_limited", detail: RIG_STOP });
+  const old = perfGwAt("old", { 10: null, none: null }, { ...UNMET, reason: "below_resolution" });
+  const rig = perfGwAt("rig", { 10: null, none: null }, { reason: "rig_limited", detail: RIG_STOP });
   for (const g of [unmet, old, rig]) Object.assign(g, cells({ served: true, perf: g.best_cell }));
   const refused = { key: "refused", display: "refused", lang: "Go", ...cells({ served: false, status: "404" }) };
   const bare = { key: "bare", display: "bare", lang: "Go", matrix: null };
@@ -7746,8 +7746,8 @@ test("Back on another tab keeps the Memory tab's Min or Max, and drops a Same or
     assert.deepEqual(back("/gateways/memory?mode=max", address), { peak: 950, mode: "max" }, address);
   assert.deepEqual(back("/gateways/memory?mode=max", "/gateways/performance", null), { peak: 950, mode: "max" }, "straight from the Memory tab");
   for (const memoryUrl of ["/gateways/memory?mode=custom&in=gemini&out=openai", "/gateways/memory?mode=same&d=anthropic"])
-    assert.deepEqual(back(memoryUrl, "/gateways/performance"), { peak: 60, mode: "min" }, memoryUrl);
-  assert.deepEqual(back("/gateways/memory?mode=max", "/gateways/charts"), { peak: 60, mode: "min" }, "a Charts address speaks for itself");
+    assert.deepEqual(back(memoryUrl, "/gateways/performance"), { peak: 60, mode: "same" }, memoryUrl);
+  assert.deepEqual(back("/gateways/memory?mode=max", "/gateways/charts"), { peak: 60, mode: "same" }, "a Charts address speaks for itself");
 });
 
 test("the Peak memory note claims the last choice only when that is the cell it read", () => {
@@ -7777,8 +7777,8 @@ test("Peak memory: windows with no steady-state reading are not reported as no m
     p.page.showView("charts");
     return p.doc.getElementById("chart-note").innerHTML;
   };
-  for (const qs of ["", "?mem=max"])
-    assert.match(note(qs), /unsteady \(no steady-state reading\); bare \(no measured cell\)\./, qs || "Min");
+  for (const qs of ["?mem=min", "?mem=max"])
+    assert.match(note(qs), /unsteady \(no steady-state reading\); bare \(no measured cell\)\./, qs);
   assert.match(note("?mode=same&d=gemini"), /read, unsteady, bare \(no measured cell\)\./, "a named cell it does not have is no measured cell");
 });
 
