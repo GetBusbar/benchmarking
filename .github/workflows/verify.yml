@@ -76,3 +76,4 @@ jobs:
       - run: PYTHONPATH=lib python3 lib/bench_cloud_test.py
       - run: PYTHONPATH=lib python3 lib/ci_parallel_test.py
       - run: PYTHONPATH=lib python3 lib/qualification_baseline_test.py
+      - run: PYTHONPATH=lib python3 lib/verify_rig_test.py

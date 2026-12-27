@@ -23,4 +23,15 @@ class BaselineTests(unittest.TestCase):
             (root / 'results' / 'calibrations' / '2026-12-22-eng1-arm64.json').write_text(json.dumps({**base, 'observations': [{'rps': 105000, 'fail': 0}]}))
             picked = calibration_file(root, rig, 'eng1', 'arm64', 'm7g.4xlarge')
             self.assertEqual(picked.name, '2026-12-22-eng1-arm64.json')
+    def test_x86_and_m7a_calibration_file_lookup(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'results' / 'calibrations').mkdir(parents=True)
+            rig = root / 'rig'; rig.mkdir()
+            (rig / 'mock-x86').write_bytes(b'mx'); (rig / 'otb-x86').write_bytes(b'ox')
+            msha = hashlib.sha256(b'mx').hexdigest(); osha = hashlib.sha256(b'ox').hexdigest()
+            base = {'engine_commit': 'eng1', 'mock_sha256': msha, 'load_generator_sha256': osha, 'instance_type': 'm7a.4xlarge'}
+            (root / 'results' / 'calibrations' / '2026-12-26-eng1-m7a.json').write_text(json.dumps({**base, 'observations': [{'rps': 410000, 'fail': 0}]}))
+            picked = calibration_file(root, rig, 'eng1', 'x86', 'm7a.4xlarge')
+            self.assertEqual(picked.name, '2026-12-26-eng1-m7a.json')
 if __name__=='__main__':unittest.main()
