@@ -1028,7 +1028,8 @@ impl Metric for Memory {
             // claims, so it is an absence.
             (None, _) => Measurement::absent_because(
                 Absent::NotMeasured,
-                "the load window did not run, so no memory reading was taken under load".to_string(),
+                "the load window did not run, so no memory reading was taken under load"
+                    .to_string(),
             ),
             (Some(_), Some(v)) if v.is_finite() => Measurement::Measured(v),
             (Some(_), _) => Measurement::absent_because(
