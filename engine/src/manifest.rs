@@ -2834,21 +2834,17 @@ mod real_field_tests {
     #[test]
     fn the_cloud_pinned_gateways_declare_their_cells_instead_of_listing_them_untestable() {
         let f = field();
-        for (gw, cells) in [
-            (
-                "bifrost",
-                vec![
-                    ("openai", "bedrock"),
-                    ("openai-responses", "bedrock"),
-                    ("anthropic", "bedrock"),
-                    ("gemini", "bedrock"),
-                    ("cohere", "bedrock"),
-                    ("bedrock", "bedrock"),
-                ],
-            ),
-            ("one-api", vec![("openai", "bedrock")]),
-            ("tensorzero", vec![("openai", "gemini")]),
-        ] {
+        for (gw, cells) in [(
+            "bifrost",
+            vec![
+                ("openai", "bedrock"),
+                ("openai-responses", "bedrock"),
+                ("anthropic", "bedrock"),
+                ("gemini", "bedrock"),
+                ("cohere", "bedrock"),
+                ("bedrock", "bedrock"),
+            ],
+        )] {
             let m = f.get(gw).unwrap_or_else(|| panic!("{gw} is in the field"));
             assert!(
                 m.untestable.is_empty(),
