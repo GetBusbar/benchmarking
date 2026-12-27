@@ -46,10 +46,12 @@ export const stateLabel = state => { const t = String(state ?? "").replaceAll("_
 const grouped = new Intl.NumberFormat("en-US");
 export function formatNumber(v) {
   if (typeof v !== "number" || !Number.isFinite(v)) return String(v ?? "");
+  if (v === 0) return "0";
   if (Number.isInteger(v)) return grouped.format(v);
   const a = Math.abs(v);
   if (a < 0.001) return v.toPrecision(3);
-  return new Intl.NumberFormat("en-US", { maximumFractionDigits: a >= 100 ? 1 : a >= 1 ? 2 : 3 }).format(v);
+  const s = new Intl.NumberFormat("en-US", { maximumFractionDigits: a >= 100 ? 1 : a >= 1 ? 2 : 3 }).format(v);
+  return s === "-0" ? "0" : s;
 }
 // A number keeps its exact recorded form on hover and in the Markdown twin.
 export const numberHtml = (v, raw = v) => {
