@@ -171,22 +171,21 @@ pub fn path_for(cfg: &RunConfig, ingress: Dialect, egress: &str) -> String {
 ///
 /// Ledger RIG-12's remainder. This used to concatenate all three sources unfiltered, and nothing
 /// stopped a manifest declaring a name the dialect already sends - `gateways/litellm-rust` declares
-/// `Authorization: Bearer {GW_AUTH}`, which collides with the bearer header the openai,
-/// openai-responses, cohere and bedrock ingress dialects each send. Two `authorization` headers left
-/// on one request, and HTTP does not define which a server honours: first, last, or comma-joined and
-/// rejected, by implementation. Nothing errors, the gateway authenticates as SOMEBODY, and a clean
-/// number is published for a request whose credential and therefore whose tenant and route we cannot
-/// state. A wrong measurement that looks entirely right.
+/// `x-api-key: {GW_AUTH}` and `anthropic-version` for every dialect, and the anthropic one sends both
+/// itself. Two credential headers of one name left on one request, and HTTP does not define which a
+/// server honours: first, last, or comma-joined and rejected, by implementation. Nothing errors, the
+/// gateway authenticates as SOMEBODY, and a clean number is published for a request whose credential
+/// and therefore whose tenant and route we cannot state. A wrong measurement that looks entirely right.
 ///
 /// The dialect's wins because the credential is the HARNESS's to assert: `cfg.auth` is the token
 /// this run holds (one gateway mints it at launch), and the shape is what a real client of that
 /// dialect sends. A manifest able to override it could have a gateway measured under an identity the
-/// harness cannot name. Disclosed rather than silent: `Manifest::rig_owned_headers_declared` reports
-/// the collision through `otb validate`, naming the file and the header.
+/// harness cannot name. Disclosed rather than silent: `otb run` prints what
+/// `Manifest::rig_owned_headers_declared` finds, naming the header.
 ///
 /// Dropping, not refusing at load, because the one manifest that trips this is a first-party file
 /// and refusing would stop the whole benchmark rather than measure it unambiguously. The comparison
-/// is exact today - that manifest's value is byte-identical to the header it duplicates - so this
+/// is exact today - that manifest's values are byte-identical to the headers they duplicate - so this
 /// changes what goes on the wire only in the case that was undefined anyway.
 pub(crate) fn headers_for(
     cfg: &RunConfig,
@@ -680,13 +679,13 @@ fn sweep_sample(
     }
     // A WINDOW THE RIG RAN AND THE GATEWAY ANSWERED NOTHING IN IS A FAILED RUNG, not an interruption.
     //
-    // The generator only counts a SUCCESS that finishes inside the window (a failure counts whenever
-    // it was sent in it), so a gateway whose requests all succeed but take longer than the window
-    // (plano near c=512: p99 5.9 s at c=256 against a 6 s window) reports ok=0 fail=0. Nothing on the
-    // rig went wrong - the child ran, nothing refused - so this is the turnover the climb is looking
-    // for. It ends the climb normally, the frontier keeps every rung below it, and this rung becomes
-    // the boundary evidence. No percentile: nothing completed, and a 0 us tail would be the best on
-    // the board.
+    // The rate only counts a SUCCESS that finishes inside the window (a failure counts whenever it
+    // was sent in it, a late success only in `GenStats::late_ok`), so a gateway whose requests all
+    // succeed but take longer than the window (plano near c=512: p99 5.9 s at c=256 against a 6 s
+    // window) reports ok=0 fail=0. Nothing on the rig went wrong - the child ran, nothing refused - so
+    // this is the turnover the climb is looking for. It ends the climb normally, the frontier keeps
+    // every rung below it, and this rung becomes the boundary evidence. No percentile: nothing
+    // completed inside the window, and a 0 us tail would be the best on the board.
     if stats.ok == 0 && stats.fail == 0 {
         eprintln!(
             "loadgen: the window at c={concurrency} completed no request in {:.3}s; recorded as a \
@@ -1075,7 +1074,20 @@ pub fn restart_to_rest_with_companions(
     commands: &[String],
 ) -> Result<(), String> {
     let mut runner = crate::launch::RealCompanionRunner;
-    restart_stack(spec, companions, &mut runner, launcher, commands)
+    restart_stack(spec, companions, &mut runner, launcher, commands).map_err(|why| {
+        eprintln!("restart: {why}");
+        published_restart_error(&why)
+    })
+}
+
+/// A failed restart as the artifact carries it: the stage and the start of the evidence. The whole text
+/// can hold sixty lines of the gateway's log, and every cell left in the grid repeats this one.
+fn published_restart_error(why: &str) -> String {
+    let kept = crate::cell::Evidence::snippet_within(why, 600);
+    if kept.len() == why.trim().len() {
+        return kept;
+    }
+    format!("{kept} [cut here; the run log has the rest]")
 }
 
 /// The restart itself, over the companion runner, so its ordering can be tested without Docker.
@@ -1151,10 +1163,10 @@ pub fn load_window(
 /// The same window, plus WHAT THE GATEWAY SPENT SERVING IT.
 ///
 /// The counters are read from the gateway's process tree immediately before and after the window, so
-/// the difference covers this window and nothing else. That ordering is the whole design: an absolute
-/// `utime` carries the process's startup, its config parse and every earlier window, and charging
-/// those to this window's requests would make CELL ORDER look like a gateway property - the first
-/// cell measured would always look the most expensive.
+/// the difference covers this window and its drain and nothing else. That ordering is the whole
+/// design: an absolute `utime` carries the process's startup, its config parse and every earlier
+/// window, and charging those to this window's requests would make CELL ORDER look like a gateway
+/// property - the first cell measured would always look the most expensive.
 ///
 /// The cost is `Absent`, never zero, whenever it cannot be taken, and carries why: the pid may not
 /// resolve (the gateway is not up, or our own lookup failed), `/proc` may not exist (a non-Linux
@@ -1165,6 +1177,8 @@ pub fn load_window(
 /// SAMPLING IS NOT FREE AND IS DELIBERATELY OUTSIDE THE WINDOW. Both reads walk `/proc` once, which
 /// is the same scan the RSS sampler already performs on a timer; doing them before and after rather
 /// than during means the observation cost cannot land inside the interval being measured.
+///
+/// The last value is the seconds between the two reads: the span the cost and the utilisation cover.
 pub fn load_window_costed(
     cfg: &RunConfig,
     path: &str,
@@ -1175,6 +1189,7 @@ pub fn load_window_costed(
     Option<GenStats>,
     crate::procsample::WindowCost,
     crate::measurement::Measurement<f64>,
+    f64,
 ) {
     // The pinned-core utilisation is read from the SAME declaration taskset was given. An empty
     // spec (the `smoke` path, which drives a gateway this process never pinned) yields no cores and
@@ -1207,12 +1222,26 @@ pub fn load_window_costed(
             "the gateway's root pid did not resolve after the window",
         ),
     };
-    let elapsed_s = started.elapsed().as_secs_f64();
-    // Requests come from the window's OWN completed count, never from its published rate: the rate is
-    // already a derived figure, and deriving cost from a derivation makes one number's error the
-    // other's too.
-    let requests = stats.as_ref().map(|s| s.ok).unwrap_or(0);
-    let cost = crate::procsample::cost(&before, &after, requests, cfg.sweep_duration_s as f64);
+    let span_s = started.elapsed().as_secs_f64();
+    let (cost, util) = charge_window(stats.as_ref(), &before, &after, span_s, cores.len());
+    (stats, cost, util, span_s)
+}
+
+/// What the counters read either side of a window say it cost: per request, and as a share of the
+/// `cores` the gateway was pinned to over the `span_s` between the two reads.
+pub(crate) fn charge_window(
+    stats: Option<&GenStats>,
+    before: &Measurement<crate::procsample::Counters>,
+    after: &Measurement<crate::procsample::Counters>,
+    span_s: f64,
+    cores: usize,
+) -> (crate::procsample::WindowCost, Measurement<f64>) {
+    // Requests come from the window's OWN counts, never from its published rate: the rate is already
+    // a derived figure, and deriving cost from a derivation makes one number's error the other's too.
+    // EVERY REQUEST ANSWERED, the drain's included: the child is not done until each one is, so the
+    // second counter read has their CPU in it. Dividing by `ok` alone charged that CPU to the others.
+    let requests = stats.map_or(0, GenStats::answered);
+    let cost = crate::procsample::cost(before, after, requests, span_s);
     // UTILISATION IS DERIVED FROM THE GATEWAY OWN CPU, NOT FROM /proc/stat. It was the other way
     // round for exactly one field run, and tensorzero proved it wrong.
     //
@@ -1227,9 +1256,9 @@ pub fn load_window_costed(
     // cross-check and only the bursty one failed. The error is therefore not uniform and cannot be
     // corrected for - it is worst exactly where "is this gateway CPU-bound?" is most interesting.
     //
-    // Wall time is MEASURED (above, around the two samples) rather than taken from
-    // `sweep_duration_s`, which is the CONFIGURED length and not what elapsed.
-    let util = match (cores.is_empty(), cost.cpu_us.copied()) {
+    // Wall time is MEASURED (around the two samples) rather than taken from `sweep_duration_s`, which
+    // is the CONFIGURED length and not what elapsed.
+    let util = match (cores == 0, cost.cpu_us.copied()) {
         (true, _) => crate::measurement::Measurement::absent_because(
             crate::measurement::Absent::NotMeasured,
             "this run declares no gateway core pinning, so there is no core set whose utilisation could be attributed to the gateway",
@@ -1238,15 +1267,15 @@ pub fn load_window_costed(
             &cost.cpu_us,
             "the gateway CPU for this window is absent, so its share of the pinned cores cannot be derived",
         ),
-        (false, Some(cpu_us)) if elapsed_s > 0.0 => crate::measurement::Measurement::Measured(
-            (cpu_us / 1_000_000.0) / (elapsed_s * cores.len() as f64),
+        (false, Some(cpu_us)) if span_s > 0.0 => crate::measurement::Measurement::Measured(
+            (cpu_us / 1_000_000.0) / (span_s * cores as f64),
         ),
         (false, Some(_)) => crate::measurement::Measurement::absent_because(
             crate::measurement::Absent::NotMeasured,
             "the window reported no elapsed time, so utilisation cannot be divided out",
         ),
     };
-    (stats, cost, util)
+    (cost, util)
 }
 
 /// An absence caused by another one: `what` could not be had, for the source's own reason and detail.
@@ -1401,9 +1430,11 @@ fn gen_stats_from_child(u: crate::loadgen::UgenStats) -> GenStats {
     // A WINDOW THAT COMPLETED NOTHING HAS NO PERCENTILE. The child computes p50/p99 over its
     // successes only and prints 0 for an empty set, so passing that through published a collapsed
     // rung (every request failed) as `p99_us: 0` - an absence dressed as the best tail on the board.
+    // Answers that all came after the close (`late_ok`) leave it without one too: it has no rate.
     let percentile = |v: i64| (u.ok > 0).then_some(v.max(0) as u64);
     GenStats {
         ok: u.ok.max(0) as u64,
+        late_ok: u.late_ok.max(0) as u64,
         fail: u.fail.max(0) as u64,
         // The child truncates at or above 1/s, so its true rate lies in [rps, rps + 1). Dividing by
         // the bare integer can land one ulp below it, and `GenStats::rps` then truncates away a whole
@@ -2008,8 +2039,8 @@ pub fn mock_stream_chunks() -> u32 {
     std::env::var("MOCK_STREAM_CHUNKS")
         .ok()
         .and_then(|v| v.trim().parse::<u32>().ok())
-        // Same reason `stream_pacing_interval_ms` rejects 0: the mock floors this at 1 (`chunks.max(1)`),
-        // so a 0 here would describe a stream neither side produces.
+        // A stream of no deltas is nothing to judge a delivery by, so 0 reads as unset here. The mock
+        // does accept it, and then sends none.
         .filter(|v| *v > 0)
         .unwrap_or(64)
 }
@@ -2090,9 +2121,8 @@ fn pacing_interval_from(raw: Option<&str>) -> u64 {
     raw.and_then(|v| v.trim().parse().ok())
         // A PACE OF ZERO IS NOT A PACE. A parsed 0 drove `stall_bound_us()` to 0, which makes EVERY
         // inter-frame gap - including a gap of nothing - count as a stall, so both stream metrics fail
-        // on every rung of every cell and the board reads it as the gateway going quiet. The mock
-        // refuses 0 too (`chunks.max(1)` and a sleep it never takes), so the two sides would not even
-        // agree about what zero meant. Rejected in favour of the default, which is what an unset
+        // on every rung of every cell and the board reads it as the gateway going quiet. The mock does
+        // accept 0, and then sends without pausing. Read as the default here, which is what an unset
         // variable already gets.
         .filter(|v| *v > 0)
         .unwrap_or(20)
@@ -2683,12 +2713,8 @@ pub fn stream_window(
                 // A PANICKED LANE IS A HARNESS FAULT, not a gateway failure, and it is also not a
                 // stream: it is counted in neither column, because attributing our own defect to the
                 // gateway's error rate is the exact inversion this engine refuses everywhere else.
-                //
-                // COUNTED, THOUGH. Dropping it silently is what made a four-hour run undiagnosable: a
-                // lane that panicked left no number, no message, and no trace anywhere in the artifact
-                // or the log, so the only visible symptom was a metric that took 0.0s and published an
-                // absence. "Not the gateway's fault" is a reason to keep it out of the gateway's error
-                // rate, never a reason to lose it.
+                // Counted apart, so it is named rather than lost. Only a debug build gets here: the
+                // release profile aborts the whole process on a panic.
                 match l.await {
                     Ok(o) => out.push(o),
                     Err(_) => panicked += 1,
@@ -5224,6 +5250,7 @@ while True:
             p50_us: p50,
             p99_us: p99,
             ok,
+            late_ok: 0,
             rig_refused: 0,
             budget_exceeded: 0,
             spawn_failed: false,
@@ -5243,6 +5270,37 @@ while True:
         assert_eq!(served.p99_us, Some(9_000));
     }
 
+    // Answers that all came after the close are still an empty window: no rate, so no tail to put
+    // beside one, and a failed rung for the climb.
+    #[test]
+    fn a_child_window_answered_only_after_it_closed_is_a_failed_rung_without_a_tail() {
+        let late = gen_stats_from_child(crate::loadgen::UgenStats {
+            rps: 0.0,
+            fail: 0,
+            p50_us: 6_900_000,
+            p99_us: 7_100_000,
+            ok: 0,
+            late_ok: 512,
+            rig_refused: 0,
+            budget_exceeded: 0,
+            spawn_failed: false,
+            failure_samples: Vec::new(),
+        });
+        assert_eq!((late.ok, late.late_ok, late.p99_us), (0, 512, None));
+        let s = sweep_sample(512, Some(late), Duration::from_secs(6))
+            .expect("the rig ran this window, so it is an observation");
+        assert!(!s.passed);
+        assert_eq!(s.value, 0.0);
+        assert_eq!(
+            s.reading,
+            Some(crate::search::Reading {
+                p99_us: None,
+                ok: 0,
+                fail: 0
+            })
+        );
+    }
+
     // THE CHILD'S RATE SURVIVES THE TRIP TO THE PARENT EXACTLY. The parent rebuilds a clock from the
     // child's truncated rate and truncates again, and dividing by the bare integer landed one ulp low
     // often enough to publish 31231 for a window the child reported as 31232.
@@ -5255,6 +5313,7 @@ while True:
                 p50_us: 1,
                 p99_us: 1,
                 ok,
+                late_ok: 0,
                 rig_refused: 0,
                 budget_exceeded: 0,
                 spawn_failed: false,
@@ -5604,6 +5663,27 @@ while True:
                 "stop:db"
             ]
         );
+    }
+
+    // Every cell left after a failed restart repeats its reason, so the reason is bounded: it names the
+    // stage and starts the evidence, and the run log has the whole of it.
+    #[test]
+    fn a_failed_restarts_published_reason_is_bounded_and_names_the_stage() {
+        let mut spec =
+            unlaunchable_spec(&format!("otb-test-restart-reason-{}", std::process::id()));
+        spec.pre_launch = Some(crate::launch::PreLaunchStep {
+            command: format!("/nonexistent-otb-step-{}", "x".repeat(5_000)),
+            args: vec![],
+            timeout: Duration::from_secs(1),
+        });
+        let err = restart_to_rest(&spec, &Default::default(), &[])
+            .expect_err("a step that does not exist fails the restart");
+        assert!(err.starts_with("it did not come back up: "), "{err}");
+        assert!(err.len() < 700, "{} bytes", err.len());
+        assert!(err.ends_with("the run log has the rest]"), "{err}");
+
+        let short = "stopping it failed: the port is still held";
+        assert_eq!(published_restart_error(short), short);
     }
 
     // THE UNVOUCHED-PROCESS DEFECT THIS PINS. A mid-grid restart that FAILED used to be one eprintln

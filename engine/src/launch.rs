@@ -632,11 +632,11 @@ fn logged_text(out: &std::process::Output) -> Option<String> {
 /// `native_child` holds the `Child` handle for a native (non-docker) spawn. A docker launch has
 /// nothing to hold here (`docker run -d` is already waited on synchronously in `spawn`, and `stop`
 /// goes through `docker rm -f`); a native gateway IS the child, spawned once and left running for the
-/// whole measurement, and only THIS PROCESS (its real parent) can ever reap it. `stop`'s `pkill -f`
-/// kills it, but a `pkill` from another process cannot collect the exit status: the kernel leaves a
-/// zombie entry until the actual parent calls `wait`. Discarding the `Child` instead of holding it
-/// would leave `stop()`'s `pkill` killing the process without ever reaping it, an unbounded number of
-/// zombies over an eight-hour run with retries on every flaky boot.
+/// whole measurement, and only THIS PROCESS (its real parent) can ever reap it. `stop` signals the
+/// pids it matched, and a signal does not collect the exit status: the kernel leaves a zombie entry
+/// until the actual parent calls `wait`. Discarding the `Child` instead of holding it would leave
+/// `stop()` killing the process without ever reaping it, an unbounded number of zombies over an
+/// eight-hour run with retries on every flaky boot.
 #[derive(Default)]
 pub struct RealLauncher {
     native_child: Option<std::process::Child>,

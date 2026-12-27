@@ -90,8 +90,8 @@ fn empty_perf() -> CellPerf {
         added_latency_p99_us: Measurement::absent(Absent::NotMeasured),
         gateway_c1_p99_us: Measurement::absent(Absent::NotMeasured),
         direct_c1_p99_us: Measurement::absent(Absent::NotMeasured),
-        // The frontier is filled from the metric group's series (see `cell_perf`), not here: this is
-        // the empty shape every field starts absent in.
+        // The frontier is filled from the metric group's series (in `assemble_cell_measurements`), not
+        // here: this is the empty shape every field starts absent in.
         frontier: Vec::new(),
         ..Default::default()
     }
@@ -625,8 +625,11 @@ fn metric_definitions() -> std::collections::BTreeMap<String, String> {
             "WHAT A REQUEST COST, in microseconds of gateway CPU. User plus system time, summed \
              across the gateway's whole PROCESS TREE (a gateway that forks workers keeps its CPU in \
              the children, and a parent-only reading would report a busy gateway as idle), sampled \
-             as the DIFFERENCE across one load window and divided by the requests that window \
-             actually completed. \
+             as the DIFFERENCE across one load window and divided by every request answered for it: \
+             those completed inside it and those still running when it closed, whose CPU is in the same \
+             difference. That count is `cost_window_ok`, and `cost_window_rps` is the same count over \
+             the whole span between the two CPU readings, so `cost_window_rps` x `cpu_us_per_request` / \
+             1e6 / `cost_core_utilisation` is the number of pinned cores. \
              \
              WHY IT EXISTS BESIDE THROUGHPUT. Peak rps is a SATURATION number: once a gateway fills \
              the cores it is pinned to, the ladder stops describing the gateway and starts describing \
@@ -649,7 +652,7 @@ fn metric_definitions() -> std::collections::BTreeMap<String, String> {
              numbers publish with `cost_majflt` non-zero and the cost itself marked a harness fault, so \
              a reader sees why the row looks wrong instead of finding a hole. \
              \
-             `cost_core_utilisation` is the fraction of the PINNED cores busy across that same window. \
+             `cost_core_utilisation` is the fraction of the PINNED cores busy across that same span. \
              It is what makes a peak interpretable: near 1.0 the gateway had filled the cores it was \
              given and its throughput number is a real ceiling; well below it, the limit is somewhere \
              else and the peak means something else. \
@@ -664,23 +667,32 @@ fn metric_definitions() -> std::collections::BTreeMap<String, String> {
     d.insert(
         "perf.frontier".to_string(),
         format!(
-            "THROUGHPUT AT A TAIL LATENCY YOU ACCEPT. For each declared bound, the most requests/sec \
-             this cell carried while 99% of requests finished under that bound AND it failed none it \
-             accepted. Bounds: {} plus one reading with no latency bound at all (failures only). \
+            "THROUGHPUT AT A TAIL LATENCY YOU ACCEPT. For each declared bound, the highest requests/sec \
+             this cell carried at a concurrency whose 99th-percentile latency stayed under that bound and \
+             whose failure count is zero. Bounds: {} plus one reading with no latency bound at all \
+             (failures only). \
+             \
+             HOW A CONCURRENCY IS READ. It is driven for {} windows, and \
+             each concurrency is read as the median of its windows: rps, `p99_us`, completed requests and \
+             failed requests are each their own median over all of them, the windows with failures \
+             included. So the `p99_us` and the `samples` of a reading need not come from one window, and \
+             a minority of the windows behind it may have failed requests. A rig stop can leave two \
+             windows: rps and completed requests are then the lower of the two and `p99_us` and failed \
+             requests the higher, so both must hold. A window left alone stands for itself. \
              \
              ONE MEASUREMENT, READ SIX WAYS: a single concurrency sweep, published as `sweep_max_proxy`, \
              so every reading is re-derivable from the rungs rather than taken on trust. Monotone \
-             non-decreasing across the bounds BY CONSTRUCTION - relaxing a bound only adds rungs to the \
-             set a maximum is taken over - so a reading cannot exceed a looser one. \
+             non-decreasing across the bounds BY CONSTRUCTION - relaxing a bound only adds concurrencies to \
+             the set a maximum is taken over - so a reading cannot exceed a looser one. \
              \
-             ZERO FAILURES, not a tolerance: the load generator counts connections the RIG could not \
-             open separately (`rig_refused`, and those windows are discarded), so a failure reaching a \
-             reading is the gateway losing a request it had accepted. \
+             A WINDOW WITH ONE FAILURE IS A FAILED WINDOW, with no tolerated ratio: the load generator \
+             counts connections the RIG could not open separately (`rig_refused`, and those windows are \
+             discarded), so a failure counted here is the gateway losing a request it had accepted. \
              \
              TERMINATION: the sweep climbs a doubling ladder from the floor and stops at the first \
              concurrency where no window served cleanly, because more concurrency cannot un-fail those \
-             requests. Each reading names `first_disqualified_conc`, the lowest concurrency above it at \
-             which no window qualified - that pair is the proof it is a boundary. A reading taken at the \
+             requests. Each reading names `first_disqualified_conc`, the lowest concurrency above it whose \
+             median does not qualify - that pair is the proof it is a boundary. A reading taken at the \
              highest concurrency the sweep probed sets `lower_bound: true`: nothing above it was tested, \
              so the rate is real but is a floor rather than a ceiling. When higher concurrencies were \
              tested, still met the bound and only carried less, the rate peaked inside the range: \
@@ -688,14 +700,18 @@ fn metric_definitions() -> std::collections::BTreeMap<String, String> {
              A window in which the gateway completed no request at all is a failed rung like any \
              other. Only a RIG stop (a load this host could not run or connections it could not make, or \
              a load generator with no readable result) interrupts the sweep; its frontier is then read \
-             from the windows taken before the stop, every published rate sets `lower_bound: true`, and \
-             each reading without a boundary names the concurrency it stopped at and the cause in its \
-             absences. A bound no rung met publishes `bound_not_met`. \
+             from the windows taken before the stop. Each reading without a boundary below the stop names \
+             the concurrency it stopped at and the cause in its absences, and when any reading does, every \
+             published rate sets `lower_bound: true`. When every reading has its boundary below the stop, \
+             the boundaries stand and the stop marks nothing. A bound no concurrency met publishes \
+             `bound_not_met`. \
              \
-             The `p99_us` on a reading is the tail the winning rung ACTUALLY produced, never the bound - \
-             4ms under a 100ms bound is not the same finding as 99ms - and `samples` is the number of \
-             completed requests it was taken over.",
-            bounds.join(", ")
+             The `p99_us` on a reading is the tail that concurrency ACTUALLY produced, never the bound - \
+             4ms under a 100ms bound is not the same finding as 99ms. It covers every request answered, the \
+             ones still running when a window closed included, while rps and `samples` count only the \
+             requests completed inside the windows.",
+            bounds.join(", "),
+            crate::search::WINDOWS_PER_RUNG,
         ),
     );
     d.insert(
@@ -703,9 +719,10 @@ fn metric_definitions() -> std::collections::BTreeMap<String, String> {
         "WHAT THE GATEWAY ADDS, at concurrency 1. The gateway leg's percentile minus the same request \
          taken straight to the mock, one at a time, in two windows of the same length run back to back: \
          the gateway's, then the mock's. No search and no \
-         threshold: there is nothing to stop early and nothing to decide. A difference at or below what \
-         the rig can resolve publishes `below_resolution` - the best result the comparison can express - \
-         and every surface renders that apart from a never-measured hole."
+         threshold: there is nothing to stop early and nothing to decide. A proxy cannot answer faster \
+         than what it proxies, so a gateway leg that reads below the mock's publishes `below_resolution` \
+         - the best result the comparison can express - and every surface renders that apart from a \
+         never-measured hole. An exact tie is a measured 0."
             .to_string(),
     );
     d.insert(
@@ -716,6 +733,11 @@ fn metric_definitions() -> std::collections::BTreeMap<String, String> {
              {:.1}, i.e. no tolerance - a proxy that drops a frame has dropped a user's token), no \
              inter-frame gap exceeds {}x the mock's own pacing interval, and under {:.1}% of streams \
              error. \
+             \
+             A window opens all its connections in one burst, and frames/sec divides by the whole window, \
+             connection set-up included. A connection the gateway's listen queue drops is retried by the \
+             kernel after a second or more, so at high counts the streams need not all be open at the same \
+             instant. \
              \
              TERMINATION: a bisection looks for the boundary, taking the gate to be monotone in \
              concurrency, and the concurrency it settles on is then measured again. The published figure \
@@ -737,7 +759,9 @@ fn metric_definitions() -> std::collections::BTreeMap<String, String> {
          to the mock. Time-to-first-EVENT rather than first token, deliberately and by the same \
          definition on both legs: a frame budget of one is satisfied by a dialect's opening scaffolding \
          (openai sends a role delta, anthropic a `message_start`), so the quantity is the same on both \
-         sides and the difference still isolates what the gateway added."
+         sides and the difference still isolates what the gateway added. No provider speaks the `ag-ui` and \
+         `ui-message-stream` client protocols, so on those rows the leg taken straight to the mock is its \
+         openai stream, and the figures include producing the client protocol."
             .to_string(),
     );
     // Memory's definition is the `protocol` string on the memory block itself, where it has been since
@@ -759,19 +783,6 @@ fn metric_definitions() -> std::collections::BTreeMap<String, String> {
 const QUALIFY_CONCURRENCY: u32 = 32;
 const QUALIFY_BAND_PCT: f64 = 20.0;
 
-/// Qualify the BOX, before believing anything it measured about a gateway.
-///
-/// The observation is the rig's own throughput straight to the mock, with no gateway in the path, so
-/// it is a property of the machine rather than of whatever is being benchmarked on it. Judged against
-/// the median of the same observation from this box's previous runs.
-///
-/// `Sense::HigherIsBetter` and the one-sided band are `qualify`'s own decision, and its comment
-/// explains why it must stay one-sided: a box cannot randomly get faster, so an improvement means the
-/// BASELINE was the noisy run, and failing on it would terminate healthy boxes and burn the
-/// replacement budget. Only degradation counts.
-///
-/// This takes ONE observation and judges it; `qualify_box_with_retry` decides what a Fail does to
-/// the run.
 /// Parse an optional hard direct c=32 throughput floor (`OTB_QUALIFY_MIN_RPS`).
 ///
 /// Unset or non-positive disables the floor (used by local/CI unit tests on small runners).
@@ -798,6 +809,19 @@ fn apply_qualify_floor(
     outcome
 }
 
+/// Qualify the BOX, before believing anything it measured about a gateway.
+///
+/// The observation is the rig's own throughput straight to the mock, with no gateway in the path, so
+/// it is a property of the machine rather than of whatever is being benchmarked on it. Judged against
+/// the median of the same observation from this box's previous runs.
+///
+/// `Sense::HigherIsBetter` and the one-sided band are `qualify`'s own decision, and its comment
+/// explains why it must stay one-sided: a box cannot randomly get faster, so an improvement means the
+/// BASELINE was the noisy run, and failing on it would terminate healthy boxes and burn the
+/// replacement budget. Only degradation counts.
+///
+/// This takes ONE observation and judges it; `qualify_box_with_retry` decides what a Fail does to
+/// the run.
 fn qualify_box(cfg: &SuiteConfig, history: &[f64]) -> serde_json::Value {
     let direct = RunConfig {
         gateway_addr: cfg.mock_addr,
@@ -1052,10 +1076,10 @@ fn run_suite_qualified(
     // ambiguity it replaced.
     //
     // Here rather than in `Manifest::problems`, which is the "this gateway is misconfigured" gate a
-    // real entrant must pass clean. This is not a setup mistake that breaks a launch: it is a line
-    // to delete from a first-party file, and `gateways/litellm-rust/definition.json` has it today
-    // (`Authorization: Bearer {GW_AUTH}`). Once per gateway, not once per cell, because a note
-    // repeated 36 times is a note nobody reads.
+    // real entrant must pass clean. This is not a setup mistake that breaks a launch: today
+    // `gateways/litellm-rust/definition.json` declares `x-api-key: {GW_AUTH}` and `anthropic-version`
+    // for every dialect, and the anthropic one sends both itself. Once per gateway, not once per cell,
+    // because a note repeated 36 times is a note nobody reads.
     for note in cfg.manifest.rig_owned_headers_declared() {
         eprintln!("[manifest] {}: {note}", cfg.manifest.name);
     }
@@ -1063,7 +1087,14 @@ fn run_suite_qualified(
         gateway_addr,
         mock_addr: cfg.mock_addr,
         model: cfg.manifest.model.clone(),
-        egress_models: cfg.manifest.egress_models.clone(),
+        // Refused like the headers below: an unresolved name would be sent as it is written, and the
+        // whole column published as the gateway's failure.
+        egress_models: cfg
+            .manifest
+            .egress_models_for(&cfg.gw_cores, cfg.mock_addr.port(), &cfg.gw_dir)
+            .map_err(|e| crate::snapshot::SnapshotError::UnresolvableHeader {
+                detail: format!("egress_models: {e}"),
+            })?,
         auth: cfg.manifest.auth.clone(),
         dialects: cfg.dialects.clone(),
         sweep_duration_s: cfg.sweep_duration_s,
@@ -1399,28 +1430,6 @@ fn record_upstream_cell(
     upstream.cells.insert(ingress, cell);
 }
 
-/// A REFUTED RE-VERIFICATION WITHHOLDS THE NUMBERS, IT DOES NOT MERELY ANNOTATE THEM.
-///
-/// `Some(false)` is leg 3 PROVING the request did not reach the mock as this cell's egress dialect
-/// (`reverify.rs`): either the gateway forwarded the ingress bytes verbatim or it emitted some third
-/// dialect. Every perf and stream number on the cell was then taken over that same wrong wire, so
-/// publishing them under `<ingress>-><egress>` states a translation throughput for a translation that
-/// did not happen - the exact false positive the guard exists to prevent, arriving through the
-/// numbers instead of through `served`.
-///
-/// `perf_dropped` was documented as the mechanism for precisely this and no writer ever set it, so a
-/// refutation published the refuted figures untouched with a note beside them. THE EVIDENCE ALL
-/// STAYS: `verdict_note` still names the refutation, `egress_reverified` still reads `false`,
-/// `reverify_note` still says what the mock actually received. What goes is the numbers, and
-/// `perf_dropped` says so in one string a consumer can branch on.
-///
-/// `None` (not checked: a diagonal cell, a mock that was not recording, a mock we could not reach)
-/// and `Some(true)` both leave the blocks alone. Only PROOF of a misroute withholds; suspicion does
-/// not, or every unrecordable run would silently stop publishing.
-///
-/// Pure, and separate from the grid loop, because this is the one branch in the suite that decides
-/// whether a measured number reaches the board at all, and the loop around it cannot be driven to a
-/// refutation from a fixture where one loopback server plays both the gateway and the mock.
 /// Build a cell's perf and stream blocks and apply the refutation withholding to BOTH, as one step.
 ///
 /// Extracted from `run_suite_with` so the composition is drivable. `withhold_if_refuted` had thorough
@@ -1476,6 +1485,28 @@ fn assemble_cell_measurements(
     withhold_if_refuted(&result.reverify, perf, stream, ing, eg)
 }
 
+/// A REFUTED RE-VERIFICATION WITHHOLDS THE NUMBERS, IT DOES NOT MERELY ANNOTATE THEM.
+///
+/// `Some(false)` is leg 3 PROVING the request did not reach the mock as this cell's egress dialect
+/// (`reverify.rs`): either the gateway forwarded the ingress bytes verbatim or it emitted some third
+/// dialect. Every perf and stream number on the cell was then taken over that same wrong wire, so
+/// publishing them under `<ingress>-><egress>` states a translation throughput for a translation that
+/// did not happen - the exact false positive the guard exists to prevent, arriving through the
+/// numbers instead of through `served`.
+///
+/// `perf_dropped` was documented as the mechanism for precisely this and no writer ever set it, so a
+/// refutation published the refuted figures untouched with a note beside them. THE EVIDENCE ALL
+/// STAYS: `verdict_note` still names the refutation, `egress_reverified` still reads `false`,
+/// `reverify_note` still says what the mock actually received. What goes is the numbers, and
+/// `perf_dropped` says so in one string a consumer can branch on.
+///
+/// `None` (not checked: a diagonal cell, a mock that was not recording, a mock we could not reach)
+/// and `Some(true)` both leave the blocks alone. Only PROOF of a misroute withholds; suspicion does
+/// not, or every unrecordable run would silently stop publishing.
+///
+/// Pure, and separate from the grid loop, because this is the one branch in the suite that decides
+/// whether a measured number reaches the board at all, and the loop around it cannot be driven to a
+/// refutation from a fixture where one loopback server plays both the gateway and the mock.
 fn withhold_if_refuted(
     reverify: &crate::reverify::Reverified,
     perf: Option<CellPerf>,
@@ -1560,18 +1591,6 @@ fn withhold_refuted_perf(p: CellPerf, why: &str) -> CellPerf {
     }
 }
 
-/// The streaming half of the same withholding, and it exists because the block used to be DROPPED.
-///
-/// `withhold_if_refuted` set `stream` to `None` while keeping the perf block, which contradicts the
-/// reasoning directly above: a cell with no block at all cannot say WHY it has no numbers, so a
-/// refuted stream read as a cell that was never probed rather than one whose numbers were withheld.
-/// The evidence went with it - `stream_served`, the reason, the prose and the rungs all vanished,
-/// leaving `perf_dropped`'s sentence as the only thing that said otherwise, and that is prose.
-///
-/// Same rule as the perf half, for the same reason: `NotServed` on every measurement (the refutation
-/// is a statement about the GATEWAY - it answered by speaking some other dialect upstream), the
-/// mock's own evidence as the detail so no null is bare, and the sweeps dropped because a rung
-/// measured on a misrouted wire is as much a published number as the ceiling drawn from it.
 /// Every measured field of a refuted cell's memory window, withheld with the reason - same rule and
 /// same wording as `withhold_refuted_perf`, applied to the resource the load window consumed.
 ///
@@ -1605,6 +1624,18 @@ fn withhold_refuted_memory(m: crate::record::CellMemory, why: &str) -> crate::re
     }
 }
 
+/// The streaming half of the same withholding, and it exists because the block used to be DROPPED.
+///
+/// `withhold_if_refuted` set `stream` to `None` while keeping the perf block, which contradicts the
+/// reasoning on `withhold_refuted_perf`: a cell with no block at all cannot say WHY it has no numbers,
+/// so a refuted stream read as a cell that was never probed rather than one whose numbers were
+/// withheld. The evidence went with it - `stream_served`, the reason, the prose and the rungs all
+/// vanished, leaving `perf_dropped`'s sentence as the only thing that said otherwise, and that is prose.
+///
+/// Same rule as the perf half, for the same reason: `NotServed` on every measurement (the refutation
+/// is a statement about the GATEWAY - it answered by speaking some other dialect upstream), the
+/// mock's own evidence as the detail so no null is bare, and the sweeps dropped because a rung
+/// measured on a misrouted wire is as much a published number as the ceiling drawn from it.
 fn withhold_refuted_stream(s: crate::record::CellStream, why: &str) -> crate::record::CellStream {
     let detail = format!(
         "withheld: re-verification proved the request did not reach the mock as this cell's egress \
@@ -1667,7 +1698,6 @@ fn gateway_build(cfg: &SuiteConfig) -> Option<String> {
     }
 }
 
-/// Build the record from what has been measured so far and write it.
 /// THE CONFIG THE GATEWAY ACTUALLY RAN FROM, captured into the same artifact as the numbers.
 ///
 /// `ResultSnapshot.config` existed, was serialized, was read by `gen-data.mjs` as its FIRST choice of
@@ -1731,6 +1761,7 @@ fn built_gateway_provenance(dir: &Path) -> Option<serde_json::Value> {
     Some(serde_json::json!({ "error": why }))
 }
 
+/// Build the record from what has been measured so far and write it.
 fn flush(
     cfg: &SuiteConfig,
     upstreams: &HashMap<String, Upstream>,
@@ -1876,6 +1907,19 @@ mod tests {
         // The two fields a reader needs in order to CHECK a reading rather than trust it.
         assert!(f.contains("lower_bound"), "{f}");
         assert!(f.contains("first_disqualified_conc"), "{f}");
+        // The audit scripts choose the rule they re-derive a snapshot with by this exact phrase.
+        assert!(
+            f.contains("each concurrency is read as the median of its windows"),
+            "{f}"
+        );
+        assert!(
+            f.contains(&format!("{} windows", crate::search::WINDOWS_PER_RUNG)),
+            "{f}"
+        );
+        assert!(
+            !f.contains("no window qualified"),
+            "the boundary is a median that does not qualify: {f}"
+        );
 
         let st = d
             .get("stream.streams_sustained")
@@ -1890,6 +1934,10 @@ mod tests {
                 crate::run::STREAM_MAX_ERROR_RATIO * 100.0
             )),
             "the error bar must come from the constant: {st}"
+        );
+        assert!(
+            st.contains("in one burst"),
+            "how a window opens its connections decides what its rate means: {st}"
         );
 
         // NOTHING may claim a 1 s tail bound anywhere. That number described a gate this engine never
@@ -2135,6 +2183,59 @@ mod tests {
             seen[3],
             "by the LAST cell, the first egress column's checkpoint must certainly be on disk: {seen:?}"
         );
+    }
+
+    /// Records the model each cell is driven with, and measures nothing.
+    struct ModelWatcher(std::sync::Mutex<Vec<String>>);
+
+    impl crate::metric::Metric for ModelWatcher {
+        fn name(&self) -> &'static str {
+            "model_watcher"
+        }
+        fn fields(&self) -> &'static [&'static str] {
+            &[]
+        }
+        fn measure(&self, ctx: &crate::metric::CellCtx<'_>) -> crate::metric::Measured {
+            let model = run::model_for(ctx.cfg, &ctx.id.egress);
+            self.0.lock().expect("watcher lock").push(model);
+            let f: crate::metric::Filled = Vec::new();
+            f.into()
+        }
+    }
+
+    // THE MODEL NAME THAT REACHES A CELL IS THE RESOLVED ONE, and a name nothing supplies stops the
+    // run before it measures anything: sent raw, it is a 400 published as the gateway's.
+    #[test]
+    fn an_egress_model_is_resolved_for_the_run_or_the_run_is_refused() {
+        let dir = tmpdir("egress-model");
+        let gw = serve(200);
+        let mut cfg = cfg_for(&dir, gw);
+        cfg.manifest
+            .constants
+            .insert("X_MODEL".into(), "vendor.model-v1:0".into());
+        cfg.manifest
+            .egress_models
+            .insert("openai".into(), "{X_MODEL}".into());
+        let watcher = ModelWatcher(std::sync::Mutex::new(Vec::new()));
+        run_suite_seeded(&cfg, gw, &[&watcher]).expect("a resolvable model runs");
+        assert_eq!(
+            *watcher.0.lock().expect("watcher lock"),
+            vec!["vendor.model-v1:0".to_string()]
+        );
+
+        cfg.manifest
+            .egress_models
+            .insert("openai".into(), "{NO_SUCH_CONSTANT}".into());
+        let refused = run_suite_seeded(&cfg, gw, &[]);
+        assert!(
+            matches!(
+                refused,
+                Err(SnapshotError::UnresolvableHeader { ref detail })
+                    if detail.contains("egress_models") && detail.contains("NO_SUCH_CONSTANT")
+            ),
+            "{refused:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // A CHECKPOINT PROMOTE-GUARD TRIP MUST NOT ABORT THE WHOLE RUN. The incremental flush after

@@ -224,14 +224,16 @@ pub struct Manifest {
     /// convention, so the value has to be that convention's spelling or the gateway routes somewhere
     /// else. Absent for an egress means `model` - correct for a gateway with one upstream, and for
     /// the openai column whose canonical name usually IS `model`.
+    ///
+    /// Values admit the same placeholders as everything else; read them through `egress_models_for`.
     #[serde(default)]
     pub egress_models: std::collections::BTreeMap<String, String>,
     pub auth: String,
     #[serde(default)]
     pub headers: Vec<String>,
     pub runtime: Runtime,
-    /// Egress dialects the manifest configures. NOT a capability claim: the matrix probes every cell
-    /// regardless and publishes what it observes. This only says which upstreams are wired.
+    /// Egress dialects the manifest configures. NOT a capability claim: `matrix` is, and it decides
+    /// which cells are probed. This only says which upstreams are wired.
     #[serde(default)]
     pub egress: Vec<String>,
     /// THE DECLARED 6x6 CAPABILITY GRID: which (ingress, egress) pairings this gateway is expected
@@ -278,7 +280,7 @@ pub struct Manifest {
     /// actually call, measuring the other route measures work the gateway would not have done.
     ///
     /// Absent for a cell means the gateway's declared `path`, which means the dialect's standard
-    /// path. Twelve of the thirteen entrants set none of these.
+    /// path.
     ///
     /// Whatever is used is RECORDED in the cell it produced, because a number taken on a
     /// provider-pinned route and a number taken on the unified route are different measurements and
@@ -551,7 +553,7 @@ fn is_digest_pinned(image: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LaunchDecl {
-    /// An image, an env block, some mounts and a port. Ten of the thirteen entrants.
+    /// An image, an env block, some mounts and a port. Most entrants.
     Docker {
         image: String,
         /// Environment handed to the container, in declaration order.
@@ -563,7 +565,7 @@ pub enum LaunchDecl {
         #[serde(default)]
         mounts: Vec<MountDecl>,
     },
-    /// Built from source and run directly on the box. Three entrants.
+    /// A process run directly on the box, usually from a binary its `build` script produces.
     Native {
         /// A script in the gateway's own directory that produces the binary, run once before the
         /// first launch and never between egress columns. It installs a toolchain, so it must not be
@@ -962,8 +964,8 @@ impl Manifest {
                 });
             }
         }
-        // The same wire, the same rationale: per-egress headers (headers.json) and per-cell paths
-        // reach the gateway exactly as `headers` do.
+        // The same wire, the same rationale: per-egress headers (headers.json), per-cell paths and
+        // per-egress model names reach the gateway exactly as `headers` do.
         for (h, field) in self
             .headers
             .iter()
@@ -975,6 +977,7 @@ impl Manifest {
                     .map(|h| (h, "egress_headers")),
             )
             .chain(self.cell_paths.values().map(|p| (p, "cell_paths")))
+            .chain(self.egress_models.values().map(|m| (m, "egress_models")))
         {
             if h.contains('$') {
                 return Err(ManifestError::UnexpandedVariable {
@@ -1553,6 +1556,13 @@ impl Manifest {
             ));
         }
 
+        // A model name the run would refuse, found here before the box-hours are spent.
+        for (column, model) in &self.egress_models {
+            if let Err(e) = self.substitute(model, "0-3", 8000, gw_dir) {
+                out.push(format!("egress_models[{column}]: {e}"));
+            }
+        }
+
         // A header the run would refuse, found here before the box-hours are spent. Resolved first, as
         // `headers_for` does, because a constant may supply the colon.
         for (label, line) in
@@ -1737,7 +1747,7 @@ impl Manifest {
         for column in self.egress_headers.keys() {
             if !is_egress_column(column) {
                 out.push(format!(
-                    "headers.json has an entry for {column:?}, which is not an upstream dialect this benchmark speaks"
+                    "egress_headers (definition.json or headers.json) has an entry for {column:?}, which is not an upstream dialect this benchmark speaks"
                 ));
             }
         }
@@ -1762,8 +1772,8 @@ impl Manifest {
     /// that differs - the env its process needs, the headers that select its upstreams, the config it
     /// boots on - sits beside it in the form that thing naturally takes.
     ///
-    /// Every sidecar is optional. Three entrants are configured entirely by env or headers and have
-    /// no config file at all; one has neither and is just a definition.
+    /// Every sidecar is optional. Some entrants are configured entirely by env or headers and have no
+    /// config file at all.
     pub fn load(dir: &std::path::Path) -> Result<Manifest, ManifestLoadError> {
         let def_path = dir.join("definition.json");
         let text =
@@ -1868,23 +1878,20 @@ impl Manifest {
 
     /// Manifest headers that name something the RIG already sends on every request of some dialect.
     ///
-    /// Ledger RIG-12's remainder. `run::headers_for` composes the dialect's own credential header
-    /// (`Dialect::auth_headers`) and then appends the manifest's `headers` and `egress_headers`
-    /// verbatim. Nothing stopped a manifest declaring `authorization` itself, and one does today -
-    /// `gateways/litellm-rust/definition.json` line 15, `"Authorization: Bearer {GW_AUTH}"`, which
-    /// collides with the bearer header the openai, openai-responses, cohere and bedrock ingress
-    /// dialects all send. Both went out on one request, and HTTP does not define which of two
-    /// same-named headers a server honours: some take the first, some the last, some join them with
-    /// a comma and fail the parse. Nothing errors. The gateway authenticates as SOMEBODY and
-    /// publishes a clean number for a request whose credential we cannot state.
+    /// Ledger RIG-12's remainder. `run::headers_for` composes the dialect's own credential headers
+    /// (`Dialect::auth_headers`) and then adds the manifest's `headers` and `egress_headers`. Nothing
+    /// stops a manifest declaring one of the dialect's own, and one does today: `x-api-key` and
+    /// `anthropic-version`, both of which the anthropic dialect sends. With both copies on one
+    /// request, HTTP does not define which a server honours: some take the first, some the last, some
+    /// join them with a comma and fail the parse. Nothing errors. The gateway authenticates as
+    /// SOMEBODY and publishes a clean number for a request whose credential we cannot state.
     ///
-    /// PRECEDENCE, NOT REFUSAL, and the live manifest above is why. Refusing at load is the tidier
-    /// rule and it would stop the whole benchmark on a first-party file this change is not allowed
-    /// to edit - trading a silently-ambiguous measurement for no measurement at all, on a gateway
-    /// whose duplicate happens to be byte-identical to the header it duplicates. So the wire is made
-    /// unambiguous instead (`run::headers_for` drops the manifest's copy and keeps the dialect's),
-    /// and the collision is DISCLOSED here so `otb validate` names the file and the header rather than
-    /// leaving the rule to be rediscovered from the code.
+    /// PRECEDENCE, NOT REFUSAL, and that live manifest is why. Refusing at load would trade a
+    /// measurement for no measurement at all, on a gateway whose duplicates are byte-identical to the
+    /// headers they duplicate. So the wire is made unambiguous instead (`run::headers_for` drops the
+    /// manifest's copy and keeps the dialect's), and the collision is DISCLOSED here: `otb run` prints
+    /// it, naming the gateway and the header. `otb validate` does not, because it is not a setup
+    /// mistake that breaks a launch.
     ///
     /// The rig's copy wins because the credential is the harness's to assert: `cfg.auth` is the
     /// token this run holds (one gateway mints it at launch), and the header shape is what a real
@@ -1893,9 +1900,8 @@ impl Manifest {
     ///
     /// The name list is DERIVED from `Dialect::auth_headers` via `rig_owned_header_names`, over
     /// every dialect, so it cannot go stale when a dialect changes how it authenticates. Every
-    /// dialect's, not just the ones this gateway declares: `egress` is a wiring declaration, the
-    /// matrix probes every ingress dialect regardless, and a header in `headers` is sent on every
-    /// one of them.
+    /// dialect's, not just the ones this gateway declares: `egress` names upstreams, and a header in
+    /// `headers` is sent on every ingress dialect the gateway is probed in.
     pub fn rig_owned_headers_declared(&self) -> Vec<String> {
         let owned: std::collections::BTreeSet<String> = crate::ingress::Dialect::INGRESS
             .iter()
@@ -2024,6 +2030,25 @@ impl Manifest {
                         None
                     }
                 }
+            })
+            .collect()
+    }
+
+    /// `egress_models` with its placeholders resolved, the same way `headers_for` resolves theirs.
+    ///
+    /// An error, never the raw value: a literal `{NAME}` in the request body is a model the gateway
+    /// truthfully rejects, and the whole column would be published as its failure.
+    pub fn egress_models_for(
+        &self,
+        cores: &str,
+        mock_port: u16,
+        gw_dir: &std::path::Path,
+    ) -> Result<std::collections::BTreeMap<String, String>, ManifestError> {
+        self.egress_models
+            .iter()
+            .map(|(column, model)| {
+                let resolved = self.substitute(model, cores, mock_port, gw_dir)?;
+                Ok((column.clone(), resolved))
             })
             .collect()
     }
@@ -2227,7 +2252,7 @@ mod tests {
     // A PLACEHOLDER THE LAUNCH WOULD REFUSE IS A VALIDATE PROBLEM, wherever it is declared: found on
     // the box instead, it costs the box.
     #[test]
-    fn an_unknown_placeholder_in_env_args_or_headers_is_a_validate_problem() {
+    fn an_unknown_placeholder_in_env_args_headers_or_models_is_a_validate_problem() {
         let dir = std::env::temp_dir();
         let env = || vec![("K".to_string(), "{TYPO_ENV}".to_string())];
         let args = || vec!["--port={TYPO_ARG}".to_string()];
@@ -2258,10 +2283,19 @@ mod tests {
                 egress_headers: [("openai".to_string(), vec!["x-b: {TYPO_COLUMN}".to_string()])]
                     .into_iter()
                     .collect(),
+                egress_models: [("openai".to_string(), "{TYPO_MODEL}".to_string())]
+                    .into_iter()
+                    .collect(),
                 ..docker_manifest()
             };
             let found = m.problems(&dir);
-            for typo in ["TYPO_ENV", "TYPO_ARG", "TYPO_HEADER", "TYPO_COLUMN"] {
+            for typo in [
+                "TYPO_ENV",
+                "TYPO_ARG",
+                "TYPO_HEADER",
+                "TYPO_COLUMN",
+                "TYPO_MODEL",
+            ] {
                 assert_eq!(
                     found.iter().filter(|p| p.contains(typo)).count(),
                     1,
@@ -2325,7 +2359,7 @@ mod tests {
             ("egress_models", model("opnai")),
             ("egress_models", model("ag-ui")),
             ("egress ", egress("opnai")),
-            ("headers.json", headers("ui-message-stream")),
+            ("egress_headers", headers("ui-message-stream")),
         ] {
             let found = m.problems(&dir);
             assert_eq!(found.len(), 1, "{field}: {found:?}");
@@ -2508,6 +2542,35 @@ mod tests {
             Some("/model/vendor.model-v1:0/converse"),
             "a nested constant must be fully resolved, never passed through as template syntax"
         );
+    }
+
+    // THE SAME UNEARNED RED IN THE REQUEST BODY. A model name written as the constant it is declared in
+    // went out as the literal `{NAME}`, the gateway answered 400, and the column was published as
+    // failing. A name that cannot resolve has to stop the run rather than reach the wire.
+    #[test]
+    fn an_egress_model_resolves_its_constant_or_refuses() {
+        let dir = std::path::Path::new(".");
+        let mut m = docker_manifest();
+        m.constants
+            .insert("BEDROCK_MODEL".into(), "vendor.model-v1:0".into());
+        m.egress_models
+            .insert("bedrock".into(), "{BEDROCK_MODEL}".into());
+        m.egress_models.insert("openai".into(), "plain".into());
+        let got = m
+            .egress_models_for("0-3", 8000, dir)
+            .expect("a declared constant resolves");
+        assert_eq!(
+            got.get("bedrock").map(String::as_str),
+            Some("vendor.model-v1:0")
+        );
+        assert_eq!(got.get("openai").map(String::as_str), Some("plain"));
+
+        m.egress_models
+            .insert("gemini".into(), "{NO_SUCH_CONSTANT}".into());
+        assert!(matches!(
+            m.egress_models_for("0-3", 8000, dir),
+            Err(ManifestError::UnknownPlaceholder { ref name, .. }) if name == "NO_SUCH_CONSTANT"
+        ));
     }
 
     // An unresolvable key is DROPPED, so `path_for` falls back to the dialect's standard path: a
@@ -2988,8 +3051,7 @@ mod tests {
     // A MANIFEST THAT RESTATES A HEADER THE RIG ALREADY SENDS IS DISCLOSED, NOT SILENT.
     //
     // Ledger RIG-12's remainder. `run::headers_for` composed the dialect's credential header and
-    // then appended the manifest's verbatim, and `gateways/litellm-rust/definition.json` declares
-    // `Authorization: Bearer {GW_AUTH}` today - so two `authorization` headers went out on one
+    // then appended the manifest's verbatim, so a manifest declaring `Authorization` put two on one
     // request and HTTP does not define which a server honours. The wire is resolved there (the rig's
     // copy wins); the collision is named here, so a precedence rule nobody is told about is not the
     // same silence as the ambiguity it replaced.
@@ -3005,12 +3067,11 @@ mod tests {
             found[0].contains("authorization") && found[0].contains("headers"),
             "the report must name the header and where it was declared: {found:?}"
         );
-        // Reported case-insensitively, because HTTP header names are: the live manifest spells it
-        // with a capital A, and a rule that only caught the lowercase one would not have caught the
-        // file that motivated it. `found[0]` above is the lowercased name.
+        // Reported case-insensitively, because HTTP header names are: the manifest above spells it
+        // with a capital A, and `found[0]` is the lowercased name.
 
         // Every dialect's, not just the ones this gateway wires up: a header in `headers` is sent on
-        // every ingress dialect the matrix probes, and the matrix probes all six regardless.
+        // every ingress dialect the gateway is probed in.
         for name in ["x-api-key", "x-goog-api-key", "anthropic-version"] {
             let m = Manifest {
                 egress_headers: [("openai".to_string(), vec![format!("{name}: whatever")])]
@@ -3082,10 +3143,23 @@ mod tests {
         ));
     }
 
-    /// Per-egress headers and per-cell paths reach the wire like `headers`, so an unexpanded shell
-    /// reference in them is refused the same way.
+    /// Per-egress headers, per-cell paths and per-egress models reach the wire like `headers`, so an
+    /// unexpanded shell reference in them is refused the same way.
     #[test]
-    fn an_unexpanded_variable_in_egress_headers_or_cell_paths_is_rejected() {
+    fn an_unexpanded_variable_in_egress_headers_cell_paths_or_models_is_rejected() {
+        let m = Manifest {
+            egress_models: [("openai".to_string(), "$SOME_MODEL".to_string())]
+                .into_iter()
+                .collect(),
+            ..docker_manifest()
+        };
+        assert!(matches!(
+            m.validate(),
+            Err(ManifestError::UnexpandedVariable {
+                field: "egress_models",
+                ..
+            })
+        ));
         let m = Manifest {
             egress_headers: [("openai".to_string(), vec!["x-key: $KEY".to_string()])]
                 .into_iter()
@@ -3231,7 +3305,7 @@ mod real_field_tests {
     /// the engine learns its name.
     ///
     /// A schema that only represents an invented example proves nothing: if the types cannot
-    /// describe all thirteen entrants as they actually are, the schema is wrong and no amount of
+    /// describe every entrant as it actually is, the schema is wrong and no amount of
     /// internal consistency would say so.
     fn field() -> BTreeMap<String, Manifest> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../gateways");
@@ -3699,7 +3773,7 @@ mod real_field_tests {
     /// YAML `error_map: {}`, rendering it as `{}}`, which the gateway refuses to boot on.
     /// A VALIDATOR THAT ONLY EVER SAYS OK HAS NOT BEEN SHOWN TO WORK.
     ///
-    /// All thirteen real entrants pass, which is the outcome that proves nothing on its own. Each
+    /// All the real entrants pass, which is the outcome that proves nothing on its own. Each
     /// mistake below is one that otherwise surfaces as a container which starts and immediately
     /// dies - indistinguishable, from the outside, from the gateway being broken.
     #[test]
@@ -3834,7 +3908,7 @@ mod real_field_tests {
 
     /// EVERY DECLARED CONFIG TEMPLATE ACTUALLY RENDERS.
     ///
-    /// Ten entrants boot from a file the harness writes. A template that refers to something the
+    /// Most entrants boot from a file the harness writes. A template that refers to something the
     /// harness does not supply produces a gateway that starts and immediately dies, which reads as
     /// the gateway being broken - so this fails here, at the manifest, rather than there.
     #[test]

@@ -105,9 +105,9 @@ impl std::fmt::Display for SnapshotError {
             ),
             SnapshotError::UnresolvableHeader { detail } => write!(
                 f,
-                "a header this manifest declares could not be resolved ({detail}) - refusing to \
-                 measure with no headers, because every cell would fail to serve and the board would \
-                 report the GATEWAY as not serving when the harness dropped its headers"
+                "a header or model name this manifest declares could not be resolved ({detail}) - refusing \
+                 to measure without it, because every cell would fail to serve and the board would \
+                 report the GATEWAY as not serving when the fault is the harness's"
             ),
         }
     }

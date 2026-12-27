@@ -352,8 +352,9 @@ pub struct Cell {
     pub upstream_transport: Option<String>,
 }
 
-/// ONE READING OF THE SWEEP, at one declared tail-latency bound: the most throughput the gateway
-/// carried while 99% of requests finished under `p99_bound_us` and it failed none it accepted.
+/// ONE READING OF THE SWEEP, at one declared tail-latency bound: the highest rate at a concurrency
+/// whose p99 stayed under `p99_bound_us` with no failed request, where each concurrency is read as the
+/// median of its windows, field by field (`frontier::aggregate_by_concurrency`).
 ///
 /// The frontier of these replaces `rps_max_proxy` and `rps_sustained_20ms`, which were the same sweep
 /// collapsed to two scalars by a chosen ceiling. `frontier.rs`'s module note has the full reasoning;
@@ -363,9 +364,9 @@ pub struct Cell {
 ///
 /// EVERY FIELD IS EVIDENCE FOR THE ONE ABOVE IT. `rps` is the claim; `concurrency` is where it was
 /// observed; `p99_us` is the tail it ACTUALLY came with (never the bound - 4ms under a 100ms bound is
-/// not the same finding as 99ms); `first_disqualified_conc` is the lowest concurrency above it at which
-/// no window qualified, which is what makes "this is the most under this bound" checkable instead of
-/// asserted.
+/// not the same finding as 99ms); `first_disqualified_conc` is the lowest concurrency above it whose
+/// median does not qualify, which is what makes "this is the most under this bound" checkable instead
+/// of asserted.
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FrontierReading {
     /// The bound, in microseconds. `None` is the failure-only reading: no latency constraint at all,
@@ -382,17 +383,20 @@ pub struct FrontierReading {
     pub p99_us: Measurement<i64>,
     #[serde(default = "measurement_default")]
     pub first_disqualified_conc: Measurement<i64>,
-    /// THE SAMPLE COUNT BEHIND `p99_us`: the successful requests the winning window completed, which
-    /// are exactly the latencies its p99 was taken over. Absent with the reading's own reason when
-    /// the reading is absent, and on snapshots written before it existed.
+    /// HOW MANY REQUESTS STAND BEHIND IT: the median, over that concurrency's windows, of the requests
+    /// each completed inside its window. A median of its own, so it need not come from the window
+    /// `p99_us` did, and that tail also covers the requests still running when its window closed. Absent
+    /// with the reading's own reason when the reading is absent, and on snapshots written before it
+    /// existed.
     #[serde(default = "measurement_default")]
     pub samples: Measurement<i64>,
-    /// True when nothing above `concurrency` was tested: it is the highest rung the sweep probed, or the
-    /// rig interrupted the sweep. Then `rps` is a lower bound, not a ceiling, and every surface must say
-    /// so. False with no `first_disqualified_conc` means the rate turned over inside the range while the
-    /// bound still held. The retired search published `SearchExhausted` - a null -
-    /// for this state, discarding a real measured rate because it could not prove maximality. The rate
-    /// is right either way; only the word for it changes.
+    /// True when nothing above `concurrency` was tested, or when the rig interrupted the sweep before
+    /// every reading had found its boundary: then every rate in the frontier is marked, and a
+    /// `first_disqualified_conc` absence names the stop. `rps` is a lower bound, not a ceiling, and
+    /// every surface must say so. False with no `first_disqualified_conc` means the rate turned over
+    /// inside the range while the bound still held. The retired search published `SearchExhausted` - a
+    /// null - for this state, discarding a real measured rate because it could not prove maximality. The
+    /// rate is right either way; only the word for it changes.
     #[serde(default)]
     pub lower_bound: bool,
 }
@@ -440,9 +444,10 @@ pub struct CellPerf {
     #[serde(default = "measurement_default")]
     pub direct_c1_p99_us: Measurement<i64>,
     /// THE SAMPLE COUNTS BEHIND THE c=1 PERCENTILES: successful round trips in each leg's clean
-    /// window. `gateway_c1_p99_us` is taken over `gateway_c1_samples`, `direct_c1_p99_us` over
-    /// `direct_c1_samples`, and `added_latency_p50_us`/`_p99_us` difference percentiles of those two
-    /// populations. They used to reach the artifact only as prose in `c1_note`.
+    /// window, the one still running when it closed included. `gateway_c1_p99_us` is taken over
+    /// `gateway_c1_samples`, `direct_c1_p99_us` over `direct_c1_samples`, and
+    /// `added_latency_p50_us`/`_p99_us` difference percentiles of those two populations. They used to
+    /// reach the artifact only as prose in `c1_note`.
     #[serde(default = "measurement_default")]
     pub gateway_c1_samples: Measurement<i64>,
     #[serde(default = "measurement_default")]
@@ -468,12 +473,15 @@ pub struct CellPerf {
     #[serde(default = "measurement_default")]
     pub cost_window_conc: Measurement<i64>,
 
-    /// Requests the cost window actually completed, and the rate it carried.
+    /// Every request answered for the cost window, those still running when it closed included, and
+    /// their rate over the span between the two CPU readings.
     ///
     /// PUBLISHED SO THE COST IS CHECKABLE. `cpu_us_per_request` is CPU divided by this count, and
-    /// without it the figure re-derives from nothing. It also separates two opposite readings of a
-    /// low utilisation - a genuinely cheap gateway, or a window that simply carried less load than
-    /// the sweep did at the same concurrency - which are indistinguishable without knowing the load.
+    /// without it the figure re-derives from nothing. The rate is over the span
+    /// `cost_core_utilisation` is taken over, so rate x cost / 1e6 / utilisation is the core count. It
+    /// also separates two opposite readings of a low utilisation - a genuinely cheap gateway, or a
+    /// window that simply carried less load than the sweep did at the same concurrency - which are
+    /// indistinguishable without knowing the load.
     #[serde(default = "measurement_default")]
     pub cost_window_ok: Measurement<f64>,
     #[serde(default = "measurement_default")]

@@ -544,7 +544,7 @@ fn main() -> ExitCode {
             let gw_dir = dir.clone();
             let gw_cores = std::env::var("OTB_GW_CORES").unwrap_or_else(|_| "0-3".into());
 
-            // RENDER THE CONFIG BEFORE LAUNCHING. Seven of the containers mount a file the harness
+            // RENDER THE CONFIG BEFORE LAUNCHING. Most of the containers mount a file the harness
             // writes and every source build points at one; launching before it exists produces a
             // gateway that starts and dies, which reads as the gateway being broken.
             match manifest.render_configs(&gw_cores, mk.port(), &gw_dir) {

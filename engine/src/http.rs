@@ -3780,6 +3780,51 @@ mod tests {
         assert_eq!(o.content_frames, 0, "and it delivered nothing");
     }
 
+    // ONE EMPTY DELTA COSTS AN EVENT, NOT A TOKEN, and a stream of nothing but empty ones delivers
+    // nothing. The layout is the mock's anthropic stream, which carries 64 deltas for a lane asking for
+    // 62, so a gateway that opens with an empty one still fills the budget.
+    #[test]
+    fn an_empty_anthropic_delta_neither_fills_a_content_budget_nor_breaks_it() {
+        let dialect = crate::ingress::Dialect::Anthropic;
+        let wanted = crate::metric::STREAM_FRAME_BUDGET as u64 - dialect.stream_prelude_frames();
+        let read = |texts: &[&str]| {
+            let mut bytes =
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n".to_string();
+            bytes.push_str("data: {\"type\":\"message_start\"}\n\n");
+            bytes.push_str("data: {\"type\":\"content_block_start\",\"index\":0}\n\n");
+            for text in texts {
+                bytes.push_str(&format!(
+                    "data: {{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{{\"type\":\"text_delta\",\"text\":\"{text}\"}}}}\n\n"
+                ));
+            }
+            bytes.push_str("data: {\"type\":\"message_stop\"}\n\n");
+            let mut r = SseReader::new(
+                SseBudget::Content {
+                    frames: wanted,
+                    event_ceiling: crate::metric::STREAM_EVENT_CEILING,
+                },
+                Some(dialect),
+            );
+            let _ = r.feed(bytes.as_bytes(), 1);
+            r.finish(SseEnd::StreamClosed)
+        };
+
+        let clean = read(&["x"; 64]);
+        assert_eq!(clean.end, SseEnd::FrameBudgetReached);
+        assert_eq!(clean.content_frames, wanted);
+
+        let mut opens_empty = ["x"; 65];
+        opens_empty[0] = "";
+        let o = read(&opens_empty);
+        assert_eq!(o.end, SseEnd::FrameBudgetReached);
+        assert_eq!(o.content_frames, wanted, "every token asked for arrived");
+        assert_eq!(o.frames.len(), clean.frames.len() + 1, "for one more event");
+
+        let hollow = read(&[""; 64]);
+        assert_eq!(hollow.end, SseEnd::StreamClosed);
+        assert_eq!(hollow.content_frames, 0, "no text was delivered");
+    }
+
     // A dialect with no taxonomy of its own calls every event content (`sse_event_is_content`), so a
     // content budget must degenerate to exactly the event budget it replaced - the four dialects the
     // mock never streams natively cannot be moved by this change.

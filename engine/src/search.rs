@@ -7,16 +7,16 @@
 // metric's own module is how two measurements that should agree stop agreeing, so the rule is one
 // function per shape, used everywhere that shape occurs.
 //
-// GATE metrics (sustained rps, sustained concurrent streams) are pass/fail and monotone in
+// A GATE metric (sustained concurrent streams, the one user today) is pass/fail and monotone in
 // concurrency: `bisect_ceiling` finds the true integer ceiling, proven by the ceiling passing and
 // ceiling+1 having been measured and failing.
 //
-// CEILING metrics (peak throughput, cpu-bound frames/sec) rise and then PLATEAU: past saturation
-// more concurrency buys queueing rather than throughput (Little's Law), so the curve wobbles around
-// a level instead of falling away from a summit. `climb_rungs` measures every rung the same
-// way - the same number of windows - and ends at the first rung with no clean window, at `max_conc`,
-// or where the rig could not run a window. It decides nothing about the curve: `frontier.rs` reads
-// the answers off the rungs.
+// A CEILING metric (throughput, the one user today) rises and then PLATEAUS: past saturation more
+// concurrency buys queueing rather than throughput (Little's Law), so the curve wobbles around a
+// level instead of falling away from a summit. `climb_rungs` measures every rung the same way - the
+// same number of windows - and ends at the first rung with no clean window, at `max_conc`, or where
+// the rig could not run a window. It decides nothing about the curve: `frontier.rs` reads the answers
+// off the rungs.
 //
 // It replaced a unimodal peak search that demanded a turnover a healthy gateway never produces, and
 // then a cleverer version of itself: one with a single-window fast path, a separate calibration

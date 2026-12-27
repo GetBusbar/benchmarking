@@ -348,9 +348,11 @@ fn interrupted_detail(i: &crate::run::SweepInterruption) -> String {
 ///
 /// AN INTERRUPTED SWEEP KEEPS ITS FRONTIER. When the rig stopped the climb (`CellPerf::interrupted`),
 /// every window taken before the stop is still a real observation, so every reading is computed from
-/// them as usual and marked `lower_bound` - the rig, not the gateway, ended the climb, so nothing
-/// above the stop is known. A reading with no boundary rung names the cause and the rung instead of
-/// claiming the sweep ran out of range, and a bound nothing met says where the sweep was cut short.
+/// them as usual. A reading with no boundary rung below the stop names the cause and the rung instead
+/// of claiming the sweep ran out of range, and a bound nothing met says where the sweep was cut short.
+/// Once ANY reading says so, every rate is marked `lower_bound`: the rig, not the gateway, ended the
+/// climb. When every bound broke below the stop, the stop cost the frontier nothing and marks nothing;
+/// a floor the artifact gives no reason for is one the audit scripts and the site refuse.
 /// Erasing these readings (as an earlier revision did) threw away measured rates and filed slow
 /// gateways as rig faults.
 pub(crate) fn frontier_for_perf(
@@ -375,10 +377,21 @@ pub(crate) fn frontier_for_perf(
             fail: pt.reading.map(|r| r.fail).unwrap_or(0),
         })
         .collect();
-    let frontier: Vec<crate::record::FrontierReading> = crate::frontier::P99_BOUNDS_US
-        .iter()
-        .map(|b| Some(*b))
-        .chain(std::iter::once(None))
+    let bounds = || {
+        crate::frontier::P99_BOUNDS_US
+            .into_iter()
+            .map(Some)
+            .chain(std::iter::once(None))
+    };
+    // Whether some reading below names the interruption: it has no rate, or no boundary under the stop.
+    let stop_recorded = perf.interrupted.as_ref().is_some_and(|i| {
+        bounds().any(|bound| {
+            crate::frontier::read_at(&rungs, bound)
+                .and_then(|r| r.first_disqualified_conc)
+                .is_none_or(|c| c >= i.conc)
+        })
+    });
+    let frontier: Vec<crate::record::FrontierReading> = bounds()
         .map(|bound| match crate::frontier::read_at(&rungs, bound) {
             Some(r) => crate::record::FrontierReading {
                 p99_bound_us: bound.map(|b| b as i64),
@@ -417,7 +430,7 @@ pub(crate) fn frontier_for_perf(
                     ),
                 },
                 samples: Measurement::Measured(r.samples as i64),
-                lower_bound: perf.interrupted.is_some() || r.is_lower_bound(),
+                lower_bound: stop_recorded || r.is_lower_bound(),
             },
             // A bound nothing qualified for is still a published column, carrying WHY. Dropping the
             // entry would make the frontier's length vary per cell and a reader could not tell a
@@ -729,7 +742,7 @@ fn driven_window(
                 "this host refused {} of its own connections (ephemeral ports or descriptors \
                  exhausted); of the other requests {} succeeded and {} failed",
                 w.rig_refused,
-                w.ok,
+                w.answered(),
                 w.fail.saturating_sub(w.rig_refused)
             ),
         ));
@@ -793,6 +806,82 @@ fn shape_code(shape: crate::stats::Shape) -> f64 {
         crate::stats::Shape::Oscillating => 0.0,
         crate::stats::Shape::Falling => -1.0,
     }
+}
+
+/// What became of the idle window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IdleWindow {
+    /// The harness does not own the gateway, so there was no process at rest to watch.
+    NeverOpened,
+    /// The gateway's process exited inside it, so its readings cover part of it.
+    CutShort,
+    /// It ran to its end, whatever could be read in it.
+    Watched,
+}
+
+/// `memory_idle_static`, `memory_idle_growth_rate_mib_per_min` and `memory_idle_shape`. A window that
+/// cannot be judged gives all three the one reason, so none of them claims it settled.
+fn idle_verdict(window: IdleWindow, series: &[crate::stats::Sample]) -> [Measurement<f64>; 3] {
+    let unjudged = |reason: Absent, why: String| {
+        let m: Measurement<f64> = Measurement::absent_because(reason, why);
+        [m.clone(), m.clone(), m]
+    };
+    let why = match window {
+        IdleWindow::NeverOpened => Some(
+            "no idle window was opened for this cell, so nothing was sampled - which is not the same \
+             as sampling and finding too little"
+                .to_string(),
+        ),
+        IdleWindow::CutShort => Some(idle_exit_detail(series.len())),
+        IdleWindow::Watched => (series.len() < 2).then(|| {
+            format!(
+                "the {MEMORY_IDLE_S}s idle window produced too few readings to say whether memory moved"
+            )
+        }),
+    };
+    if let Some(why) = why {
+        return unjudged(Absent::NotMeasured, why);
+    }
+    // THE SAME PLATEAU TEST THE LOAD WINDOW USES, pointed at the idle window. Reusing it rather than
+    // inventing a second rule means "still" means the same thing on both halves of the curve, and a
+    // reader comparing them is comparing like with like. It carries the rate too: the flag is the
+    // verdict, the rate is the measurement, and a steady window still has a fitted slope.
+    match crate::stats::plateau_check(
+        series,
+        MEMORY_IDLE_S as f64,
+        MEMORY_TREND_PCT,
+        MEMORY_RANGE_PCT,
+    ) {
+        crate::stats::Verdict::Steady {
+            growth_rate_mib_per_min,
+        } => [
+            Measurement::Measured(1.0),
+            growth_rate_mib_per_min,
+            Measurement::absent_because(
+                Absent::NotMeasured,
+                "a settled idle window has no unsettled shape to describe",
+            ),
+        ],
+        crate::stats::Verdict::NotSteady {
+            growth_rate_mib_per_min,
+            shape,
+        } => [
+            Measurement::Measured(0.0),
+            growth_rate_mib_per_min,
+            Measurement::Measured(shape_code(shape)),
+        ],
+        crate::stats::Verdict::Undecidable(cause) => unjudged(
+            cause.absent_kind(),
+            cause.detail(&format!("{MEMORY_IDLE_S}s idle window")),
+        ),
+    }
+}
+
+fn idle_exit_detail(readings: usize) -> String {
+    format!(
+        "the gateway's process exited during the {MEMORY_IDLE_S}s idle window, after {readings} \
+         readings, so nothing describes it over the whole of that window or under a load"
+    )
 }
 
 /// Memory: what the gateway's process tree costs at rest and under load.
@@ -873,6 +962,7 @@ impl Memory {
         // Filled by the idle window below and published beside the load series, so the site can draw
         // the two windows as two curves on one scale rather than collapsing idle to a single number.
         let mut idle_series: Vec<crate::stats::Sample> = Vec::new();
+        let mut idle_window = IdleWindow::NeverOpened;
         // The tree(s) to measure come from the ONE declared identity (plus any declared companion
         // containers), the same ones the launcher's --name and the stop path use.
         let (idle, pids) = match &ctx.cfg.relaunch {
@@ -941,7 +1031,11 @@ impl Memory {
                                     .unwrap_or("no process matched its declared identity")
                             );
                             let mut out = group_absences(self, reason, &detail);
-                            out.series.gateway_down = Some(detail);
+                            // The restart worked, so a lookup that failed is no word on the gateway: the
+                            // groups after this one reach it by its port and may still measure it.
+                            if known_gone(&crate::rss::RealPids, ctx.cfg) {
+                                out.series.gateway_down = Some(detail);
+                            }
                             return out;
                         }
                         Measurement::Measured(pids) => {
@@ -962,6 +1056,14 @@ impl Memory {
                                 }
                                 std::thread::sleep(MEMORY_SAMPLE_INTERVAL);
                             }
+                            // Readable before and not now: the process went, and the readings stop there.
+                            idle_window = if !idle_series.is_empty()
+                                && !crate::rss::rss_trees_mib(&pids).is_measured()
+                            {
+                                IdleWindow::CutShort
+                            } else {
+                                IdleWindow::Watched
+                            };
                             // The MEDIAN of the window, not its first or last reading: the same
                             // discipline `steady_state` uses, so one allocator spike cannot set the
                             // baseline every other memory figure is measured against.
@@ -972,6 +1074,11 @@ impl Memory {
                                      of the process tree"
                                 );
                                 Measurement::absent_because(Absent::NotMeasured, msg)
+                            } else if idle_window == IdleWindow::CutShort {
+                                Measurement::absent_because(
+                                    Absent::NotMeasured,
+                                    idle_exit_detail(vals.len()),
+                                )
                             } else {
                                 crate::stats::median(&vals)
                             };
@@ -1055,7 +1162,7 @@ impl Memory {
             // A window the rig did not drive is not this load, so the rest of it is not worth running.
             match driven_window(w) {
                 Ok(stats) => {
-                    served += stats.ok;
+                    served += stats.answered();
                     failed += stats.fail;
                 }
                 Err((reason, why)) => {
@@ -1142,6 +1249,10 @@ impl Memory {
         if load_fault.is_none() {
             load_fault = nothing_served(served, failed);
         }
+        // It was already gone when the load began, so the load is not where it went.
+        if idle_window == IdleWindow::CutShort {
+            load_fault = Some((Absent::NotMeasured, idle_exit_detail(idle_series.len())));
+        }
         // Where the load ends on the series' clock: the peak may only be read from samples taken before
         // this point, and `recovered` only from samples taken after it.
         let load_end_s = sampler_started.elapsed().as_secs_f64();
@@ -1182,11 +1293,9 @@ impl Memory {
         }
 
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        // THE JOIN RESULT IS THE ONLY EVIDENCE THE SAMPLER PANICKED. It was discarded with `let _`,
-        // which is how a sampler could die mid-window and leave a plausible, self-consistent memory
-        // result behind it with nothing anywhere saying the readings had stopped. The comment a few
-        // lines below already anticipated the panic ("a poisoned lock means the sampler thread
-        // panicked") - it handled the consequence and threw away the cause.
+        // THE JOIN RESULT IS THE ONLY EVIDENCE THE SAMPLER PANICKED, and a sampler that died mid-window
+        // leaves a plausible, self-consistent memory result with nothing saying the readings stopped.
+        // Only a debug build gets here: the release profile aborts the whole process on a panic.
         if sampler.join().is_err() {
             sampler_died = true;
             eprintln!(
@@ -1294,74 +1403,7 @@ impl Memory {
                 (unjudged(), unjudged())
             }
         };
-        // THE SAME PLATEAU TEST THE LOAD WINDOW USES, pointed at the idle window. Reusing it rather
-        // than inventing a second rule means "still" means the same thing on both halves of the
-        // curve, and a reader comparing them is comparing like with like.
-        /* NO IDLE WINDOW AT ALL IS NOT A THIN ONE. `idle_series` is only filled on the path where
-        the harness owns the gateway's lifetime and the restart found a fresh tree; on every other
-        path it stays EMPTY because no idle window was ever opened. Both defaults below described
-        a window that ran - "produced too few readings", "a settled idle window" - so a cell that
-        correctly said "the harness does not own this gateway's lifetime" on `memory_idle_mib`
-        published, right beside it, three fields telling two different false stories about a 60s
-        sampling window that never existed. */
-        let no_idle_window = idle_series.is_empty();
-        let never_ran =
-            "no idle window was opened for this cell, so nothing was sampled - which is \
-                         not the same as sampling and finding too little"
-                .to_string();
-        let mut idle_shape = Measurement::absent_because(
-            Absent::NotMeasured,
-            if no_idle_window {
-                never_ran.clone()
-            } else {
-                "a settled idle window has no unsettled shape to describe".to_string()
-            },
-        );
-        let (idle_static, idle_growth) = if idle_series.len() < 2 {
-            let why = if no_idle_window {
-                never_ran.clone()
-            } else {
-                format!(
-                    "the {MEMORY_IDLE_S}s idle window produced too few readings to say whether memory moved"
-                )
-            };
-            (
-                Measurement::absent_because(Absent::NotMeasured, why.clone()),
-                Measurement::absent_because(Absent::NotMeasured, why),
-            )
-        } else {
-            // The verdict CARRIES the rate, so "it moved" can never be published without saying how
-            // fast - that coupling is the enum's own design and this reuses it rather than computing
-            // a second, independently-derived number beside it.
-            match crate::stats::plateau_check(
-                &idle_series,
-                MEMORY_IDLE_S as f64,
-                MEMORY_TREND_PCT,
-                MEMORY_RANGE_PCT,
-            ) {
-                // Same fix as the load window above: the flag is the verdict, the rate is the
-                // measurement, and a steady idle window still has a fitted slope worth publishing.
-                crate::stats::Verdict::Steady {
-                    growth_rate_mib_per_min,
-                } => (Measurement::Measured(1.0), growth_rate_mib_per_min),
-                crate::stats::Verdict::NotSteady {
-                    growth_rate_mib_per_min,
-                    shape,
-                } => {
-                    idle_shape = Measurement::Measured(shape_code(shape));
-                    (Measurement::Measured(0.0), growth_rate_mib_per_min)
-                }
-                // Same fix as the load window above: this sibling carried the identical false reason,
-                // and `plateau_check` was changed once while neither of its two consumers was read.
-                crate::stats::Verdict::Undecidable(cause) => {
-                    let why = cause.detail(&format!("{MEMORY_IDLE_S}s idle window"));
-                    (
-                        Measurement::absent_because(cause.absent_kind(), why.clone()),
-                        Measurement::absent_because(cause.absent_kind(), why),
-                    )
-                }
-            }
-        };
+        let [idle_static, idle_growth, idle_shape] = idle_verdict(idle_window, &idle_series);
         let idle_rss_samples: Vec<crate::record::RssSample> = idle_series
             .iter()
             .map(|s| crate::record::RssSample {
@@ -1415,10 +1457,9 @@ impl Memory {
 
 /// How long a streaming probe waits, and how many frames it reads.
 ///
-/// Public because the CONCURRENT stream windows (`run::stream_window`, behind the two groups at the
-/// bottom of this file) must read a stream exactly the way the c=1 probe here does. Two readers with
-/// two budgets would measure two different stream lengths and publish the difference as a property of
-/// the gateway.
+/// Public because the CONCURRENT stream windows (`run::stream_window`, behind `StreamsSustained`) must
+/// read a stream exactly the way the c=1 probe here does. Two readers with two budgets would measure
+/// two different stream lengths and publish the difference as a property of the gateway.
 pub const STREAM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 pub const STREAM_FRAME_BUDGET: usize = 64;
 
@@ -1555,9 +1596,10 @@ impl Metric for Streaming {
             return group_absences(self, reason, &why);
         }
 
-        // The two legs above are read only to PROVE a stream arrives on each: the published TTFT
-        // figures come from the sample set below, because one observation cannot carry a percentile
-        // and a p50 from one stream beside a p99 from a hundred is two populations wearing one name.
+        // The two legs above prove a stream arrives on each, and give the gap percentiles and the frame
+        // counts. The published TTFT figures come from the sample set below instead, because one
+        // observation cannot carry a percentile and a p50 from one stream beside a p99 from a hundred
+        // is two populations wearing one name.
 
         // A TTFT DISTRIBUTION, because a column that can never hold a number should either be
         // measured or deleted.
@@ -1670,9 +1712,6 @@ impl Metric for Streaming {
         };
 
         let mut fields: Filled = vec![
-            // The single-stream `added_ttft` is no longer published as the p50: it was one
-            // observation, and the p99 beside it came from a hundred. It stays computed above
-            // because the early-return path uses the same frames to prove a stream arrived at all.
             ("added_ttft_p50_us", added_ttft_p50),
             ("added_ttft_p99_us", added_ttft_p99),
             ("added_gap_p50_us", added_gap_at(0.50)),
@@ -1869,10 +1908,16 @@ impl Metric for AddedLatency {
             ("added_latency_p99_us", added_p99),
             ("gateway_c1_p99_us", Measurement::Measured(gw_p99 as f64)),
             ("direct_c1_p99_us", Measurement::Measured(direct_p99 as f64)),
-            // The successful round trips behind each percentile. Both legs are already known clean
-            // here (`clean_c1_leg` above returned true for each), so `ok` IS the sample count.
-            ("gateway_c1_samples", Measurement::Measured(gw.ok as f64)),
-            ("direct_c1_samples", Measurement::Measured(direct.ok as f64)),
+            // The successful round trips behind each percentile, the one still running when the window
+            // closed included.
+            (
+                "gateway_c1_samples",
+                Measurement::Measured(gw.answered() as f64),
+            ),
+            (
+                "direct_c1_samples",
+                Measurement::Measured(direct.answered() as f64),
+            ),
         ];
         fields.into()
     }
@@ -2118,12 +2163,21 @@ pub struct Cost;
 /// entrant, the column stops being a comparison.
 pub const COST_WINDOW_CONCURRENCY: u32 = 8;
 
+/// The load a window's cost was divided by, as it is published: every request its counters cover, and
+/// their rate over the `span_s` they cover. `cost_core_utilisation` divides by that same span, so
+/// `cost_window_rps * cpu_us_per_request / 1e6 / cost_core_utilisation` is the pinned core count. The
+/// rate is not cut to a whole number (`GenStats::rps`): at 1.9 a second that would halve the count.
+fn charged_load(stats: &crate::gen::GenStats, span_s: f64) -> (f64, f64) {
+    let requests = stats.answered() as f64;
+    (requests, requests / span_s)
+}
+
 /// The cost window's own counts, or why nothing may be charged against them.
 fn chargeable_window(
     window: Option<crate::gen::GenStats>,
 ) -> Result<crate::gen::GenStats, (Absent, String)> {
     let stats = driven_window(window)?;
-    if let Some(fault) = nothing_served(stats.ok, stats.fail) {
+    if let Some(fault) = nothing_served(stats.answered(), stats.fail) {
         return Err(fault);
     }
     // A WINDOW WITH FAILURES IS NOT A COST READING. CPU spent refusing requests is real CPU, but
@@ -2135,7 +2189,8 @@ fn chargeable_window(
             format!(
                 "it had {} failure(s) alongside {} success(es); CPU divided by only the successes \
                  would describe the failures, not the work",
-                stats.fail, stats.ok
+                stats.fail,
+                stats.answered()
             ),
         ));
     }
@@ -2334,7 +2389,7 @@ impl Metric for Cost {
         let path = crate::run::path_for(ctx.cfg, ctx.dialect, &ctx.id.egress);
         let headers = crate::run::headers_for(ctx.cfg, ctx.dialect, &ctx.id.egress);
 
-        let (stats, cost, util) = crate::run::load_window_costed(
+        let (stats, cost, util, span_s) = crate::run::load_window_costed(
             ctx.cfg,
             &path,
             &body,
@@ -2355,6 +2410,7 @@ impl Metric for Cost {
             }
         };
 
+        let (charged, charged_rps) = charged_load(&stats, span_s);
         let mut f: Filled = vec![
             ("cpu_us_per_request", cost.cpu_us_per_request),
             ("rps_per_cpu_second", cost.rps_per_cpu_second),
@@ -2370,8 +2426,8 @@ impl Metric for Cost {
             // was cheap or the window had simply carried less load than the sweep's rung at the same
             // concurrency - two opposite readings of the same number, with nothing in the artifact to
             // separate them. Every published number must re-derive from what is published beside it.
-            ("cost_window_ok", Measurement::Measured(stats.ok as f64)),
-            ("cost_window_rps", Measurement::Measured(stats.rps())),
+            ("cost_window_ok", Measurement::Measured(charged)),
+            ("cost_window_rps", Measurement::Measured(charged_rps)),
             // THE READING THAT SAYS WHETHER THE PEAK IS A CEILING. At ~1.0 the gateway had filled the
             // cores it was given and the throughput number is a wall; well below it, the limit is
             // somewhere else and the peak means something else.
@@ -2889,6 +2945,12 @@ mod tests {
         let (kind, why) = refused(stats(10, 2));
         assert_eq!(kind, Absent::NotMeasured);
         assert!(why.contains("2 failure(s) alongside 10"), "{why}");
+        // Requests that all outlasted the window were still served, and their CPU is in the counters.
+        let late = crate::gen::GenStats {
+            late_ok: 8,
+            ..stats(0, 0)
+        };
+        assert_eq!(chargeable_window(Some(late)).map(|w| w.answered()), Ok(8));
         // The rig's fault wins over what the window happened to complete.
         let (kind, _) = refused(crate::gen::GenStats {
             rig_refused: 1,
@@ -2901,6 +2963,42 @@ mod tests {
         });
         assert_eq!(kind, Absent::RigLimited);
         assert_eq!(chargeable_window(None).unwrap_err().0, Absent::HarnessError);
+    }
+
+    // THE THREE COST FIELDS RE-DERIVE THE PINNED CORES, which is how a reader checks them. The requests
+    // still running when the window closed are in the CPU, so they are in the divisor and in the rate.
+    #[test]
+    fn a_cost_window_whose_requests_outlast_it_still_re_derives_the_pinned_cores() {
+        // 900 answered in a 6 s window and 100 in the 2 s after it, on four cores that were half busy.
+        let stats = crate::gen::GenStats {
+            ok: 900,
+            late_ok: 100,
+            elapsed_s: 6.0,
+            ..Default::default()
+        };
+        let read_at = |cpu_jiffies: u64| {
+            Measurement::Measured(crate::procsample::Counters {
+                cpu_jiffies,
+                ..Default::default()
+            })
+        };
+        let span_s = 8.0;
+        let (cost, util) =
+            crate::run::charge_window(Some(&stats), &read_at(50), &read_at(1_650), span_s, 4);
+        assert_eq!(cost.cpu_us_per_request.copied(), Some(16_000.0));
+        assert_eq!(util.copied(), Some(0.5));
+
+        let (requests, rps) = charged_load(&stats, span_s);
+        assert_eq!((requests, rps), (1_000.0, 125.0));
+        assert_eq!(rps * 16_000.0 / 1e6 / 0.5, 4.0);
+        assert_eq!(stats.rps(), 150.0, "the window's own rate is untouched");
+
+        // A slow gateway's rate keeps its fraction, or the core count would not come back out of it.
+        let slow = crate::gen::GenStats {
+            late_ok: 12,
+            ..Default::default()
+        };
+        assert_eq!(charged_load(&slow, 8.0), (12.0, 1.5));
     }
 
     // ── the frontier of an interrupted sweep ────────────────────────────────────────────────────
@@ -3001,6 +3099,10 @@ mod tests {
             at(&below, Some(1_000)).first_disqualified_conc.copied(),
             Some(4)
         );
+        assert!(
+            below.iter().all(|r| r.lower_bound),
+            "the looser bounds never reached a boundary, so the stop is recorded and every rate is a floor"
+        );
 
         // And a bound nothing met names the interruption the same way.
         let none_met = frontier_of(vec![window_at(2, 100.0, 9_000, 0)], Some(4));
@@ -3008,6 +3110,30 @@ mod tests {
         assert_eq!(r.rps.reason(), Some(&Absent::BoundNotMet));
         let d = r.first_disqualified_conc.detail().unwrap_or_default();
         assert!(d.starts_with(INTERRUPTED), "{d}");
+    }
+
+    // A STOP ABOVE EVERY BOUNDARY COST THE FRONTIER NOTHING. No reading names it, and a floor with no
+    // reason beside it is one the audit scripts and the site refuse.
+    #[test]
+    fn a_stop_above_every_boundary_leaves_the_rates_as_ceilings() {
+        // Two of three windows failed requests at c=4, so the climb went on for the third and the rig
+        // stopped it at c=8.
+        let stopped = frontier_of(
+            vec![
+                window_at(1, 100.0, 500, 0),
+                window_at(2, 200.0, 600, 0),
+                window_at(4, 300.0, 700, 3),
+                window_at(4, 300.0, 700, 0),
+                window_at(4, 300.0, 700, 5),
+            ],
+            Some(8),
+        );
+        assert_eq!(stopped.len(), crate::frontier::P99_BOUNDS_US.len() + 1);
+        for r in &stopped {
+            assert_eq!(r.rps.copied(), Some(200.0), "{r:?}");
+            assert_eq!(r.first_disqualified_conc.copied(), Some(4), "{r:?}");
+            assert!(!r.lower_bound, "{r:?}");
+        }
     }
 
     // A RATE THAT TURNED OVER DID NOT RUN OUT OF RANGE. Both cases leave no boundary, and only one of
@@ -3461,6 +3587,148 @@ while True:
             .lock()
             .expect("the launcher's lock")
             .reap_previous_native_child();
+    }
+
+    // ONE IDLE WINDOW, ONE STORY. The three fields used to describe a window that was never opened, one
+    // that ran and read nothing, and one that settled, side by side in one cell.
+    #[test]
+    fn an_idle_window_that_cannot_be_judged_says_why_in_all_three_fields() {
+        let flat: Vec<crate::stats::Sample> = (0..600)
+            .map(|i| crate::stats::Sample::new(f64::from(i) * 0.1, 50.0))
+            .collect();
+        let cases = [
+            (IdleWindow::NeverOpened, 0, "no idle window was opened"),
+            (IdleWindow::Watched, 0, "too few readings"),
+            (IdleWindow::Watched, 1, "too few readings"),
+            (IdleWindow::Watched, 3, "only 3 of the 4 readings"),
+            (IdleWindow::CutShort, 600, "process exited during the"),
+        ];
+        for (window, readings, says) in cases {
+            for m in idle_verdict(window, &flat[..readings]) {
+                assert!(
+                    m.detail().is_some_and(|d| d.contains(says)),
+                    "{window:?} with {readings} reading(s): {m:?}"
+                );
+            }
+        }
+
+        let [still, rate, shape] = idle_verdict(IdleWindow::Watched, &flat);
+        assert_eq!(still.copied(), Some(1.0));
+        assert!(rate.is_measured(), "{rate:?}");
+        assert!(shape.detail().is_some_and(|d| d.contains("settled")));
+    }
+
+    // A GATEWAY THAT DIES AT REST LEFT HALF A WINDOW, and half a window was judged as a whole one: a
+    // process gone after its first readings published the smallest idle figure on the board.
+    #[test]
+    fn a_gateway_that_exits_while_idle_publishes_the_exit_and_no_idle_figure() {
+        use std::time::Duration;
+        let marker = format!("otb-test-exit-while-idle-{}", std::process::id());
+        let Some(mut spec) = a_launchable_spec(&marker) else {
+            return;
+        };
+        if let crate::launch::LaunchKind::Native { args, .. } = &mut spec.kind {
+            args[1] = format!(
+                "import os,threading\nthreading.Timer(3, os._exit, [0]).start()\n{}",
+                args[1]
+            );
+        }
+        let mut cfg = a_config();
+        cfg.runtime = spec.runtime.clone();
+        cfg.relaunch = Some(spec);
+        let id = CellId::new("openai", "openai");
+        let produced = Memory.observe(
+            &ctx_for(&cfg, &id),
+            Duration::from_secs(5),
+            Duration::ZERO,
+            Duration::ZERO,
+            |_, _, _| a_served_window(),
+        );
+        stop_owned(&cfg);
+
+        assert!(
+            !produced.series.idle_rss.is_empty(),
+            "it was read while it lived, and the readings are kept as evidence"
+        );
+        for (name, m) in &produced.fields {
+            assert!(
+                m.detail()
+                    .is_some_and(|d| d.contains("process exited during the 60s idle window")),
+                "{name}: {m:?}"
+            );
+        }
+        assert_eq!(
+            produced.series.gateway_down, None,
+            "it was started again for the groups after this one"
+        );
+    }
+
+    // NOT FINDING THE PROCESS IS NOT THE PROCESS BEING GONE. The restart answered on its port, so a
+    // lookup that cannot tell which process is the gateway costs the memory group and nothing else.
+    #[test]
+    fn a_lookup_that_fails_after_a_good_restart_does_not_call_the_gateway_down() {
+        use std::time::Duration;
+        let marker = format!("otb-test-lost-tree-{}", std::process::id());
+        let Some(spec) = a_launchable_spec(&marker) else {
+            return;
+        };
+        let mut cfg = a_config();
+        cfg.relaunch = Some(spec);
+        let id = CellId::new("openai", "openai");
+        let measured = |cfg: &RunConfig| {
+            Memory.observe(
+                &ctx_for(cfg, &id),
+                Duration::ZERO,
+                Duration::ZERO,
+                Duration::ZERO,
+                |_, _, _| a_served_window(),
+            )
+        };
+
+        let nobody = format!("otb-test-nobody-{}", std::process::id());
+        cfg.runtime = crate::manifest::Runtime::Native { proc_match: nobody };
+        let gone = measured(&cfg);
+
+        let twin = format!("otb-test-twin-{}", std::process::id());
+        let mut twins: Vec<std::process::Child> = (0..2)
+            .map(|_| {
+                std::process::Command::new("python3")
+                    .args(["-c", "import time; time.sleep(120)", &twin])
+                    .spawn()
+                    .expect("spawn one of two unrelated processes with one name")
+            })
+            .collect();
+        cfg.runtime = crate::manifest::Runtime::Native {
+            proc_match: twin.clone(),
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while crate::supervise::matching_pids(&twin).len() < 2
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let unclear = measured(&cfg);
+        for t in &mut twins {
+            let _ = t.kill();
+            let _ = t.wait();
+        }
+        stop_owned(&cfg);
+
+        for (produced, down) in [(&gone, true), (&unclear, false)] {
+            assert_eq!(
+                produced.series.gateway_down.is_some(),
+                down,
+                "{:?}",
+                produced.series.gateway_down
+            );
+            for (name, m) in &produced.fields {
+                assert!(
+                    m.detail()
+                        .is_some_and(|d| d.contains("process tree could not be found")),
+                    "{name}: {m:?}"
+                );
+            }
+        }
     }
 
     /// Counts how often it was let near the gateway, and reports the count.
