@@ -1,0 +1,3 @@
+# Append-only, one JSON object per line: a rebase or merge keeps the lines of both sides. run-on-ec2.sh
+# publishes with `git rebase -X theirs`, which would otherwise drop the lines the other side appended.
+results/history/*.jsonl merge=union
