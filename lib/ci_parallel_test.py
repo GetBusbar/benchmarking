@@ -78,7 +78,6 @@ class CiParallelSupportTests(unittest.TestCase):
         ])
         params_json = aws_sdk.request('run-instances', opts_json)
         self.assertEqual(params_json['InstanceMarketOptions']['MarketType'], 'spot')
-
     def test_run_field_launch_region_honors_bench_ami_id(self):
         rf = load_run_field()
         ec2 = mock.Mock()
@@ -113,11 +112,11 @@ class CiParallelSupportTests(unittest.TestCase):
         manifest = per_cell.load_manifest(ROOT, 'busbar')
         units = per_cell.units_for('busbar', manifest)
         self.assertEqual(len(units), 48)
-        # Verify total measured units across all discovered gateways
+        # Verify total measured units across all 14 active gateways (13 from main + kaeso; 3 archived)
         gws = sorted(p.parent.name for p in (ROOT / 'gateways').glob('*/definition.json'))
-        self.assertGreaterEqual(len(gws), 16)
+        self.assertEqual(len(gws), 14)
         total_units = sum(len(per_cell.units_for(g, per_cell.load_manifest(ROOT, g))) for g in gws)
-        self.assertGreaterEqual(total_units, 207)
+        self.assertGreaterEqual(total_units, 190)
 
         # Simulate 48 per-cell snapshots and verify merge_cells produces a valid full 8x6 grid
         pieces = []

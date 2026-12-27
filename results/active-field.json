@@ -1,7 +1,7 @@
 {
-  "id": "otb-20261223T225007Z",
-  "engine_commit": "25a6c1977f1fce4b7b312c32ba10124d4877be46",
-  "started_at": "2026-12-23T22:50:07Z",
+  "id": "otb-20261226T063701Z",
+  "engine_commit": "91f139a7c1ea84eaa93f57a7d582d477d70c932f",
+  "started_at": "2026-12-26T06:37:01Z",
   "gateways": [
     "agentgateway",
     "aisix",
@@ -10,15 +10,12 @@
     "busbar",
     "choreolabs",
     "gomodel",
-    "helicone",
     "higress",
     "kaeso",
     "kong",
     "litellm-python",
     "litellm-rust",
-    "one-api",
     "plano",
-    "portkey",
-    "tensorzero"
+    "portkey"
   ]
 }

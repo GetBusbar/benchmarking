@@ -56,7 +56,7 @@
   "lang": "Other",
   "launch": {
     "args": [],
-    "image": "higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/all-in-one:2.2.8@sha256:dee41e6f63958b6754565a80aa0e98ef2544bf14eff0491249a936315229bd4f",
+    "image": "higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/all-in-one:2.2.8@sha256:50713e6b4f0e048c8eaeae6e08f13d7bcc586f5306c05c6abc6ea91993e813a8",
     "kind": "docker",
     "mounts": [
       {
@@ -126,5 +126,5 @@
     "000010",
     "000001"
   ],
-  "matrix_note": "Higress 2.2.5 with bundled AI Proxy 2.0.3. Source 4deae1dd3b4cb2707273748985e55bef28e747d1 and pinned-image probes establish 13 configured exact-wire pairs; two Cohere translations failed response correctness in the preflight. In the 2026-11-09 run the engine withheld performance and streaming numbers for six configured pairs because re-verification found the request did not arrive on the requested upstream wire: OpenAI to Anthropic, Gemini, Cohere and Bedrock arrived untranslated on the mock's OpenAI Chat Completions endpoint, and Anthropic to Gemini and Anthropic to Cohere also arrived on the OpenAI Chat Completions endpoint. Responses cross-conversion is not implemented; Messages-to-Bedrock uses Anthropic Mantle rather than Converse. Pairs outside the configured 13 are not configured: unsupported translations pass through the original wire or return unsupported API errors. Evidence: results/diagnostics/refresh-configuration/higress-adapter-preflight.json"
+  "matrix_note": "Higress 2.2.8 with bundled AI Proxy 2.0.5. Source 4deae1dd3b4cb2707273748985e55bef28e747d1 and pinned-image probes establish 13 configured exact-wire pairs; two Cohere translations failed response correctness in the preflight. In the 2026-11-09 run the engine withheld performance and streaming numbers for six configured pairs because re-verification found the request did not arrive on the requested upstream wire: OpenAI to Anthropic, Gemini, Cohere and Bedrock arrived untranslated on the mock's OpenAI Chat Completions endpoint, and Anthropic to Gemini and Anthropic to Cohere also arrived on the OpenAI Chat Completions endpoint. Responses cross-conversion is not implemented; Messages-to-Bedrock uses Anthropic Mantle rather than Converse. Pairs outside the configured 13 are not configured: unsupported translations pass through the original wire or return unsupported API errors. Evidence: results/diagnostics/refresh-configuration/higress-adapter-preflight.json"
 }

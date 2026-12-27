@@ -46,10 +46,12 @@ export const stateLabel = state => { const t = String(state ?? "").replaceAll("_
 const grouped = new Intl.NumberFormat("en-US");
 export function formatNumber(v) {
   if (typeof v !== "number" || !Number.isFinite(v)) return String(v ?? "");
+  if (v === 0) return "0";
   if (Number.isInteger(v)) return grouped.format(v);
   const a = Math.abs(v);
   if (a < 0.001) return v.toPrecision(3);
-  return new Intl.NumberFormat("en-US", { maximumFractionDigits: a >= 100 ? 1 : a >= 1 ? 2 : 3 }).format(v);
+  const s = new Intl.NumberFormat("en-US", { maximumFractionDigits: a >= 100 ? 1 : a >= 1 ? 2 : 3 }).format(v);
+  return s === "-0" ? "0" : s;
 }
 // A number keeps its exact recorded form on hover and in the Markdown twin.
 export const numberHtml = (v, raw = v) => {
@@ -167,6 +169,8 @@ export function renderDashboard(template, data, path, publication) {
   if (empty?.classList.contains("hidden")) empty.textContent = "";
   else if (empty && data.active_field?.status === 'under_review') empty.textContent = "This provisional field was halted for measurement-engine corrections.";
   else if (empty && data.active_field) empty.textContent = "Refresh in progress. Protocol measurements will appear as validated runs finish.";
+  const archivedEmpty = document.getElementById("archived-empty");
+  if (archivedEmpty?.classList.contains("hidden")) archivedEmpty.textContent = "";
   document.querySelectorAll("[data-wired]").forEach(n => n.removeAttribute("data-wired"));
   // A crawler must be able to read a protocol verdict without interpreting color
   // or relying on an aria attribute that its text extractor might discard.
@@ -197,7 +201,7 @@ export function renderDashboard(template, data, path, publication) {
     : app.pageTitle(state);
   const markdown = url.pathname === "/" ? "/index.md" : `${url.pathname === "/gateways" ? "/gateways/index" : url.pathname}.md${url.search}`;
   metadata(document, url.pathname, title,
-    `${title}. ${state.view === "memory" ? "Per-cell idle, loaded and recovery memory with recorded conditions." : state.view === "charts" ? "Charts with accessible data tables for the selected metric." : state.view === "method" ? "Versioned instrument definitions, provenance and comparison limitations." : state.view === "matrix" ? "Per-protocol support states and probe evidence." : "Protocol-selected gateway measurements against a local mock; not model inference latency."}`,
+    `${title}. ${state.view === "memory" ? "Per-cell idle, loaded and recovery memory with recorded conditions." : state.view === "charts" ? "Charts with accessible data tables for the selected metric." : state.view === "archived" ? "Archived gateways removed from active benchmarking with their final recorded measurements, engine commit, run date and archival reason." : state.view === "method" ? "Versioned instrument definitions, provenance and comparison limitations." : state.view === "matrix" ? "Per-protocol support states and probe evidence." : "Protocol-selected gateway measurements against a local mock; not model inference latency."}`,
     datasetMetadata(publication, url.pathname), markdown);
   document.head.insertAdjacentHTML("beforeend", '<style data-publication>.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}</style>');
   document.querySelectorAll("canvas").forEach(n => { n.setAttribute("role", "img"); n.setAttribute("aria-label", "Benchmark chart; equivalent values in the associated data table"); n.setAttribute("aria-describedby", "chart-canvas-data"); });

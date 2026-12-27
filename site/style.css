@@ -1032,3 +1032,6 @@ main.wrap{padding-top:1.6rem;padding-bottom:3rem}.publication-article a{overflow
   .publication-article table.history-summary-table tbody th[scope="row"] { display: block; font-weight: 600; padding: 0 0 .25rem; }
   .publication-article .history-runs td.nw { white-space: normal; }
 }
+
+#archived-table td.archived-reason { max-width: 24rem; white-space: normal; line-height: 1.4; }
+#archived-table td.nw { white-space: nowrap; font-variant-numeric: tabular-nums; }
