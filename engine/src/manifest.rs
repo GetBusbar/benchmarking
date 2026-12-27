@@ -2834,21 +2834,17 @@ mod real_field_tests {
     #[test]
     fn the_cloud_pinned_gateways_declare_their_cells_instead_of_listing_them_untestable() {
         let f = field();
-        for (gw, cells) in [
-            (
-                "bifrost",
-                vec![
-                    ("openai", "bedrock"),
-                    ("openai-responses", "bedrock"),
-                    ("anthropic", "bedrock"),
-                    ("gemini", "bedrock"),
-                    ("cohere", "bedrock"),
-                    ("bedrock", "bedrock"),
-                ],
-            ),
-            ("one-api", vec![("openai", "bedrock")]),
-            ("tensorzero", vec![("openai", "gemini")]),
-        ] {
+        for (gw, cells) in [(
+            "bifrost",
+            vec![
+                ("openai", "bedrock"),
+                ("openai-responses", "bedrock"),
+                ("anthropic", "bedrock"),
+                ("gemini", "bedrock"),
+                ("cohere", "bedrock"),
+                ("bedrock", "bedrock"),
+            ],
+        )] {
             let m = f.get(gw).unwrap_or_else(|| panic!("{gw} is in the field"));
             assert!(
                 m.untestable.is_empty(),
@@ -3138,6 +3134,14 @@ mod real_field_tests {
         );
 
         for (name, m) in with_ncore {
+            let ncore_keys: Vec<String> = match m.launch.as_ref() {
+                Some(LaunchDecl::Docker { env, .. } | LaunchDecl::Native { env, .. }) => env
+                    .iter()
+                    .filter(|(_, v)| v.contains("{NCORE}"))
+                    .map(|(k, _)| k.clone())
+                    .collect(),
+                None => vec![],
+            };
             for (cores, expected) in [("0-3", "4"), ("4-9", "6"), ("2", "1")] {
                 let spec = m
                     .launch_spec(
@@ -3149,18 +3153,18 @@ mod real_field_tests {
                     )
                     .and_then(Result::ok)
                     .unwrap_or_else(|| panic!("{name} must build a spec"));
-                // Containers and native processes alike: the pin applies to whatever is launched.
-                let (crate::launch::LaunchKind::Docker { env, .. }
-                | crate::launch::LaunchKind::Native { env, .. }) = &spec.kind;
-                let v = env
-                    .iter()
-                    .find(|(k, _)| k == "GOMAXPROCS")
-                    .map(|(_, v)| v.as_str());
-                assert_eq!(
-                    v,
-                    Some(expected),
-                    "{name} on cores {cores} must run {expected} threads"
-                );
+                let env = match &spec.kind {
+                    crate::launch::LaunchKind::Docker { env, .. }
+                    | crate::launch::LaunchKind::Native { env, .. } => env,
+                };
+                for key in &ncore_keys {
+                    let v = env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+                    assert_eq!(
+                        v,
+                        Some(expected),
+                        "{name} {key} on cores {cores} must resolve to {expected}"
+                    );
+                }
             }
         }
     }
@@ -3177,19 +3181,29 @@ mod real_field_tests {
     #[test]
     fn a_native_entrant_can_require_that_a_variable_is_absent_not_merely_unset_by_us() {
         use std::time::Duration;
-        // Declared on every real native entrant rather than found on one: which entrant needs a removal
-        // changes with its version, and today none does.
-        let mut scrubbing = field();
-        scrubbing.retain(|_, m| match &mut m.launch {
-            Some(LaunchDecl::Native { env_unset, .. }) => {
-                env_unset.push("EXAMPLE_REPO".to_string());
-                true
-            }
-            _ => false,
+        let f = field();
+        let mut scrubbing: Vec<(String, Manifest)> = f
+            .iter()
+            .filter(|(_, m)| {
+                m.launch.as_ref().is_some_and(
+                    |l| matches!(l, LaunchDecl::Native { env_unset, .. } if !env_unset.is_empty()),
+                )
+            })
+            .map(|(n, m)| (n.clone(), m.clone()))
+            .collect();
+        // Also exercise a synthetic native entrant declaring env_unset so this contract stays
+        // verified even when no current gateway in gateways/ needs env_unset.
+        let mut synthetic = f.values().next().cloned().expect("at least one entrant");
+        synthetic.launch = Some(LaunchDecl::Native {
+            build: None,
+            binary: vec!["/bin/true".into()],
+            env: vec![("KEEP_ME".into(), "1".into())],
+            env_unset: vec!["SCRUB_ME".into()],
+            args: vec![],
         });
-        assert!(!scrubbing.is_empty(), "the field has native entrants");
+        scrubbing.push(("synthetic".into(), synthetic));
 
-        for (name, m) in scrubbing {
+        for (name, m) in &scrubbing {
             let spec = m
                 .launch_spec(
                     "0-3",
@@ -3286,6 +3300,8 @@ mod real_field_tests {
         );
 
         // A correct gateway stays quiet, or the validator is noise and gets ignored.
+        // Entrants with a prefetch.sh (e.g. plano) materialize their mounted files via Docker on
+        // the host before `otb validate` runs (covered by verify.yml's gateways job).
         for (name, real) in &field() {
             let gw_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../gateways")

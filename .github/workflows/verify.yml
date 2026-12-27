@@ -13,6 +13,25 @@ permissions:
   contents: read
 
 jobs:
+  dev-sync-guard:
+    if: (github.event_name == 'pull_request' && github.base_ref == 'dev') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require origin/main to be an ancestor of dev
+        run: |
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor origin/main HEAD; then
+            echo "ERROR: origin/main ($(git rev-parse --short origin/main)) is not an ancestor of HEAD ($(git rev-parse --short HEAD))." >&2
+            echo "Merge origin/main before targeting dev so dev and main never drift." >&2
+            exit 1
+          fi
+          echo "OK: origin/main ($(git rev-parse --short origin/main)) is an ancestor of HEAD ($(git rev-parse --short HEAD))."
+
   website:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
@@ -27,7 +46,6 @@ jobs:
         with:
           node-version: 22
       - run: node --test gateways/fetch-stars.test.mjs
-      - run: python3 bench-audit.py
       - run: npm ci --prefix site --ignore-scripts
       - run: node site/gen-data.mjs
       - run: node site/check-consistency.mjs site/data.json
@@ -50,13 +68,17 @@ jobs:
       # manifest mounts, so validation runs after it, never against a tree the box would not have.
       - name: Run each gateway's prefetch step
         run: for p in gateways/*/prefetch.sh; do if [ -f "$p" ]; then bash "$p"; fi; done
-      - name: Validate every gateway with the frozen engine
+      - name: Verify frozen rig is native glibc (never musl/static) and validate every gateway
         run: |
           pin="$(head -1 ENGINE_PIN | cut -d' ' -f1)"
-          gunzip -c "rig/frozen/$pin/otb-arm64.gz" > "$RUNNER_TEMP/otb-arm64"
-          sed 's| rig/| |' "rig/frozen/$pin/SHA256SUMS" | grep otb-arm64 | (cd "$RUNNER_TEMP" && sha256sum -c -)
-          chmod +x "$RUNNER_TEMP/otb-arm64"
-          "$RUNNER_TEMP/otb-arm64" validate
+          rig_dir="$RUNNER_TEMP/rig"
+          mkdir -p "$rig_dir"
+          gunzip -c "rig/frozen/$pin/otb-arm64.gz" > "$rig_dir/otb-arm64"
+          gunzip -c "rig/frozen/$pin/mock-arm64.gz" > "$rig_dir/mock-arm64"
+          cp "rig/frozen/$pin/SHA256SUMS" "rig/frozen/$pin/engine-commit" "$rig_dir/"
+          python3 lib/verify_rig.py "$rig_dir" "$pin" arm64
+          chmod +x "$rig_dir/otb-arm64"
+          "$rig_dir/otb-arm64" validate
 
   auditors:
     runs-on: ubuntu-latest

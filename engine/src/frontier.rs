@@ -170,64 +170,86 @@ impl Reading {
     }
 }
 
+/// Collapse repeated windows at the same concurrency into one representative rung using the
+/// nearest-rank median (`stats::nearest_rank_index(n, 0.5)`, matching `search::WINDOWS_PER_RUNG`
+/// and `search::nearest_rank_median`).
+///
+/// Aggregating per concurrency before filtering by latency bound keeps monotonicity structural:
+/// relaxing the bound can only add aggregated concurrencies to the qualifying set, never lower the
+/// reading. Using the median instead of max/best-of-3 prevents a single lucky window from hiding a
+/// collapse in the other two windows.
+fn aggregate_by_concurrency(rungs: &[Rung]) -> Vec<Rung> {
+    let mut groups: std::collections::BTreeMap<u32, Vec<Rung>> = std::collections::BTreeMap::new();
+    for &r in rungs {
+        groups.entry(r.concurrency).or_default().push(r);
+    }
+    groups
+        .into_iter()
+        .map(|(concurrency, ws)| {
+            if ws.len() == 1 {
+                return ws[0];
+            }
+            let mid = crate::stats::nearest_rank_index(ws.len(), 0.5);
+
+            let mut rps_vals: Vec<f64> = ws.iter().map(|w| w.rps).collect();
+            rps_vals.sort_by(f64::total_cmp);
+            let rps = rps_vals[mid];
+
+            // Sort Some(p99) ascending, with None last (missing latency cannot clear a latency bound).
+            let mut p99_vals: Vec<Option<u64>> = ws.iter().map(|w| w.p99_us).collect();
+            p99_vals.sort_by(|a, b| match (a, b) {
+                (Some(x), Some(y)) => x.cmp(y),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            });
+            let p99_us = p99_vals[mid];
+
+            let mut ok_vals: Vec<u64> = ws.iter().map(|w| w.ok).collect();
+            ok_vals.sort_unstable();
+            let ok = ok_vals[mid];
+
+            let mut fail_vals: Vec<u64> = ws.iter().map(|w| w.fail).collect();
+            fail_vals.sort_unstable();
+            let fail = fail_vals[mid];
+
+            Rung {
+                concurrency,
+                rps,
+                p99_us,
+                ok,
+                fail,
+            }
+        })
+        .collect()
+}
+
 /// Read the sweep at one bound. `None` when no rung qualified.
 pub fn read_at(rungs: &[Rung], bound: Option<u64>) -> Option<Reading> {
-    // The winning rung is the one with the highest RATE among those that qualify - not the highest
-    // concurrency. Those differ whenever a gateway's throughput turns over before its tail breaks the
-    // bound, and the question is how much it carried, not how many connections it held.
+    let agg = aggregate_by_concurrency(rungs);
+    // The winning rung is the one with the highest median RATE among concurrencies that qualify -
+    // not the highest concurrency. Those differ whenever a gateway's throughput turns over before
+    // its tail breaks the bound, and the question is how much it carried, not how many connections
+    // it held.
     //
-    // ON A TIE, THE LOWEST CONCURRENCY WINS, AND THIS HAS TO BE SAID RATHER THAN INHERITED.
-    //
-    // It used to be `max_by(|a, b| a.rps.total_cmp(&b.rps))` alone, and `max_by` returns the LAST
-    // maximum, so a tie silently resolved to the HIGHEST concurrency - deciding on concurrency, at its
-    // worst end, in the two lines directly under a comment promising it does not decide on concurrency
-    // at all. gomodel openai-responses>openai-responses published "107 rps at c=1024" when c=256 reached
-    // the same 107: a 4x overstatement of the connections the rate needs. Nothing was wrong with the
-    // rate; the reading simply named the wrong rung as the place it happened.
-    //
-    // Publishing the lowest is both the more useful fact (a reader choosing an operating point wants the
-    // cheapest concurrency that reaches the rate) and the conservative claim about the gateway. The real
-    // point is that a tie-break AUTHORS A PUBLISHED NUMBER, so it must be a stated rule with a reason -
-    // not a by-product of which end of a sequence a standard-library adapter happens to keep.
-    //
-    // Ordering by rate ascending, then concurrency DESCENDING, makes the maximum "highest rate, lowest
-    // concurrency". Rungs identical in both are repeated windows at one concurrency, where either choice
-    // reports the same pair.
-    let best = rungs.iter().filter(|r| r.qualifies(bound)).max_by(|a, b| {
+    // Ordering by rate ascending, then concurrency DESCENDING, makes the maximum "highest rate,
+    // lowest concurrency".
+    let best = agg.iter().filter(|r| r.qualifies(bound)).max_by(|a, b| {
         a.rps
             .total_cmp(&b.rps)
             .then(b.concurrency.cmp(&a.concurrency))
     })?;
-    // The boundary proof: the lowest concurrency ABOVE the winner that did not qualify. Read from the
-    // rungs rather than assumed, so a sweep that never probed higher reports no boundary instead of
-    // an invented one.
-    /* A CONCURRENCY IS DISQUALIFIED ONLY IF NONE OF ITS WINDOWS QUALIFIED.
-    `rungs` are PER WINDOW - `climb_rungs` emits WINDOWS_PER_RUNG of them at each concurrency, and
-    every published sweep shows each concurrency three times. Taking the min over any single
-    non-qualifying rung therefore let ONE unlucky window disqualify its whole concurrency: on the
-    2026-07-31 board, 36 of 456 published readings named a boundary at a concurrency where the
-    majority of windows had qualified (busbar openai-responses>bedrock and both aisix cells name
-    c=1024, which qualified in 2 of its 3 windows).
-
-    That number is the reading's boundary PROOF - the evidence for "this is where it stopped" -
-    so naming a concurrency the gateway demonstrably held is exactly the claim it exists to
-    support, inverted. The true boundary is the lowest concurrency above the winner at which the
-    gateway did not qualify in ANY window. */
-    let mut disqualified: Vec<u32> = rungs
+    // The boundary proof: the lowest concurrency ABOVE the winner whose median rung did not
+    // qualify. Read from the aggregated rungs rather than assumed, so a sweep that never probed
+    // higher reports no boundary instead of an invented one.
+    let first_disqualified_conc = agg
         .iter()
-        .filter(|r| r.concurrency > best.concurrency)
+        .filter(|r| r.concurrency > best.concurrency && !r.qualifies(bound))
         .map(|r| r.concurrency)
-        .filter(|c| {
-            !rungs
-                .iter()
-                .any(|r| r.concurrency == *c && r.qualifies(bound))
-        })
-        .collect();
-    disqualified.sort_unstable();
-    let first_disqualified_conc = disqualified.first().copied();
+        .min();
     // The top of what we ASKED FOR, over every rung probed - qualifying or not, since a rung that failed
     // is still a rung we looked at and is exactly what proves we did not stop early.
-    let top_probed_conc = rungs.iter().map(|r| r.concurrency).max().unwrap_or(0);
+    let top_probed_conc = agg.iter().map(|r| r.concurrency).max().unwrap_or(0);
     Some(Reading {
         p99_bound_us: bound,
         rps: best.rps,
@@ -259,7 +281,8 @@ pub fn frontier(rungs: &[Rung]) -> Vec<Reading> {
 /// THIS BOUND while a looser bound did is a statement about the bound, and a reader comparing columns
 /// needs to know which they are looking at.
 pub fn absence_for(rungs: &[Rung], bound: Option<u64>) -> Measurement<i64> {
-    let any_clean = rungs.iter().any(|r| r.served_cleanly());
+    let agg = aggregate_by_concurrency(rungs);
+    let any_clean = agg.iter().any(|r| r.served_cleanly());
     if !any_clean {
         return Measurement::absent_because(
             Absent::NotMeasured,
@@ -287,7 +310,7 @@ pub fn absence_for(rungs: &[Rung], bound: Option<u64>) -> Measurement<i64> {
 
             The distinction is the same one this file already draws for the no-clean-rung case,
             and the same one `read_at`'s own tests exist to protect. */
-            let clean_with_tail = rungs
+            let clean_with_tail = agg
                 .iter()
                 .filter(|r| r.served_cleanly() && r.p99_us.is_some())
                 .count();
@@ -749,5 +772,131 @@ mod boundary_proof_tests {
         let rungs = vec![r(64, 900.0, 4, 0), r(64, 900.0, 4, 0)];
         let reading = read_at(&rungs, Some(5_000)).expect("a reading must resolve");
         assert_eq!(reading.first_disqualified_conc, None);
+    }
+
+    #[test]
+    fn median_of_three_windows_is_published_instead_of_best_of_three() {
+        // Two windows collapsed to ~60k RPS while one lucky window hit 100k RPS.
+        // The published reading must be the median (62k), not the best-of-3 (100k).
+        let rungs = vec![
+            Rung {
+                concurrency: 32,
+                rps: 100_000.0,
+                p99_us: Some(400),
+                ok: 400_000,
+                fail: 0,
+            },
+            Rung {
+                concurrency: 32,
+                rps: 62_000.0,
+                p99_us: Some(800),
+                ok: 248_000,
+                fail: 0,
+            },
+            Rung {
+                concurrency: 32,
+                rps: 60_000.0,
+                p99_us: Some(900),
+                ok: 240_000,
+                fail: 0,
+            },
+        ];
+        let reading = read_at(&rungs, Some(1_000)).expect("median p99 800us clears 1ms");
+        assert_eq!(reading.rps, 62_000.0);
+        assert_eq!(reading.p99_us, Some(800));
+        assert_eq!(reading.samples, 248_000);
+    }
+
+    #[test]
+    fn one_lucky_low_tail_window_does_not_qualify_a_concurrency_whose_median_exceeds_bound() {
+        let rungs = vec![
+            Rung {
+                concurrency: 32,
+                rps: 80_000.0,
+                p99_us: Some(900),
+                ok: 320_000,
+                fail: 0,
+            },
+            Rung {
+                concurrency: 32,
+                rps: 78_000.0,
+                p99_us: Some(1_200),
+                ok: 312_000,
+                fail: 0,
+            },
+            Rung {
+                concurrency: 32,
+                rps: 77_000.0,
+                p99_us: Some(1_300),
+                ok: 308_000,
+                fail: 0,
+            },
+        ];
+        assert_eq!(
+            read_at(&rungs, Some(1_000)),
+            None,
+            "median p99 is 1200us, so 1ms bound is not met"
+        );
+        let at_5ms = read_at(&rungs, Some(5_000)).expect("median p99 1200us clears 5ms");
+        assert_eq!(at_5ms.rps, 78_000.0);
+        assert_eq!(at_5ms.p99_us, Some(1_200));
+    }
+
+    #[test]
+    fn frontier_monotonicity_holds_across_multi_window_rungs() {
+        let rungs = vec![
+            // c=16: 1 lucky fast window under 1ms, 2 slower windows under 5ms
+            Rung {
+                concurrency: 16,
+                rps: 1_000.0,
+                p99_us: Some(800),
+                ok: 4_000,
+                fail: 0,
+            },
+            Rung {
+                concurrency: 16,
+                rps: 900.0,
+                p99_us: Some(3_000),
+                ok: 3_600,
+                fail: 0,
+            },
+            Rung {
+                concurrency: 16,
+                rps: 800.0,
+                p99_us: Some(4_000),
+                ok: 3_200,
+                fail: 0,
+            },
+            // c=32: all 3 windows clean under 10ms
+            Rung {
+                concurrency: 32,
+                rps: 1_500.0,
+                p99_us: Some(6_000),
+                ok: 6_000,
+                fail: 0,
+            },
+            Rung {
+                concurrency: 32,
+                rps: 1_400.0,
+                p99_us: Some(7_000),
+                ok: 5_600,
+                fail: 0,
+            },
+            Rung {
+                concurrency: 32,
+                rps: 1_300.0,
+                p99_us: Some(8_000),
+                ok: 5_200,
+                fail: 0,
+            },
+        ];
+        let f = frontier(&rungs);
+        let rates: Vec<f64> = f.iter().map(|r| r.rps).collect();
+        for w in rates.windows(2) {
+            assert!(
+                w[1] >= w[0],
+                "relaxing bound must never lower reading: {rates:?}"
+            );
+        }
     }
 }

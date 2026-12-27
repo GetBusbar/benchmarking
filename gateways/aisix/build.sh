@@ -18,7 +18,7 @@ GW_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # PINNED. A revision, not a branch: a moving ref would make two runs weeks apart incomparable while
 # reporting the same build string. Overridable for a local experiment, never in the field.
 REPO="${AISIX_REPO:-https://github.com/api7/aisix}"
-COMMIT="${AISIX_COMMIT:-b622de020768f2640c6d6f69d19f43adea5b24f3}" # v1.14.0
+COMMIT="${AISIX_COMMIT:-e7c0eddf1244b824a66bd3ccc8e4adb523d2a529}" # v1.15.0
 SRC="$GW_DIR/src"
 
 # Prerequisites. Unconditionally, because apt-get install is already idempotent and already

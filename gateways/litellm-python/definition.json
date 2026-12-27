@@ -33,7 +33,7 @@
       "--port",
       "{GW_PORT}"
     ],
-    "image": "ghcr.io/berriai/litellm:v1.115.0@sha256:985c86adab944dc7d8dc88ff8a1b8d325c221b196c965ab1747f29eb5a33fc07",
+    "image": "ghcr.io/berriai/litellm:v1.115.1@sha256:3b1cc78f5ddb949f25690ee0144ce07edf17505e285604890f288139c9e722e3",
     "kind": "docker",
     "mounts": [
       {
