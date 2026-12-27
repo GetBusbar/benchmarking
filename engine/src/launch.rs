@@ -1381,7 +1381,7 @@ pub fn cleanup_run_containers(scope: &str) -> Result<Vec<String>, String> {
     }
     let mut removed = Vec::new();
     let mut errors = Vec::new();
-    for name in gateways.into_iter().chain(companions.into_iter()) {
+    for name in gateways.into_iter().chain(companions) {
         match Command::new("docker")
             .args(["rm", "-f", &name])
             .stdin(Stdio::null())
