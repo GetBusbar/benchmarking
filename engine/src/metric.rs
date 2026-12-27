@@ -1033,7 +1033,10 @@ impl Metric for Memory {
             (Some(_), Some(v)) if v.is_finite() => Measurement::Measured(v),
             (Some(_), _) => Measurement::absent_because(
                 Absent::NotMeasured,
-                format!("the load window ran but no /proc reading of the tree rooted at pid {pid} succeeded"),
+                format!(
+                    "the load window ran but no /proc reading of the trees rooted at {pids:?} \
+                     succeeded"
+                ),
             ),
         };
 
