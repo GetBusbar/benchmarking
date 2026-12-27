@@ -245,10 +245,11 @@ impl Dialect {
     /// Why a complete 2xx SSE body is NOT a finished run of this inbound-only dialect, or `None`.
     ///
     /// The event names are the protocols' own. AG-UI: `RUN_STARTED` first, text in
-    /// `TEXT_MESSAGE_CONTENT.delta`, `RUN_FINISHED` last, `RUN_ERROR` for a failed run. UI Message
-    /// Stream: `start` first, text in `text-delta.delta`, `finish` then the `[DONE]` sentinel last,
-    /// `error` for a failed run. A stream that opened and then broke is not an answer a client can use,
-    /// so the terminal event is required as well as the text.
+    /// `TEXT_MESSAGE_CONTENT.delta` or its shorthand `TEXT_MESSAGE_CHUNK.delta`, `RUN_FINISHED` last,
+    /// `RUN_ERROR` for a failed run. UI Message Stream: `start` first, text in `text-delta.delta`,
+    /// `finish` then the `[DONE]` sentinel last, `error` for a failed run. A stream that opened and
+    /// then broke is not an answer a client can use, so the terminal event is required as well as
+    /// the text.
     fn run_stream_problem(self, body: &[u8]) -> Option<String> {
         let body = String::from_utf8_lossy(body).replace("\r\n", "\n");
         let mut events: Vec<String> = body
@@ -538,7 +539,8 @@ impl Dialect {
     ///   even JSON.
     /// - anthropic: an event is content iff its `type` is `content_block_delta`. Every other typed
     ///   event in that protocol is framing.
-    /// - ag-ui: an event is content iff its `type` is `TEXT_MESSAGE_CONTENT` with a non-empty
+    /// - ag-ui: an event is content iff its `type` is `TEXT_MESSAGE_CONTENT`, or the
+    ///   `TEXT_MESSAGE_CHUNK` that stands in for a start/content/end triple, with a non-empty
     ///   `delta`. `RUN_*`, `TEXT_MESSAGE_START`/`END`, `CUSTOM` and the rest are framing.
     /// - ui-message-stream: a chunk is content iff its `type` is `text-delta` with a non-empty
     ///   `delta`. `start`, `start-step`, `text-start`, their closers and `[DONE]` are framing.
@@ -571,13 +573,13 @@ impl Dialect {
                 .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(str::to_string))
                 .is_some_and(|t| t == "content_block_delta"),
             Dialect::AgUi | Dialect::UiMessageStream => {
-                let kind = if *self == Dialect::AgUi {
-                    "TEXT_MESSAGE_CONTENT"
+                let kinds: &[&str] = if *self == Dialect::AgUi {
+                    &["TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CHUNK"]
                 } else {
-                    "text-delta"
+                    &["text-delta"]
                 };
                 serde_json::from_str::<serde_json::Value>(data).is_ok_and(|v| {
-                    v["type"].as_str() == Some(kind)
+                    v["type"].as_str().is_some_and(|t| kinds.contains(&t))
                         && v["delta"].as_str().is_some_and(|t| !t.is_empty())
                 })
             }
@@ -1095,6 +1097,25 @@ mod tests {
         }
         assert!(!Dialect::AgUi
             .sse_event_is_content(r#"{"type":"TEXT_MESSAGE_CONTENT","messageId":"x","delta":""}"#));
+    }
+
+    // AG-UI documents `TEXT_MESSAGE_CHUNK` as shorthand for a start/content/end triple. A gateway
+    // that sends only those answered with text and was published as not serving the cell.
+    #[test]
+    fn an_ag_ui_run_may_carry_its_text_in_chunk_events() {
+        let run = |delta: &str| {
+            sse(&[
+                r#"{"type":"RUN_STARTED","threadId":"t","runId":"r"}"#,
+                &format!(
+                    r#"{{"type":"TEXT_MESSAGE_CHUNK","messageId":"m","role":"assistant","delta":"{delta}"}}"#
+                ),
+                r#"{"type":"RUN_FINISHED","threadId":"t","runId":"r"}"#,
+            ])
+        };
+        assert_eq!(Dialect::AgUi.nonstream_response_problem(&run("ok")), None);
+        assert!(Dialect::AgUi.nonstream_response_problem(&run("")).is_some());
+        assert!(!Dialect::UiMessageStream
+            .sse_event_is_content(r#"{"type":"TEXT_MESSAGE_CHUNK","delta":"ok"}"#));
     }
 
     #[test]

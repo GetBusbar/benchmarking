@@ -75,8 +75,9 @@ pub enum Outcome {
     RigRefused(String),
     /// A complete, well-formed HTTP response, whatever its status.
     Response(HttpResponse),
-    /// The TCP connection itself could not be made or was severed before any response existed.
-    /// The gateway may genuinely never have seen the request; this must never carry a status.
+    /// The TCP connection itself could not be made, or dropped while the request was being sent.
+    /// The gateway may genuinely never have seen the request; this must never carry a status. A
+    /// peer that took the whole request and then closed is `Malformed` with an empty `seen`.
     ConnectionFailed(String),
     /// THIS HOST could not open the connection: no ephemeral source port or no descriptor left
     /// (see `connect_error_is_ours`). Like `RigRefused` it describes US - the gateway was never
@@ -88,10 +89,15 @@ pub enum Outcome {
     /// connection was live, the peer just never (yet) answered. A hung gateway must not hang the
     /// suite, so this is always reached within the caller's timeout, never later.
     TimedOut,
-    /// Something was read, but it was not a complete, parseable HTTP response: a garbled status
-    /// line, a stream that closed mid-header, a chunk length that will not parse. This is not a
-    /// success and must never be read as one; the bytes actually seen travel with it for a human
-    /// to inspect, because throwing them away is how a rig defect masquerades as a clean failure.
+    /// The request was sent and what came back was not a complete, parseable HTTP response: a
+    /// garbled status line, a stream that closed mid-header, a chunk length that will not parse, or
+    /// a connection that ended with nothing sent at all. This is not a success and must never be
+    /// read as one; the bytes actually seen travel with it for a human to inspect, because throwing
+    /// them away is how a rig defect masquerades as a clean failure.
+    ///
+    /// `seen` IS EMPTY ONLY WHEN NO RESPONSE WAS READ: the peer took the connection and closed or
+    /// reset it before a byte of its (final) response. That is no answer at all, so a caller may ask
+    /// again; bytes that do not parse are an answer the peer will keep giving.
     Malformed { seen: Vec<u8>, message: String },
 }
 
@@ -101,7 +107,8 @@ enum ReadOutcome {
     Full(Vec<u8>),
     Eof(Vec<u8>),
     TimedOut(Vec<u8>),
-    Err(io::Error),
+    /// The read failed, or a cap of ours fired, after these bytes.
+    Err(Vec<u8>, io::Error),
 }
 
 fn is_timeout(e: &io::Error) -> bool {
@@ -140,16 +147,17 @@ fn read_line(stream: &mut TcpStream, deadline: Instant) -> ReadOutcome {
                 // Reported as the cap firing, NOT as Eof: every caller words Eof as "connection
                 // closed", which would name the wrong fault.
                 if buf.len() > MAX_LINE_BYTES {
-                    return ReadOutcome::Err(io::Error::other(format!(
+                    let cap = io::Error::other(format!(
                         "a line exceeded the {MAX_LINE_BYTES} byte cap without a newline"
-                    )));
+                    ));
+                    return ReadOutcome::Err(buf, cap);
                 }
             }
             Err(e) => {
                 if is_timeout(&e) {
                     return ReadOutcome::TimedOut(buf);
                 }
-                return ReadOutcome::Err(e);
+                return ReadOutcome::Err(buf, e);
             }
         }
     }
@@ -197,9 +205,10 @@ fn read_exact_deadline(stream: &mut TcpStream, deadline: Instant, n: usize) -> R
     // let the existing body cap reject an over-long response as malformed.
     let mut buf: Vec<u8> = Vec::with_capacity(n.min(64 * 1024));
     if n > MAX_BODY_BYTES {
-        return ReadOutcome::Err(io::Error::other(format!(
+        let cap = io::Error::other(format!(
             "declared body of {n} bytes exceeds the {MAX_BODY_BYTES} byte cap"
-        )));
+        ));
+        return ReadOutcome::Err(buf, cap);
     }
     while buf.len() < n {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -217,7 +226,7 @@ fn read_exact_deadline(stream: &mut TcpStream, deadline: Instant, n: usize) -> R
                 if is_timeout(&e) {
                     return ReadOutcome::TimedOut(buf);
                 }
-                return ReadOutcome::Err(e);
+                return ReadOutcome::Err(buf, e);
             }
         }
     }
@@ -238,9 +247,10 @@ fn read_to_close(stream: &mut TcpStream, deadline: Instant) -> ReadOutcome {
         // panic this harness can catch - it is the eight-hour run dying outright, and it is exactly
         // what MAX_BODY_BYTES exists to prevent.
         if buf.len() > MAX_BODY_BYTES {
-            return ReadOutcome::Err(io::Error::other(format!(
+            let cap = io::Error::other(format!(
                 "close-delimited body exceeded the {MAX_BODY_BYTES} byte cap before the peer closed the connection"
-            )));
+            ));
+            return ReadOutcome::Err(buf, cap);
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -257,7 +267,7 @@ fn read_to_close(stream: &mut TcpStream, deadline: Instant) -> ReadOutcome {
                 if is_timeout(&e) {
                     return ReadOutcome::TimedOut(buf);
                 }
-                return ReadOutcome::Err(e);
+                return ReadOutcome::Err(buf, e);
             }
         }
     }
@@ -289,6 +299,25 @@ fn parse_status_line(line: &[u8]) -> Option<u16> {
     code.parse::<u16>().ok()
 }
 
+/// The most interim (1xx) heads one exchange may send before its final response. A real peer sends
+/// one or two; without a bound a peer that only ever sends `103` would hold the reader to its deadline.
+pub(crate) const MAX_INTERIM_HEADS: usize = 8;
+
+/// Whether `status` is an interim response, with the final one still to come on the same connection
+/// (RFC 9110 section 15.2: a client must read past one it did not ask for). 101 is final: it hands
+/// the connection to another protocol, which nothing here ever asks for.
+fn is_interim(status: u16) -> bool {
+    (100..200).contains(&status) && status != 101
+}
+
+/// `is_interim` for a whole response head, as the load generator holds one.
+pub(crate) fn is_interim_head(head: &[u8]) -> bool {
+    head.split(|b| *b == b'\n')
+        .next()
+        .and_then(parse_status_line)
+        .is_some_and(is_interim)
+}
+
 fn parse_header_line(line: &[u8]) -> Option<(String, String)> {
     let text = std::str::from_utf8(strip_crlf(line)).ok()?;
     let (name, value) = text.split_once(':')?;
@@ -302,15 +331,33 @@ fn header_value<'a>(headers: &'a Headers, name: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
-/// Reads the status line and headers off `stream`. On success, returns the parsed status and
-/// headers plus the raw bytes consumed so far (needed by the caller to report `Malformed` with
-/// what was actually seen if the body then goes wrong). On failure, returns an `Outcome` already
-/// fully formed, since every failure path here has a specific, distinct meaning.
+/// Reads the FINAL response head off `stream`, skipping interim (1xx) ones. On success, returns the
+/// parsed status and headers plus the raw bytes consumed so far (needed by the caller to report
+/// `Malformed` with what was actually seen if the body then goes wrong). On failure, returns an
+/// `Outcome` already fully formed, since every failure path here has a specific, distinct meaning.
 fn read_head(
     stream: &mut TcpStream,
     deadline: Instant,
 ) -> Result<(u16, Headers, Vec<u8>), Outcome> {
     let mut raw = Vec::new();
+    for _ in 0..=MAX_INTERIM_HEADS {
+        let (status, headers) = read_one_head(stream, deadline, &mut raw)?;
+        if !is_interim(status) {
+            return Ok((status, headers, raw));
+        }
+    }
+    Err(malformed(
+        &raw,
+        format!("more than {MAX_INTERIM_HEADS} interim (1xx) responses and no final one"),
+    ))
+}
+
+/// One status line and its headers, appended to `raw`.
+fn read_one_head(
+    stream: &mut TcpStream,
+    deadline: Instant,
+    raw: &mut Vec<u8>,
+) -> Result<(u16, Headers), Outcome> {
     let status_line = match read_line(stream, deadline) {
         ReadOutcome::Full(line) => line,
         ReadOutcome::TimedOut(partial) if partial.is_empty() => return Err(Outcome::TimedOut),
@@ -331,8 +378,11 @@ fn read_head(
         ReadOutcome::Eof(partial) => {
             return Err(malformed(&partial, "connection closed mid status line"))
         }
-        ReadOutcome::Err(e) => {
-            return Err(malformed(&[], format!("error reading status line: {e}")))
+        ReadOutcome::Err(partial, e) => {
+            return Err(malformed(
+                &partial,
+                format!("error reading status line: {e}"),
+            ))
         }
     };
     raw.extend_from_slice(&status_line);
@@ -340,7 +390,7 @@ fn read_head(
         Some(s) => s,
         None => {
             return Err(malformed(
-                &raw,
+                raw,
                 "status line did not parse as HTTP/x.y CODE ...",
             ))
         }
@@ -352,20 +402,21 @@ fn read_head(
             ReadOutcome::Full(line) => line,
             ReadOutcome::TimedOut(partial) => {
                 raw.extend_from_slice(&partial);
-                return Err(malformed(&raw, "timed out while reading headers"));
+                return Err(malformed(raw, "timed out while reading headers"));
             }
             ReadOutcome::Eof(partial) => {
                 raw.extend_from_slice(&partial);
-                return Err(malformed(&raw, "connection closed mid headers"));
+                return Err(malformed(raw, "connection closed mid headers"));
             }
-            ReadOutcome::Err(e) => {
-                return Err(malformed(&raw, format!("error reading headers: {e}")))
+            ReadOutcome::Err(partial, e) => {
+                raw.extend_from_slice(&partial);
+                return Err(malformed(raw, format!("error reading headers: {e}")));
             }
         };
         raw.extend_from_slice(&line);
         if raw.len() > MAX_HEAD_BYTES {
             return Err(malformed(
-                &raw,
+                raw,
                 format!("response head exceeds the {MAX_HEAD_BYTES} byte cap - refusing to keep reading headers"),
             ));
         }
@@ -395,7 +446,7 @@ fn read_head(
                 if let Some(existing) = header_value(&headers, "content-length") {
                     if existing != value {
                         return Err(malformed(
-                            &raw,
+                            raw,
                             format!(
                                 "conflicting Content-Length headers: {existing:?} and {value:?}"
                             ),
@@ -411,12 +462,12 @@ fn read_head(
         // Any other unparseable header line is tolerated (skipped): a stray informational line here
         // should not sink a response that otherwise has a perfectly good status and body.
     }
-    Ok((status, headers, raw))
+    Ok((status, headers))
 }
 
 /// A Content-Length header value as a length: one decimal number, or a comma list of identical
 /// ones (RFC 9110 section 8.6). `None` for anything else - negative, non-numeric, or disagreeing.
-fn content_length_value(v: &str) -> Option<usize> {
+pub(crate) fn content_length_value(v: &str) -> Option<usize> {
     let mut parts = v.split(',').map(|p| p.trim().parse::<usize>().ok());
     let first = parts.next()??;
     parts.all(|p| p == Some(first)).then_some(first)
@@ -438,7 +489,7 @@ fn read_chunked_body(stream: &mut TcpStream, deadline: Instant, raw: &[u8]) -> O
                 seen.extend_from_slice(&partial);
                 return malformed(&seen, "connection closed mid chunked body");
             }
-            ReadOutcome::Err(e) => {
+            ReadOutcome::Err(_, e) => {
                 return malformed(&seen, format!("error reading chunk size: {e}"))
             }
         };
@@ -498,7 +549,7 @@ fn read_chunked_body(stream: &mut TcpStream, deadline: Instant, raw: &[u8]) -> O
                         seen.extend_from_slice(&partial);
                         return malformed(&seen, "connection closed mid chunked trailer");
                     }
-                    ReadOutcome::Err(e) => {
+                    ReadOutcome::Err(_, e) => {
                         return malformed(&seen, format!("error reading chunked trailer: {e}"))
                     }
                 }
@@ -521,7 +572,7 @@ fn read_chunked_body(stream: &mut TcpStream, deadline: Instant, raw: &[u8]) -> O
                 body.extend_from_slice(&partial);
                 return malformed(&seen, "connection closed mid chunk body");
             }
-            ReadOutcome::Err(e) => {
+            ReadOutcome::Err(_, e) => {
                 return malformed(&seen, format!("error reading chunk body: {e}"))
             }
         };
@@ -559,7 +610,9 @@ fn read_chunked_body(stream: &mut TcpStream, deadline: Instant, raw: &[u8]) -> O
                 seen.extend_from_slice(&partial);
                 return malformed(&seen, "connection closed after a chunk body");
             }
-            ReadOutcome::Err(e) => return malformed(&seen, format!("error after chunk body: {e}")),
+            ReadOutcome::Err(_, e) => {
+                return malformed(&seen, format!("error after chunk body: {e}"))
+            }
         }
     }
 }
@@ -577,6 +630,22 @@ pub fn host_line(addr: impl std::fmt::Display, headers: &[(String, String)]) -> 
         String::new()
     } else {
         format!("Host: {addr}\r\n")
+    }
+}
+
+/// The default `content-type` line, or nothing when the caller declares its own.
+///
+/// ONE RULE FOR ALL THREE LANES, because the probe, the streams and the load must send the same
+/// request: a gateway that requires a content-type on a JSON body would answer 415 to a lane that
+/// omits it, and a strict one refuses a lane that sends two.
+pub fn content_type_line(headers: &[(String, String)]) -> &'static str {
+    if headers
+        .iter()
+        .any(|(n, _)| n.eq_ignore_ascii_case("content-type"))
+    {
+        ""
+    } else {
+        "content-type: application/json\r\n"
     }
 }
 
@@ -691,17 +760,8 @@ fn send(
     request.extend_from_slice(format!("{method} {path} HTTP/1.1\r\n").as_bytes());
     request.extend_from_slice(host_line(addr, headers).as_bytes());
     request.extend_from_slice(format!("Content-Length: {}\r\n", body.len()).as_bytes());
-    // THE PROBE AND THE LOAD MUST SEND THE SAME REQUEST, matching what gen.rs's build_request sets:
-    // a gateway that requires content-type on a JSON body would otherwise answer 415 to the probe
-    // and be published as NOT SERVING a pairing it would have loaded fine, a gateway property
-    // asserted from a malformed request of ours, the worst direction for this error to run. A
-    // caller may still override it below.
-    if json_body
-        && !headers
-            .iter()
-            .any(|(n, _)| n.eq_ignore_ascii_case("content-type"))
-    {
-        request.extend_from_slice(b"content-type: application/json\r\n");
+    if json_body {
+        request.extend_from_slice(content_type_line(headers).as_bytes());
     }
     // Always close: this client never pools connections, so there is nothing to keep alive for.
     request.extend_from_slice(b"Connection: close\r\n");
@@ -779,7 +839,7 @@ fn send(
                     ),
                 )
             }
-            ReadOutcome::Err(e) => malformed(&raw, format!("error reading body: {e}")),
+            ReadOutcome::Err(_, e) => malformed(&raw, format!("error reading body: {e}")),
         };
     }
 
@@ -803,7 +863,7 @@ fn send(
             headers: resp_headers,
             body: partial,
         }),
-        ReadOutcome::Err(e) => malformed(&raw, format!("error reading body: {e}")),
+        ReadOutcome::Err(_, e) => malformed(&raw, format!("error reading body: {e}")),
     }
 }
 
@@ -1016,6 +1076,8 @@ pub struct SseReader {
     /// drained (cursor back to 0) before Phase::Chunked/Identity begins.
     raw_scanned: usize,
     body_scanned: usize,
+    /// Interim (1xx) heads skipped so far, capped at `MAX_INTERIM_HEADS`.
+    interim_heads: usize,
     status: Option<u16>,
     /// Data lines accumulated for the event that has not been dispatched yet.
     pending: Option<String>,
@@ -1055,6 +1117,7 @@ impl SseReader {
             body: Vec::new(),
             raw_scanned: 0,
             body_scanned: 0,
+            interim_heads: 0,
             status: None,
             pending: None,
             events_seen: 0,
@@ -1169,7 +1232,8 @@ impl SseReader {
         Step::Done(end)
     }
 
-    /// `None` = the head completed and the phase moved on, so the caller should loop again.
+    /// `None` = a head completed, so the caller should loop again: in the body phase after the final
+    /// head, still in `Phase::Head` after an interim (1xx) one.
     fn try_head(&mut self) -> Option<Step> {
         let from = self.raw_scanned.saturating_sub(3);
         let Some(cut) = find_head_end(&self.raw[from..]).map(|c| from + c) else {
@@ -1186,6 +1250,15 @@ impl SseReader {
                 "status line did not parse as HTTP/x.y CODE ...".into(),
             )));
         };
+        if is_interim(status) {
+            self.interim_heads += 1;
+            if self.interim_heads > MAX_INTERIM_HEADS {
+                return Some(self.finish_with(SseEnd::Malformed(format!(
+                    "more than {MAX_INTERIM_HEADS} interim (1xx) responses and no final one"
+                ))));
+            }
+            return None;
+        }
         self.status = Some(status);
         let mut headers = Headers::new();
         for line in lines {
@@ -1401,7 +1474,7 @@ fn take_front(buf: &mut Vec<u8>, scanned: &mut usize, upto: usize) -> Vec<u8> {
 }
 
 /// Byte offset just past the blank line that ends the response head, if it has all arrived.
-fn find_head_end(buf: &[u8]) -> Option<usize> {
+pub(crate) fn find_head_end(buf: &[u8]) -> Option<usize> {
     /* THE EARLIER TERMINATOR WINS, because both searches run over a buffer that already contains
     BODY bytes from the same read. This used to consult the bare-LF form only when no `\r\n\r\n`
     existed ANYWHERE, so a CRLF pair occurring later in the SSE body beat the bare-LF blank line
@@ -1417,14 +1490,13 @@ fn find_head_end(buf: &[u8]) -> Option<usize> {
     overstated TTFT, on a gateway doing nothing wrong.
 
     `\r\n\r\n` is `0D 0A 0D 0A` and does not contain `0A 0A`, so the two searches cannot match
-    inside one another and `min` is exactly "whichever blank line came first". */
+    inside one another. The bare-LF search (some minimal peers, and this repo's own test servers,
+    emit such heads) therefore only has to look in front of the CRLF one, and wins when it matches;
+    stopping there keeps the load generator from scanning every response body for it. */
     let crlf = buf.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4);
-    // Tolerate bare-LF heads, which some minimal peers (and this repo's own test servers) emit.
-    let lf = buf.windows(2).position(|w| w == b"\n\n").map(|i| i + 2);
-    match (crlf, lf) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    }
+    let head = &buf[..crlf.unwrap_or(buf.len())];
+    let lf = head.windows(2).position(|w| w == b"\n\n").map(|i| i + 2);
+    lf.or(crlf)
 }
 
 /// POSTs like `post_json`, then reads Server-Sent-Event `data:` frames off the response body
@@ -1433,9 +1505,9 @@ fn find_head_end(buf: &[u8]) -> Option<usize> {
 /// `budget` is a bare event count, or an `SseBudget::Content` when the caller is measuring DELIVERY
 /// rather than framing - see `SseBudget`.
 ///
-/// Decodes `Transfer-Encoding: chunked` framing (see `ChunkedLineSource`) before splitting SSE
-/// lines out of the body, since that is the framing hyper (and thus the mock, and thus this
-/// harness's own recorded fixtures) actually uses for an open-ended stream.
+/// The blocking lane: `metric.rs` times its one-at-a-time streams with it, while the concurrent
+/// stream windows use `post_json_sse_async`. Both feed the same `SseReader`, which decodes
+/// `Transfer-Encoding: chunked` before splitting SSE lines out of the body.
 pub fn post_json_sse(
     addr: SocketAddr,
     path: &str,
@@ -1702,15 +1774,7 @@ fn build_sse_request(
     request.extend_from_slice(format!("POST {path} HTTP/1.1\r\n").as_bytes());
     request.extend_from_slice(host_line(addr, headers).as_bytes());
     request.extend_from_slice(format!("Content-Length: {}\r\n", body.len()).as_bytes());
-    // THE PROBE AND THE LOAD MUST SEND THE SAME REQUEST, matching gen.rs's build_request: a gateway
-    // that requires content-type on a JSON body would otherwise answer 415 to the probe and be
-    // published as NOT SERVING a pairing it would have loaded fine.
-    if !headers
-        .iter()
-        .any(|(n, _)| n.eq_ignore_ascii_case("content-type"))
-    {
-        request.extend_from_slice(b"content-type: application/json\r\n");
-    }
+    request.extend_from_slice(content_type_line(headers).as_bytes());
     request.extend_from_slice(b"Connection: close\r\n");
     for (name, value) in headers {
         request.extend_from_slice(format!("{name}: {value}\r\n").as_bytes());
@@ -1995,6 +2059,83 @@ mod tests {
         }
     }
 
+    // NOT ANSWERING IS NOT ANSWERING BADLY. The probe asks again after the first and writes the cell
+    // off after the second, and `seen` is all it has to tell them apart.
+    #[test]
+    fn only_a_peer_that_sent_no_response_leaves_seen_empty() {
+        let silent = spawn_server(|conn| {
+            let _ = read_request_head(&conn);
+        });
+        match post_json(silent, "/x", b"{}", &[], Duration::from_secs(5)) {
+            Outcome::Malformed { seen, .. } => assert!(seen.is_empty(), "{seen:?}"),
+            other => panic!("a close before any response must be Malformed, got {other:?}"),
+        }
+        // Our own cap firing on a status line is bytes that arrived, not silence.
+        let endless = spawn_server(|mut conn| {
+            let _ = read_request_head(&conn);
+            let _ = conn.write_all(&vec![b'a'; 70 * 1024]);
+            thread::sleep(Duration::from_millis(500));
+        });
+        match post_json(endless, "/x", b"{}", &[], Duration::from_secs(5)) {
+            Outcome::Malformed { seen, message } => {
+                assert!(!seen.is_empty());
+                assert!(message.contains("cap"), "{message:?}");
+            }
+            other => panic!("an over-long status line must be Malformed, got {other:?}"),
+        }
+    }
+
+    // AN INTERIM RESPONSE IS NOT THE ANSWER (RFC 9110 section 15.2). A gateway relaying a 103 ahead
+    // of its 200 was read as answering 103 and published as not serving the cell.
+    #[test]
+    fn interim_responses_are_read_past_to_the_final_one_on_both_lanes() {
+        const HINTS: &str = "HTTP/1.1 103 Early Hints\r\nLink: </s.css>\r\n\r\n";
+        let too_many = HINTS.repeat(MAX_INTERIM_HEADS + 1);
+        let ask = |reply: String| {
+            let addr = spawn_server(move |mut conn| {
+                let _ = read_request_head(&conn);
+                let _ = conn.write_all(reply.as_bytes());
+            });
+            post_json(addr, "/x", b"{}", &[], Duration::from_secs(5))
+        };
+        match ask(format!(
+            "HTTP/1.1 100 Continue\r\n\r\n{HINTS}HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+        )) {
+            Outcome::Response(r) => {
+                assert_eq!(r.status, 200);
+                assert_eq!(r.body(), b"ok");
+                assert_eq!(
+                    r.header("link"),
+                    None,
+                    "an interim head is not this response's"
+                );
+            }
+            other => panic!("expected the final response, got {other:?}"),
+        }
+        match ask("HTTP/1.1 101 Switching Protocols\r\nContent-Length: 0\r\n\r\n".to_string()) {
+            Outcome::Response(r) => assert_eq!(r.status, 101, "101 is final"),
+            other => panic!("expected the 101 itself, got {other:?}"),
+        }
+        match ask(format!("{too_many}HTTP/1.1 200 OK\r\n\r\n")) {
+            Outcome::Malformed { message, .. } => assert!(message.contains("interim"), "{message}"),
+            other => panic!("an endless run of interim heads must be refused, got {other:?}"),
+        }
+
+        let mut stream = format!("{HINTS}{SSE_HEAD}").into_bytes();
+        stream.extend_from_slice(&chunked(&["data: a\n\n"]));
+        for split in [1, stream.len()] {
+            let out = read_all(&stream, 64, split);
+            assert_eq!(out.status, Some(200), "split {split}");
+            assert_eq!(out.frames, vec!["a".to_string()], "split {split}");
+        }
+        let out = read_all(too_many.as_bytes(), 64, too_many.len());
+        assert!(
+            matches!(out.end, SseEnd::Malformed(ref m) if m.contains("interim")),
+            "got {:?}",
+            out.end
+        );
+    }
+
     #[test]
     fn headers_are_sent_exactly_as_supplied_including_duplicates() {
         let addr = spawn_server(|mut conn| {
@@ -2047,21 +2188,50 @@ mod tests {
     // A server that holds a known pause before the first frame and a different known pause between
     // the rest is what makes the two quantities separable: if the offsets were fabricated, or all
     // stamped at once at the end, the first gap and the later gaps would not differ.
+    // Asserted on BOTH lanes, because each keeps its own clock: the blocking one times the published
+    // TTFT, and the async one's gaps are what the concurrent-streams gate counts stalls in.
     #[test]
     fn sse_records_when_each_frame_arrived_not_just_that_it_did() {
-        let addr = spawn_server(|mut conn| {
+        assert_paced(&post_json_sse(
+            paced_sse_server(),
+            "/x",
+            b"{}",
+            &[],
+            Duration::from_secs(5),
+            10,
+            None,
+        ));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime for the async lane");
+        assert_paced(&rt.block_on(post_json_sse_async(
+            paced_sse_server(),
+            "/x",
+            b"{}",
+            &[],
+            Duration::from_secs(5),
+            10,
+            None,
+        )));
+    }
+
+    /// One stream with a long wait for the FIRST token and shorter ones between the rest, all of
+    /// them well clear of scheduling noise.
+    fn paced_sse_server() -> SocketAddr {
+        spawn_server(|mut conn| {
             let _ = read_request_head(&conn);
             let _ = conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n");
-            // A deliberately long wait for the FIRST token, then quick ones after it.
-            thread::sleep(Duration::from_millis(150));
+            thread::sleep(Duration::from_millis(400));
             let _ = conn.write_all(b"data: first\n\n");
             for i in 0..2 {
-                thread::sleep(Duration::from_millis(30));
+                thread::sleep(Duration::from_millis(150));
                 let _ = conn.write_all(format!("data: next-{i}\n\n").as_bytes());
             }
-        });
+        })
+    }
 
-        let outcome = post_json_sse(addr, "/x", b"{}", &[], Duration::from_secs(5), 10, None);
+    fn assert_paced(outcome: &SseOutcome) {
         assert_eq!(outcome.frames.len(), 3);
         assert_eq!(
             outcome.frame_offsets_us.len(),
@@ -2073,28 +2243,20 @@ mod tests {
         // the clock is real, not that the machine is fast.
         let ttft_us = outcome.frame_offsets_us[0];
         assert!(
-            (100_000..2_000_000).contains(&ttft_us),
-            "first frame should land near the server's 150ms pause, got {ttft_us}us"
+            (300_000..3_000_000).contains(&ttft_us),
+            "first frame should land near the server's 400ms pause, got {ttft_us}us"
         );
 
-        // Offsets are cumulative from the request, so they only ever increase.
+        // THE DISCRIMINATING CHECK. Every later frame lands about one pause after the one before it:
+        // a single timestamp reused for all of them, or offsets stamped once at the end, puts the
+        // gaps at zero.
         for w in outcome.frame_offsets_us.windows(2) {
             assert!(
-                w[1] >= w[0],
-                "frame arrival times must not go backwards: {:?}",
+                w[1] >= w[0] + 50_000 && w[1] - w[0] < ttft_us,
+                "each gap should land near the server's 150ms pause: {:?}",
                 outcome.frame_offsets_us
             );
         }
-
-        // THE DISCRIMINATING CHECK. The gap after the first token is much smaller than the wait for
-        // it. A single timestamp reused for every frame, or offsets stamped once at the end, would
-        // make these equal - so this is what distinguishes a real per-frame clock from a plausible
-        // looking one.
-        let first_gap = outcome.frame_offsets_us[1] - outcome.frame_offsets_us[0];
-        assert!(
-            first_gap < ttft_us,
-            "the 30ms inter-frame gap ({first_gap}us) must be clearly smaller than the 150ms time to first token ({ttft_us}us)"
-        );
     }
 
     #[test]

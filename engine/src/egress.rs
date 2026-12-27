@@ -267,6 +267,8 @@ fn sudo_sh(script: &str, arg: &str) -> Result<(), String> {
 #[derive(Debug)]
 pub struct Isolation {
     restored: bool,
+    /// `sudo_sh`, except in tests.
+    run: fn(&str, &str) -> Result<(), String>,
 }
 
 impl Isolation {
@@ -276,8 +278,20 @@ impl Isolation {
             return Ok(());
         }
         self.restored = true;
-        sudo_sh(RESTORE, "")
+        (self.run)(RESTORE, "")
     }
+}
+
+/// Switch the box resolver to `conf` through `run`. The guard exists BEFORE the switch, because
+/// `ENGAGE` moves the box's own resolv.conf aside in its first step: a failure after that still has
+/// to put it back, and `RESTORE` does nothing when nothing was moved.
+fn engage_with(run: fn(&str, &str) -> Result<(), String>, conf: &str) -> Result<Isolation, String> {
+    let guard = Isolation {
+        restored: false,
+        run,
+    };
+    run(ENGAGE, conf).map_err(|e| format!("could not switch /etc/resolv.conf: {e}"))?;
+    Ok(guard)
 }
 
 impl Drop for Isolation {
@@ -423,9 +437,7 @@ pub fn isolate(mock: SocketAddr, gw_dir: &Path) -> Result<Option<Isolation>, Str
             ))
         }
     }
-    sudo_sh(ENGAGE, &resolv_conf(ip))
-        .map_err(|e| format!("could not switch /etc/resolv.conf: {e}"))?;
-    let mut iso = Isolation { restored: false };
+    let mut iso = engage_with(sudo_sh, &resolv_conf(ip))?;
     if let Err(e) = verify_box_resolver(ip) {
         let _ = iso.restore();
         return Err(format!(
@@ -577,6 +589,38 @@ mod tests {
             !c.contains("search"),
             "no search domains: every name goes to the mock as asked"
         );
+    }
+
+    // A HALF-DONE SWITCH IS UNDONE. The guard used to be built only once the switch had succeeded, so
+    // a failure after the box's resolv.conf had been moved aside left the box with no resolver.
+    #[test]
+    fn a_resolver_switch_that_fails_part_way_still_puts_the_boxs_own_back() {
+        use std::cell::RefCell;
+        thread_local! {
+            static CALLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        }
+        fn fail_to_engage(script: &str, _arg: &str) -> Result<(), String> {
+            CALLS.with_borrow_mut(|c| c.push(script.to_string()));
+            if script == ENGAGE {
+                Err("disk full".into())
+            } else {
+                Ok(())
+            }
+        }
+        let e = engage_with(fail_to_engage, "nameserver 127.0.0.1\n")
+            .expect_err("the switch failed, so there is no isolation");
+        assert!(e.contains("disk full"), "{e}");
+        assert_eq!(CALLS.take(), vec![ENGAGE.to_string(), RESTORE.to_string()]);
+
+        // A switch that took is put back once, whether or not the caller asked for it.
+        fn record(script: &str, _arg: &str) -> Result<(), String> {
+            CALLS.with_borrow_mut(|c| c.push(script.to_string()));
+            Ok(())
+        }
+        let mut iso = engage_with(record, "").expect("the switch took");
+        assert_eq!(iso.restore(), Ok(()));
+        drop(iso);
+        assert_eq!(CALLS.take(), vec![ENGAGE.to_string(), RESTORE.to_string()]);
     }
 
     // The engine's preflight query against a stand-in responder that answers like the mock's.
