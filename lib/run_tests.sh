@@ -7,11 +7,10 @@
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
-# A test known to be broken is still run and still shown, but does not fail the run. Delete its line
-# together with the repair.
+# A test known to be broken is still run and still shown, but does not fail the run. Add it as a case
+# that prints the reason, and delete that case together with the repair.
 known_broken() {
   case "$1" in
-    lib/ssh_clients_test.py) echo "its AWS and ssh stubs predate the run-local key, group and exit status of run-mutants-ec2.sh" ;;
     *) return 1 ;;
   esac
 }

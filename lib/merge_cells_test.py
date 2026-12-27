@@ -127,8 +127,8 @@ class Refusals(unittest.TestCase):
 
     def test_a_missing_cell_is_refused_unless_partial(self):
         pieces = split(self.snap, self.units[1:])
-        with self.assertRaisesRegex(MergeError, 'missing'):
-            merge(pieces, full_grid())
+        with self.assertRaisesRegex(MergeError, r"missing \['openai>openai'\]"):
+            merge(pieces, merge_cells.coords(self.snap))
         self.assertEqual(len(merge(pieces)['cell_runs']), 35)
 
     def test_a_different_instrument_build_or_calibration_is_refused(self):
@@ -140,8 +140,8 @@ class Refusals(unittest.TestCase):
             for k in path[:-1]:
                 target = target[k]
             target[path[-1]] = value
-            with self.assertRaises(MergeError, msg=path):
-                merge(pieces, full_grid())
+            with self.assertRaisesRegex(MergeError, 'differs between boxes', msg=path):
+                merge(pieces, merge_cells.coords(self.snap))
 
     def test_an_unqualified_box_is_refused(self):
         pieces = split(self.snap, self.units)

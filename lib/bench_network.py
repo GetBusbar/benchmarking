@@ -42,7 +42,7 @@ def create(client, run_id, zone, journal):
         record('association_id', client.associate_route_table(RouteTableId=table, SubnetId=subnet)['AssociationId'])
         record('ready', True)
         return state
-    except Exception:
+    except BaseException:  # a signal arrives as KeyboardInterrupt, and no caller knows this network yet
         cleanup(client, state, journal)
         raise
 

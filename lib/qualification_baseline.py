@@ -7,9 +7,12 @@ import statistics
 import sys
 
 
-def median_for(records, engine, mock_sha):
+def median_for(records, engine, mock_sha, instance_type):
     values=[]
     for record in records:
+        # run-on-ec2.sh stamps "AWS <instance type> (...)"; every amd64 type runs the same mock binary.
+        if not str(record.get('hardware') or '').startswith(f'AWS {instance_type} '):
+            continue
         rig=record.get('rig') or {}
         if (rig.get('engine') or {}).get('commit') != engine or (rig.get('mock') or {}).get('sha256') != mock_sha:
             continue
@@ -56,7 +59,7 @@ def resolve(root, rig_dir, engine, arch, instance_type):
     for path in (root/'results/snapshots').glob('result_*.json'):
         try:records.append(json.loads(path.read_text()))
         except (ValueError,OSError):continue
-    return median_for(records,engine,mock)
+    return median_for(records,engine,mock,instance_type)
 
 if __name__=='__main__':
     value=resolve(Path(sys.argv[1]),Path(sys.argv[2]),*sys.argv[3:])

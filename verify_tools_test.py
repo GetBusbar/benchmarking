@@ -19,6 +19,7 @@
 # Run: python3 verify_tools_test.py
 
 import copy
+import hashlib
 import json
 import os
 import shutil
@@ -82,7 +83,11 @@ def snapshot(cell):
     }
 
 
-def run(tool, cell, extra_files=None, cwd_elsewhere=False):
+BASE = "result_fixture_2026-07-30T00-00-00Z.json"
+RERUN = "result_fixture_2026-07-31T00-00-00Z.json"
+
+
+def run(tool, cell, extra_files=None, cwd_elsewhere=False, board=None, withdrawn=()):
     """Run one auditor over a one-gateway board and return (exit_code, output).
 
     `verify-frontier.py` deliberately PARSES engine/src/frontier.rs for the declared bounds rather than
@@ -90,7 +95,8 @@ def run(tool, cell, extra_files=None, cwd_elsewhere=False):
     as a failure rather than a pass. The fixture tree therefore has to carry that file too.
 
     `extra_files` ({name: raw text}) lands beside the snapshot; `cwd_elsewhere` runs the tool from a
-    different directory, which an auditor anchored to its own file must not notice.
+    different directory, which an auditor anchored to its own file must not notice. 'board' is the
+    site/data.json the site was built from; 'withdrawn' names snapshots listed in withdrawn-runs.json.
     """
     d = tempfile.mkdtemp()
     elsewhere = tempfile.mkdtemp()
@@ -99,11 +105,23 @@ def run(tool, cell, extra_files=None, cwd_elsewhere=False):
         os.makedirs(os.path.join(d, "engine", "src"), exist_ok=True)
         shutil.copy(os.path.join(HERE, "engine", "src", "frontier.rs"),
                     os.path.join(d, "engine", "src", "frontier.rs"))
-        with open(os.path.join(d, "results", "snapshots", "result_fixture_2026-07-30T00-00-00Z.json"), "w") as f:
+        os.makedirs(os.path.join(d, "lib"))
+        shutil.copy(os.path.join(HERE, "lib", "published_snapshots.py"), os.path.join(d, "lib"))
+        with open(os.path.join(d, "results", "snapshots", BASE), "w") as f:
             json.dump(snapshot(cell), f)
         for name, text in (extra_files or {}).items():
             with open(os.path.join(d, "results", "snapshots", name), "w") as f:
                 f.write(text)
+        if board is not None:
+            os.makedirs(os.path.join(d, "site"))
+            with open(os.path.join(d, "site", "data.json"), "w") as f:
+                json.dump(board, f)
+        runs = {}
+        for name in withdrawn:
+            with open(os.path.join(d, "results", "snapshots", name), "rb") as f:
+                runs[hashlib.sha256(f.read()).hexdigest()] = {"reason": "fixture"}
+        with open(os.path.join(d, "results", "withdrawn-runs.json"), "w") as f:
+            json.dump({"runs": runs}, f)
         shutil.copy(os.path.join(HERE, tool), d)
         p = subprocess.run([sys.executable, os.path.join(d, tool)], cwd=elsewhere if cwd_elsewhere else d,
                            capture_output=True, text=True)
@@ -128,6 +146,23 @@ def _undisclosed_floor():
         r["rps"], r["concurrency"], r["p99_us"], r["lower_bound"] = 100.0, 8, 900, False
         r["first_disqualified_conc"] = None
     return bad
+
+
+def _interrupted():
+    """A sweep the rig stopped at c=64: every rate is a floor, and a reading whose boundary was never
+    reached says why in its absences. Only the 1ms bound broke, at c=16, before the stop."""
+    c = copy.deepcopy(CLEAN_CELL)
+    c["perf"]["sweep_max_proxy"][2]["fail"] = 0
+    c["perf"]["sweep_max_proxy"].append({"conc": 64, "ok": 90, "rps": 90.0, "p99_us": 2600, "fail": 4})
+    for r, bound in zip(c["perf"]["frontier"], ("1ms", "5ms", "10ms", "50ms", "100ms", "unbounded")):
+        r["lower_bound"] = True
+        if bound != "1ms":
+            r["first_disqualified_conc"] = None
+            c["absences"][f"perf.frontier.{bound}.first_disqualified_conc"] = {
+                "reason": "rig_limited",
+                "detail": "sweep interrupted by the rig at c=64: could not spawn a load thread; c=64 was not "
+                          "completed and nothing above it was tested, so this rate is a lower bound"}
+    return c
 
 
 def mutate(**changes):
@@ -197,8 +232,8 @@ def main():
     expect("a NEGATIVE cpu_us_per_request FAILS", c, o, True, "negative")
 
     # RED: a peak below the steady state it peaked from.
-    c, o = run("audit-every-metric.py", mutate(memory__peak_rss_mib=50.0))
-    expect("a peak below its own steady state FAILS", c, o, True)
+    c, o = run("audit-every-metric.py", mutate(memory__peak_rss_mib=150.0, memory__recovered_rss_mib=140.0))
+    expect("a peak below its own steady state FAILS", c, o, True, "is below steady_state")
 
     # RED: recovered above peak - it cannot recover to above its own maximum.
     c, o = run("audit-every-metric.py", mutate(memory__recovered_rss_mib=9999.0))
@@ -228,17 +263,28 @@ def main():
     c, o = run("verify-frontier.py", CLEAN_CELL)
     expect("a frontier that re-derives from its rungs passes", c, o, False)
 
-    interrupted = copy.deepcopy(CLEAN_CELL)
-    interrupted["perf"]["sweep_max_proxy_interrupted"] = True
-    for reading in interrupted["perf"]["frontier"]:
-        for key in ["rps", "concurrency", "p99_us", "first_disqualified_conc"]:
-            reading[key] = None
-        reading["lower_bound"] = False
-    c, o = run("verify-frontier.py", interrupted)
-    expect("an explicit interrupted sweep withholds completed readings", c, o, False)
-    interrupted["perf"]["frontier"][-1]["rps"] = 1.0
-    c, o = run("verify-frontier.py", interrupted)
-    expect("an interrupted sweep claiming throughput FAILS", c, o, True)
+    # A sweep the rig stopped keeps its rates, all of them floors.
+    c, o = run("verify-frontier.py", _interrupted())
+    expect("an interrupted sweep that publishes floors passes", c, o, False)
+    c, o = run("verify-frontier.py", _with(_interrupted(), lambda x: x["perf"]["frontier"][-1].update(
+        lower_bound=False)))
+    expect("an interrupted sweep that hides a floor FAILS", c, o, True, "lower_bound=False")
+    c, o = run("verify-frontier.py", _with(CLEAN_CELL, lambda x: x["perf"]["frontier"][-1].update(
+        lower_bound=True)))
+    expect("a floor claimed with no interruption recorded FAILS", c, o, True, "lower_bound=True")
+
+    # A client-only protocol publishes six absences and no sweep. That is nothing to re-derive, not a
+    # defect - but a board with nothing else on it has proved nothing either.
+    absent = copy.deepcopy(CLEAN_CELL)
+    absent["perf"]["sweep_max_proxy"] = []
+    for reading in absent["perf"]["frontier"]:
+        reading.update(rps=None, concurrency=None, p99_us=None, first_disqualified_conc=None, lower_bound=False)
+    c, o = run("verify-frontier.py", {"openai": CLEAN_CELL, "ag-ui": absent})
+    expect("an all-absent frontier with no sweep is not a failure", c, o, False, "publish no rate")
+    c, o = run("verify-frontier.py", absent)
+    expect("a board with nothing to re-derive is NOT a pass", c, o, True, "NOT A PASS")
+    c, o = run("verify-frontier.py", _with(absent, lambda x: x["perf"]["frontier"][-1].update(rps=1.0)))
+    expect("a rate with no sweep behind it FAILS", c, o, True, "no sweep")
 
     # RED: the published rate is not the maximum its own rungs support. This is the check that would
     # have caught the tie-break bug, and it had no test at all until now.
@@ -300,6 +346,39 @@ def main():
         r["lower_bound"] = True
     c, o = run("verify-turnover.py", good)
     expect("a DISCLOSED floor passes", c, o, False, "DISCLOSED FLOOR")
+
+    # A faster rung excluded only for failing decides the peak, even with a clean slower rung above it.
+    hidden = _with(CLEAN_CELL, lambda x: x["perf"].update(sweep_max_proxy=[
+        {"conc": 8, "ok": 100, "rps": 100.0, "p99_us": 900, "fail": 0},
+        {"conc": 16, "ok": 120, "rps": 120.0, "p99_us": 1500, "fail": 0},
+        {"conc": 32, "ok": 130, "rps": 130.0, "p99_us": 2500, "fail": 1},
+        {"conc": 64, "ok": 110, "rps": 110.0, "p99_us": 2600, "fail": 0}]))
+    c, o = run("verify-turnover.py", hidden)
+    expect("a faster rung excluded for failing is a cliff that MATTERS, not a proof", c, o, False,
+           "CLIFF-THAT-MATTERS (1)", absent="EVERY published maximum")
+
+    print("verify-latency.py (TTFT disclosure):")
+    c, o = run("verify-latency.py", _with(CLEAN_CELL, lambda x: (
+        x["perf"].update(added_latency_p99_us=None), x["stream"].update(added_ttft_p99_us=400))))
+    expect("a cell with TTFT but no added latency is still counted", c, o, False,
+           "1 cell(s) publish added-TTFT")
+
+    print("which snapshots and cells the auditors read:")
+    layered = {"gateways": [{"key": "fixture", "snapshot_file": BASE, "matrix": {"upstreams": {"openai": {
+        "cells": {"openai": {"__run": {"file": RERUN}}}}}}}]}
+    for tool, broken in (
+            ("verify-latency.py", mutate(perf__added_latency_p99_us=999)),
+            ("audit-every-metric.py", mutate(memory__idle_rss_mib=-5.0)),
+            ("verify-frontier.py", _with(CLEAN_CELL, lambda x: x["perf"]["frontier"][-1].update(rps=9999.0))),
+            ("verify-turnover.py", _undisclosed_floor())):
+        c, o = run(tool, CLEAN_CELL, extra_files={RERUN: json.dumps(snapshot(broken))}, board=layered)
+        expect(f"{tool}: a defect in a cell layered in from a scoped re-run FAILS", c, o, True)
+        c, o = run(tool, broken, extra_files={RERUN: json.dumps(snapshot(CLEAN_CELL))}, board=layered)
+        expect(f"{tool}: the base cell that re-run replaced is not checked", c, o, False)
+        c, o = run(tool, CLEAN_CELL, board=layered)
+        expect(f"{tool}: a published snapshot missing from disk FAILS", c, o, True, RERUN)
+        c, o = run(tool, CLEAN_CELL, extra_files={RERUN: json.dumps(snapshot(broken))}, withdrawn=(RERUN,))
+        expect(f"{tool}: a withdrawn run is not checked", c, o, False)
 
     print("every auditor:")
     # A SNAPSHOT THE TOOL COULD NOT READ IS NOT COVERED BY ITS PASS. Each of these used to print one

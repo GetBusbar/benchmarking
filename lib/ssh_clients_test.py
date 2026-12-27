@@ -33,6 +33,9 @@ class SSHClientTests(unittest.TestCase):
             shutil.copy2(REPO / "lib/ssh_trust.py", source / "lib/ssh_trust.py")
             (source / "results/snapshots").mkdir(parents=True)
             (state / "gateway-bench-key.pem").write_text("fixture, not a private key\n")
+            # run-mutants-ec2.sh asks a public service which address to open SSH to.
+            (bins / "curl").write_text("#!/bin/sh\necho 192.0.2.9\n")
+            (bins / "curl").chmod(0o755)
             calls = root / "calls.jsonl"
             environment = dict(os.environ, PATH=str(bins) + os.pathsep + os.environ["PATH"],
                 BENCH_STATE_DIR=str(state), CALLS=str(calls), FIXTURE_IP=IP,
@@ -59,11 +62,14 @@ elif name in ("aws", "bench-aws"):
             instances = [{"InstanceId": iid, "PublicIpAddress": ip}]
             if os.environ["AMBIGUOUS"] == "1": instances *= 2
             print(json.dumps({"Reservations": [{"Instances": instances}]}))
+        elif "KeyName" in query:
+            print("\\t".join(["engine-mutants", "engine-mutants-1-2-3", "engine-mutants-1-2-3", "sg-fixture", "now"]))
         elif "InstanceId" in query:
             print(iid + "\\t" + ip)
             if os.environ["AMBIGUOUS"] == "1": print(iid + "\\t" + ip)
         else: print(ip)
-    elif action == "describe-security-groups": print("sg-fixture")
+    elif action == "create-key-pair": print("PRIVATE KEY fixture, not a real key")
+    elif action == "create-security-group": print("sg-fixture")
     elif action == "get-parameter": print("ami-fixture")
     elif action == "run-instances": print(iid)
 elif name == "ssh-keyscan":
@@ -72,6 +78,7 @@ elif name == "ssh":
     if any("alive=" in arg for arg in args):
         print("alive=0\\ncells=1\\ndeadline=0\\nrundone=0")
     elif any("rundone=" in arg for arg in args): print("0\\nrundone=0")
+    elif any("mutants-rc" in arg for arg in args): print("0\\nrc=0")
     elif any("pgrep" in arg for arg in args): print("0")
     elif any("grep -a -E" in arg for arg in args): print("[cell 1/1] openai>openai: served")
 elif name == "rsync":
@@ -84,8 +91,9 @@ elif name == "sleep":
     if os.environ["AUTH_REFUSE"] == "1" and os.environ["CLIENT"] == "watch-orphans.sh":
         os.kill(os.getppid(), signal.SIGTERM)
 '''
+            # bench-aws sits beside ssh_trust.py and not on PATH, as in an operator's shell.
             for name in ["aws", "bench-aws", "ssh", "rsync", "ssh-keyscan", "sleep", "git", "python3"]:
-                command = bins / name
+                command = (source / "lib" if name == "bench-aws" else bins) / name
                 command.write_text("#!" + sys.executable + "\n" + stub)
                 command.chmod(0o755)
             if client == "bench-dashboard.py":

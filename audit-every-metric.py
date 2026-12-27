@@ -21,7 +21,6 @@
 # INVENTORY (how many cells publish it, how many are absent, and why), because a metric that is absent
 # everywhere is invisible to every check that only looks at values.
 
-import glob
 import json
 import os
 import sys
@@ -30,6 +29,8 @@ from collections import Counter, defaultdict
 # Anchored to this file, not the caller's cwd (bench-audit.py's ledger TOOL-03): from any other
 # directory a cwd-relative glob found nothing and the tool exited 0.
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+from published_snapshots import published_snapshots  # noqa: E402
 
 # Quantities that cannot be negative. A negative one is not a measurement of anything.
 NON_NEGATIVE = {
@@ -121,8 +122,8 @@ def scalar_fields(block):
 
 
 def main():
-    paths = sorted(glob.glob(os.path.join(HERE, "results", "snapshots", "*.json")))
-    if not paths:
+    paths, missing = published_snapshots(HERE)
+    if not paths and not missing:
         # The same rule bench-audit.py states: with zero snapshot files on disk nothing is published.
         # Anchored to this file, so this is an empty board, never a wrong cwd.
         print("SKIP: no snapshots present (empty board) - nothing published, nothing to audit")
@@ -131,13 +132,14 @@ def main():
     present = Counter()
     absent = Counter()
     absent_no_reason = defaultdict(list)
-    problems = []
+    problems = [f"site/data.json publishes {name} but it is not in results/snapshots - not examined"
+                for name in missing]
     warnings = []
     cells = 0
     gateways = set()
     unreadable = []
 
-    for p in paths:
+    for p, owns in paths:
         try:
             with open(p) as fh:
                 d = json.load(fh)
@@ -152,7 +154,7 @@ def main():
         gateways.add(gw)
         for eg, up in ((d.get("matrix") or {}).get("upstreams") or {}).items():
             for ing, cell in (up.get("cells") or {}).items():
-                if cell.get("served") is not True:
+                if cell.get("served") is not True or not owns(ing, eg):
                     continue
                 cells += 1
                 at = f"{gw} {ing}>{eg}"

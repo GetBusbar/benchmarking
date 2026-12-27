@@ -30,7 +30,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.environ.get("BENCH_STATE_DIR", os.path.expanduser("~/.cache/gateway-bench"))
-KEY = os.path.join(STATE, "gateway-bench-key.pem")
+KEY = os.path.join(STATE, os.environ.get("BENCH_KEY_NAME", "gateway-bench-key") + ".pem")
 SSH = ["ssh", "-o", "StrictHostKeyChecking=yes",
        "-o", "ConnectTimeout=6", "-o", "BatchMode=yes", "-i", KEY]
 SSH_PINS = {}
@@ -41,7 +41,8 @@ def authenticated_ssh(ip):
     if ip in SSH_PINS:
         return SSH_PINS[ip]
     response = subprocess.run(
-        ["aws", "ec2", "describe-instances", "--filters", f"Name=ip-address,Values={ip}",
+        [os.path.join(HERE, "lib", "bench-aws"), "ec2", "describe-instances",
+         "--filters", f"Name=ip-address,Values={ip}",
          "Name=tag:purpose,Values=gateway-bench", "Name=instance-state-name,Values=running",
          "--query", "Reservations[].Instances[].[InstanceId,PublicIpAddress]", "--output", "text"],
         capture_output=True, text=True, timeout=15)
@@ -169,12 +170,14 @@ def cell_fraction_done(phase_name):
 
 IP_RE = re.compile(r"ip=([0-9.]+)")
 TS_RE = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\]")
+UNIT_CELLS_RE = re.compile(r"\] launched \S+ for cells (\S+)")
+# The last line run-on-ec2.sh (or lib/ssh_trust.py) logs for a job that ends without DONE or INCOMPLETE.
+FAILED_RE = re.compile(r"\] (REFUSING: |run-instances FAILED|could not write \S+box\.json|wait running FAILED|"
+                       r"ssh never came up|PROVISION FAILED|FETCH FAILED|CANDIDATE: archive upload failed|"
+                       r"SKIPPED - )|could not authenticate the SSH key")
 
-# A cell whose verdict is one of these was skipped or refused, and cost almost nothing. Anything else
-# was measured, and is what the remaining time is actually made of.
-CHEAP = ("not_configurable", "untestable", "unprobed_auth")
-# A CELL IS SERVED ONLY IF THE ENGINE SAID SO. This used to count anything whose verdict was not one
-# of CHEAP, which is fail-open: a new line shaped like `[cell N/M] <id>: <anything>` silently became a
+# A CELL IS SERVED ONLY IF THE ENGINE SAID SO. This used to count anything whose verdict was not a
+# known skip, which is fail-open: a new line shaped like `[cell N/M] <id>: <anything>` silently became a
 # served cell. That happened the day a per-cell cost breakdown was added under the same prefix - every
 # measured cell counted twice, gateways showed "10/8 served", and the ETA hit zero while they were
 # still running. Listing what DOES count means an unrecognised line is ignored rather than believed.
@@ -204,7 +207,8 @@ def declared_served(gw):
 
 
 def fanout_logs():
-    """The per-gateway logs of the current fanout, keyed by gateway.
+    """The logs of the current fanout, keyed by gateway, or by <gateway>--<cells> for a box that runs only
+    some of a gateway's cells.
 
     A GATEWAY IS ONE THAT EXISTS, not one whose name happens to be in a filename. The log name is
     chosen by whoever launched the run, so an orchestration log - `fanout-validate-agentgateway.log`,
@@ -230,7 +234,7 @@ def fanout_logs():
         if not (f.startswith("fanout-") and f.endswith(".log")):
             continue
         name = f[len("fanout-"):-len(".log")]
-        if name in real:
+        if name.partition("--")[0] in real:
             out[name] = os.path.join(d, f)
     return out
 
@@ -242,7 +246,7 @@ def local_state(path):
             lines = f.read().split("\n")
     except OSError:
         return {}
-    st = {"ip": None, "start": None, "measuring": None, "terminal": None}
+    st = {"ip": None, "start": None, "measuring": None, "terminal": None, "why": None, "unit_cells": None}
     for ln in lines:
         m = IP_RE.search(ln)
         if m:
@@ -262,10 +266,17 @@ def local_state(path):
             if m:
                 h, mi, se = (int(x) for x in m.groups())
                 st["measuring"] = h * 3600 + mi * 60 + se
+        m = UNIT_CELLS_RE.search(ln)
+        if m:
+            st["unit_cells"] = len(m.group(1).split(","))
         if "] DONE" in ln:
             st["terminal"] = "DONE"
         elif "INCOMPLETE" in ln:
             st["terminal"] = "INCOMPLETE"
+        elif "launching a replacement box" in ln:
+            st.update(ip=None, measuring=None)  # both described the box that was just rejected
+        elif FAILED_RE.search(ln):
+            st["terminal"], st["why"] = "FAILED", ln[FAILED_RE.search(ln).start():].lstrip("] ")
     return st
 
 
@@ -366,13 +377,14 @@ def _since(now_s, start):
 def row_for(gw, path, now_s):
     st = local_state(path)
     if st.get("terminal"):
-        return dict(gw=gw, phase=st["terminal"], cells="-", served="-", elapsed="-", eta="-",
-                    done=st["terminal"] == "DONE", bad=st["terminal"] == "INCOMPLETE")
+        return dict(gw=gw, phase=(st.get("why") or st["terminal"])[:34], cells="-", served="-", elapsed="-",
+                    eta="-", done=st["terminal"] == "DONE", bad=st["terminal"] != "DONE")
 
     text = remote_tail(st.get("ip"))
     unreachable = text is None
     cells, total, served_done, phase, complete = parse_progress(text or "")
-    expect = declared_served(gw)
+    # A box that runs some of the cells is measured against those, not the gateway's whole grid.
+    expect = st.get("unit_cells") if "--" in gw else declared_served(gw)
     if unreachable:
         # NOTHING WAS READ, so nothing below may be presented as a reading: not a phase, not a count
         # of 0, not an ETA. Before measurement started, ssh refusing is what a booting box does; after
@@ -432,11 +444,12 @@ def row_for(gw, path, now_s):
 
 def render(rows):
     now = time.strftime("%H:%M:%S")
-    print(f"onthebench field run - {len(rows)} gateways{' ' * 28}{now}")
-    print(f"{'GATEWAY':<16} {'PHASE':<34} {'CELLS':<8} {'SERVED':<8} {'ELAPSED':<9} ETA")
+    w = max([16] + [len(r["gw"]) for r in rows])
+    print(f"onthebench field run - {len(rows)} box job(s){' ' * 28}{now}")
+    print(f"{'GATEWAY':<{w}} {'PHASE':<34} {'CELLS':<8} {'SERVED':<8} {'ELAPSED':<9} ETA")
     print("-" * 92)
     for r in rows:
-        print(f"{r['gw']:<16} {r['phase']:<34} {r['cells']:<8} {r['served']:<8} {r['elapsed']:<9} {r['eta']}")
+        print(f"{r['gw']:<{w}} {r['phase']:<34} {r['cells']:<8} {r['served']:<8} {r['elapsed']:<9} {r['eta']}")
     print("-" * 92)
     d = sum(1 for r in rows if r["done"])
     b = sum(1 for r in rows if r["bad"])
@@ -446,11 +459,11 @@ def render(rows):
 
 def main():
     watch = "--watch" in sys.argv
-    logs = fanout_logs()
-    if not logs:
-        print("no results/fanout-*.log - is a run-on-ec2.sh fanout in progress?")
-        return 1
     while True:
+        logs = fanout_logs()  # every time: jobs are staggered, so new logs appear while this watches
+        if not logs:
+            print("no results/fanout-*.log - is a run-on-ec2.sh fanout in progress?")
+            return 1
         t = time.localtime()
         now_s = t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec
         # One SSH per box, all at once: serially this would take longer than the refresh interval.

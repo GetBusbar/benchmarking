@@ -4,10 +4,6 @@ Status: built as an OPTION (`run-field.py --placement per-cell`); the default fi
 per gateway. Not yet validated by the A/B run below, so a per-cell field is not mixed with
 per-gateway fields in one comparison.
 
-**Known gap:** `lib/per_cell.py` reads `definition.json` but not `inbound.json`, so it treats all 12 AG-UI and
-UI Message Stream cells of every gateway as undeclared and gives each its own box, including the ones
-declared `0`. Check the box count with `--dry-run` before buying a field.
-
 ## Why
 
 A gateway box walks its cells in sequence, so every cell after the first inherits whatever the
@@ -36,7 +32,8 @@ stay about the same; elapsed time drops.
 ## Design
 
 1. Units. The orchestrator expands each gateway's manifest into units:
-   - one unit per probed cell (declared `1`, or undeclared), with `OTB_CELLS=<ingress>><egress>`;
+   - one unit per probed cell (declared `1` in `definition.json` or `inbound.json`, or undeclared), with
+     `OTB_CELLS=<ingress>><egress>`;
    - unsupported and untestable cells are never probed, so they ride on the gateway's first unit.
 2. Scheduling. `run-field.py --placement per-cell` packs units onto at most `quota_vcpus / 16` concurrent boxes
    (16 for ap-south-1 today), longest-expected cells first (expected time from the previous field's
@@ -47,8 +44,8 @@ stay about the same; elapsed time drops.
    addition: when every snapshot of a gateway in the active field is scoped and together they cover
    its whole grid, assemble them into the base instead of requiring one full run. The assembled row
    keeps each cell's own run stamp (`__run`), so provenance stays per cell.
-5. Failure. A failed unit fails the field (fail-fast, as now). A rerun, including a
-   `--qualify-retries` attempt in another region, buys every unit again.
+5. Failure. A failed unit fails the field (fail-fast, as now). A `--qualify-retries` attempt in another
+   region keeps every batch already measured and buys only the rest; a new invocation starts over.
 
 ## Validation before adoption
 
@@ -78,17 +75,23 @@ python3 run-field.py --placement per-cell --state-dir <dir> --rig-dir <rig> busb
 - Units (`lib/per_cell.py`): one per probed cell. Declared-`0` and `untestable` cells are never probed
   by the engine, so they ride on the gateway's first box (`OTB_CELLS` lists them beside its measured
   cell) and come back as the engine itself wrote them.
-- Batches: concurrent boxes = (Service Quotas L-1216C47A - running on-demand vCPUs - margin) / 16,
+- Batches: concurrent boxes = (Service Quotas L-1216C47A - running on-demand Standard-family vCPUs - margin) / 16,
   re-read before every batch. Gateways are packed first-fit-decreasing, a gateway larger than a batch
   is cut into batch-sized chunks. A batch is one `run-on-ec2.sh` invocation (arguments
   `<gw>@<cells>`); its first failed box job aborts it, and a failed batch aborts the field.
 - Each box still qualifies against the instrument-matched calibration; `box.json` beside its snapshot
   records instance id, region, attempt and cells. Pieces land in `results/cells/<run>/<gw>/<cell>/`
   (or `results/candidates/...`), never `results/snapshots/`; `harvest` honours the box's `cell` tag.
-- `--cells` is for candidate checks. Without `--candidate-image` the run buys its boxes and then fails,
-  because the merge into `results/snapshots/` requires the full grid.
+- A gateway joins `results/box-qualify/measured-files-<run>.txt` and history as soon as it is merged, so a
+  later abort keeps it. Each attempt has its own list.
+- Every box fetches one commit, resolved once per run (`BENCH_COMMIT` overrides it). Each batch has its own
+  key pair, `gateway-bench-<run>-b<n>`; to `harvest` its boxes by hand set `BENCH_KEY_NAME` to that and
+  `BENCH_STATE_DIR` to `<state-dir>/<region>`.
+- `--cells` is for candidate checks and is refused without `--candidate-image`, because the merge into
+  `results/snapshots/` requires the full grid. To re-measure one published cell use `OTB_CELLS` with
+  `run-on-ec2.sh`.
 - `--qualify-band-pct X` additionally fails a box whose recorded drift is below -X% or above a fixed
-  +30% (`lib/box_band.py`). Keep X at 8 or less: `site/publish-results.py` refuses drift below -8%.
+  +30% (`lib/box_band.py`). X is at most 8, the floor `site/publish-results.py` applies.
   The engine's own 20% band is part of the instrument and is unchanged.
 
 ### Merge (`lib/merge_cells.py`)

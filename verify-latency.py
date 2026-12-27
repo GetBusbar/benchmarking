@@ -33,7 +33,6 @@
 # says so every run, with the number of cells it applies to, rather than silently skipping, because a
 # checker that quietly finds nothing looks exactly like a clean bill of health.
 
-import glob
 import json
 import os
 import sys
@@ -41,6 +40,8 @@ import sys
 # Anchored to this file, not the caller's cwd (bench-audit.py's ledger TOOL-03): a cwd-relative glob
 # run from anywhere but the repo root found zero snapshots and printed PASS.
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+from published_snapshots import every_cell, published_snapshots  # noqa: E402
 
 
 def num(v):
@@ -51,17 +52,20 @@ def num(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def check(path):
+def check(path, owns=every_cell):
     d = json.load(open(path))
     gw = d.get("gateway", "?")
     problems, checked, unverifiable = [], 0, 0
     ttft_published = 0
     for eg, up in ((d.get("matrix") or {}).get("upstreams") or {}).items():
         for ing, cell in (up.get("cells") or {}).items():
-            if cell.get("served") is not True:
+            if cell.get("served") is not True or not owns(ing, eg):
                 continue
             at = f"{gw} {ing}>{eg}"
             perf = cell.get("perf") or {}
+            st = cell.get("stream") or {}
+            if num(st.get("added_ttft_p50_us")) is not None or num(st.get("added_ttft_p99_us")) is not None:
+                ttft_published += 1
             gw_leg = num(perf.get("gateway_c1_p99_us"))
             direct = num(perf.get("direct_c1_p99_us"))
             added = num(perf.get("added_latency_p99_us"))
@@ -110,23 +114,22 @@ def check(path):
             # the swap it would catch is indistinguishable from a legitimate reading. What this tool
             # does prove - that each added figure equals the difference of its own published legs - is
             # the statement that is actually true of these numbers, and it stays.
-
-            st = cell.get("stream") or {}
-            if num(st.get("added_ttft_p50_us")) is not None or num(st.get("added_ttft_p99_us")) is not None:
-                ttft_published += 1
     return gw, checked, unverifiable, ttft_published, problems
 
 
 def main():
-    paths = [a for a in sys.argv[1:] if not a.startswith("-")] or sorted(
-        glob.glob(os.path.join(HERE, "results", "snapshots", "*.json"))
-    )
+    args = [a for a in sys.argv[1:] if not a.startswith("-")]
+    if args:
+        paths, missing = [(a, every_cell) for a in args], []
+    else:
+        paths, missing = published_snapshots(HERE)
     total = unver = ttft = 0
-    allp = []
+    allp = [f"site/data.json publishes {name} but it is not in results/snapshots - not checked"
+            for name in missing]
     skipped = []
-    for p in paths:
+    for p, owns in paths:
         try:
-            gw, n, u, t, probs = check(p)
+            gw, n, u, t, probs = check(p, owns)
         except Exception as e:
             # A snapshot mid-write during a live run is not a defect in the DATA - but it was not
             # checked, so it can never be part of a PASS. Re-run once the write lands.

@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import unittest
@@ -31,8 +32,9 @@ class CiParallelSupportTests(unittest.TestCase):
         src = (ROOT / 'run-on-ec2.sh').read_text()
         self.assertIn('KEYNAME="${BENCH_KEY_NAME:-gateway-bench-key}"', src)
         self.assertIn('REFUSING: invalid BENCH_KEY_NAME=', src)
-        # Validate shell guard directly
-        guard = 'KEYNAME="${BENCH_KEY_NAME:-gateway-bench-key}"; case "$KEYNAME" in ""|*[!A-Za-z0-9._-]*) exit 2 ;; esac; printf "%s" "$KEYNAME"'
+        shipped = re.search(r'^KEYNAME="\$\{BENCH_KEY_NAME.*?^esac$', src, re.M | re.S)
+        self.assertIsNotNone(shipped, 'the KEYNAME guard is not where this test looks for it')
+        guard = shipped.group(0) + '\nprintf "%s" "$KEYNAME"'
         ok = subprocess.run(['bash', '-c', guard], env={**os.environ, 'BENCH_KEY_NAME': 'gateway-bench-42-busbar'}, capture_output=True, text=True)
         self.assertEqual(ok.returncode, 0)
         self.assertEqual(ok.stdout, 'gateway-bench-42-busbar')
@@ -54,7 +56,9 @@ class CiParallelSupportTests(unittest.TestCase):
         self.assertIn('MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}', src)
         self.assertIn('if [ -n "${BENCH_SG_ID:-}" ]; then', src)
         self.assertIn('REFUSING: invalid BENCH_SG_ID=', src)
-        probe = 'a=(); if [ "${BENCH_SPOT:-0}" = 1 ]; then a=(--instance-market-options MarketType=spot); fi; printf "%d" "${#a[@]}"'
+        shipped = re.search(r'^  if \[ "\$\{BENCH_SPOT:-0\}" = 1 \]; then\n.*?^  fi$', src, re.M | re.S)
+        self.assertIsNotNone(shipped, 'the spot block is not where this test looks for it')
+        probe = '_spot_args=()\n' + shipped.group(0) + '\nprintf "%d" "${#_spot_args[@]}"'
         off = subprocess.run(['bash', '-c', probe], env={k: v for k, v in os.environ.items() if k != 'BENCH_SPOT'}, capture_output=True, text=True)
         on = subprocess.run(['bash', '-c', probe], env={**os.environ, 'BENCH_SPOT': '1'}, capture_output=True, text=True)
         self.assertEqual(off.stdout, '0')
@@ -109,20 +113,28 @@ class CiParallelSupportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rf.shared_network('us-west-2a')
 
-    def test_per_cell_expansion_and_merge_48_busbar_cells(self):
+    def test_per_cell_expansion_and_merge_36_busbar_boxes(self):
         manifest = per_cell.load_manifest(ROOT, 'busbar')
         units = per_cell.units_for('busbar', manifest)
-        self.assertEqual(len(units), 48)
+        self.assertEqual(len(units), 36)
         # Verify total measured units across all discovered gateways
         gws = sorted(p.parent.name for p in (ROOT / 'gateways').glob('*/definition.json'))
         self.assertGreaterEqual(len(gws), 16)
         total_units = sum(len(per_cell.units_for(g, per_cell.load_manifest(ROOT, g))) for g in gws)
         self.assertGreaterEqual(total_units, 207)
 
-        # Simulate 48 per-cell snapshots and verify merge_cells produces a valid full 8x6 grid
+        # Simulate one snapshot per box and verify merge_cells produces a valid full 8x6 grid
         pieces = []
         for idx, u in enumerate(units):
-            ing, egr = u['cells'][0].split('>')
+            upstreams = {}
+            for cell in u['cells']:
+                ing, egr = cell.split('>')
+                up = upstreams.setdefault(egr, {'served': False, 'configurable': True, 'cells': {}})
+                if cell == u['cells'][0]:
+                    up['served'] = True
+                    up['cells'][ing] = {'served': True, 'perf': {'added_latency_p99_us': {'value': 70.0, 'certified': True}}}
+                else:
+                    up['cells'][ing] = {'served': False}
             snap = {
                 'schema_version': 2,
                 'gateway': 'busbar',
@@ -146,23 +158,15 @@ class CiParallelSupportTests(unittest.TestCase):
                 },
                 'matrix': {
                     'served': True,
-                    'upstreams': {
-                        egr: {
-                            'served': True,
-                            'configurable': True,
-                            'cells': {
-                                ing: {'served': True, 'perf': {'added_latency_p99_us': {'value': 70.0, 'certified': True}}}
-                            },
-                        }
-                    },
+                    'upstreams': upstreams,
                 },
             }
             pieces.append((f'result_busbar_{idx}.json', snap, {'instance_id': f'i-{idx:04d}'}, f'{idx:064x}'))
         merged = merge_cells.merge(pieces, merge_cells.full_grid())
         self.assertEqual(merged['gateway'], 'busbar')
         self.assertEqual(merged['placement']['mode'], 'per-cell')
-        self.assertEqual(merged['placement']['boxes'], 48)
-        self.assertEqual(len(merged['cell_runs']), 48)
+        self.assertEqual(merged['placement']['boxes'], 36)
+        self.assertEqual(len(merged['cell_runs']), 36)
         self.assertEqual(set(merge_cells.coords(merged)), set(merge_cells.full_grid()))
 
 

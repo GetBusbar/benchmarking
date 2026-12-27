@@ -162,7 +162,8 @@ def main(args):
     waiter = args.pop(0) if operation == 'wait' else None
     options = parse_options(args)
     sdk = session()
-    if not operation.startswith('describe-') and operation not in ('get-parameter','get-console-output','wait'):
+    # describe-instances is verified too: kill, harvest and teardown act on an empty answer.
+    if operation not in ('describe-key-pairs','get-parameter','get-console-output','wait'):
         verify_account(sdk)
     client = sdk.client(service)
     parameters = request(operation, options)

@@ -3,14 +3,19 @@ from pathlib import Path
 from qualification_baseline import calibration_file, median_for
 
 class BaselineTests(unittest.TestCase):
-    def record(self,engine='new',mock='mock',rate=100,outcome='pass'):
-        return {'rig':{'engine':{'commit':engine},'mock':{'sha256':mock},'box_qualify':{'observed_rps':rate,'outcome':outcome}}}
+    def record(self,engine='new',mock='mock',rate=100,outcome='pass',instance='m7a.4xlarge'):
+        return {'hardware':f'AWS {instance} (test)','rig':{'engine':{'commit':engine},'mock':{'sha256':mock},'box_qualify':{'observed_rps':rate,'outcome':outcome}}}
     def test_old_instrument_and_failed_boxes_cannot_seed_new_baseline(self):
         rows=[self.record(engine='old',rate=500),self.record(mock='old',rate=500),self.record(rate=1,outcome='fail'),self.record(rate=90),self.record(rate=110)]
-        self.assertEqual(median_for(rows,'new','mock'),100)
-        self.assertIsNone(median_for(rows,'unknown','mock'))
+        self.assertEqual(median_for(rows,'new','mock','m7a.4xlarge'),100)
+        self.assertIsNone(median_for(rows,'unknown','mock','m7a.4xlarge'))
+    def test_another_instance_type_is_not_a_reference(self):
+        rows=[self.record(rate=100,instance='m7i.4xlarge'),self.record(rate=400)]
+        self.assertEqual(median_for(rows,'new','mock','m7a.4xlarge'),400)
+        self.assertEqual(median_for(rows,'new','mock','m7i.4xlarge'),100)
+        self.assertIsNone(median_for(rows,'new','mock','m7g.4xlarge'))
     def test_absence_is_not_zero_or_a_valid_reference(self):
-        self.assertIsNone(median_for([self.record(rate=None),self.record(rate=True),self.record(rate=0)],'new','mock'))
+        self.assertIsNone(median_for([self.record(rate=None),self.record(rate=True),self.record(rate=0)],'new','mock','m7a.4xlarge'))
     def test_calibration_file_prefers_newest_matching_calibration(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

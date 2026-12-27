@@ -46,4 +46,12 @@ class PublicationTests(unittest.TestCase):
    subprocess.run(command,check=True,capture_output=True)
    self.assertEqual((publication/'calls').read_text(),'x')
    self.assertEqual(len(json.loads((root/'state.json').read_text())),2)
+ def test_one_shot_refuses_a_missing_completion_list(self):
+  with tempfile.TemporaryDirectory() as temporary:
+   root=Path(temporary);missing=root/'mistyped.txt'
+   command=[sys.executable,str(Path(__file__).with_name('publish-results.py')),'--source',str(root),'--measured-files',str(missing),'--publication',str(root),'--state',str(root/'state.json'),'--',sys.executable,'-c','pass']
+   (root/'results').mkdir();(root/'results/active-field.json').write_text(json.dumps({'engine_commit':'new','started_at':'2026-11-08T00:00:00Z','gateways':['busbar']}))
+   result=subprocess.run(command,capture_output=True,text=True)
+   self.assertNotEqual(result.returncode,0)
+   self.assertIn(str(missing),result.stderr)
 if __name__=='__main__':unittest.main()

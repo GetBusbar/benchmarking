@@ -85,7 +85,8 @@ def calibration_for(root, snap):
         if (c.get('engine_commit'), c.get('mock_sha256')) != (engine, mock):
             continue
         obs = [o.get('rps') for o in c.get('observations') or [] if isinstance(o.get('rps'), (int, float))]
-        if obs and baseline is not None and statistics.median(obs) == baseline:
+        # The baseline is the median as qualification_baseline.py prints it: rounded to a whole number.
+        if obs and baseline is not None and f'{statistics.median(obs):.0f}' == f'{baseline:.0f}':
             return path.name
     return None
 

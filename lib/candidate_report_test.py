@@ -37,6 +37,17 @@ class CandidateReport(unittest.TestCase):
     def test_the_published_calibration_is_resolved_by_the_baseline_rule(self):
         self.assertEqual(self.calibration, '2026-11-09-c4965b2b-arm64.json')
 
+    def test_a_fractional_calibration_median_matches_its_rounded_baseline(self):
+        snap = {'rig': {'engine': {'commit': 'e'}, 'mock': {'sha256': 'm'}, 'box_qualify': {'baseline_rps': 101.0}}}
+        with tempfile.TemporaryDirectory() as d:
+            calibrations = Path(d) / 'results/calibrations'
+            calibrations.mkdir(parents=True)
+            (calibrations / 'c.json').write_text(json.dumps(
+                {'engine_commit': 'e', 'mock_sha256': 'm', 'observations': [{'rps': 100.0}, {'rps': 101.5}]}))
+            self.assertEqual(candidate_report.calibration_for(d, snap), 'c.json')
+            snap['rig']['box_qualify']['baseline_rps'] = 102.0
+            self.assertIsNone(candidate_report.calibration_for(d, snap))
+
     def test_same_instrument_is_comparable_and_differences_are_plain_arithmetic(self):
         report, _ = self.report(self.candidate())
         self.assertTrue(report['verdict']['comparable'], report['verdict'])
