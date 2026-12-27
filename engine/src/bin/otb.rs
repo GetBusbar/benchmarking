@@ -299,6 +299,7 @@ fn main() -> ExitCode {
                 runtime: otb_engine::manifest::Runtime::Native {
                     proc_match: String::new(),
                 },
+                companion_runtimes: Vec::new(),
                 // `smoke` runs against a target someone else started, so the harness does not own
                 // its lifetime and must never restart it.
                 // `smoke` drives a target at whatever path the dialect defines; it takes no manifest.
@@ -312,6 +313,7 @@ fn main() -> ExitCode {
                 untestable_cells: Vec::new(),
                 untestable_note: String::new(),
                 relaunch: None,
+                relaunch_companions: Vec::new(),
                 relaunch_commands: Vec::new(),
                 relaunch_launcher: Default::default(),
             };
@@ -609,6 +611,39 @@ fn main() -> ExitCode {
             // The box resolver while the gateway runs (engine v1.2, `egress.rs`). Held to the end of
             // the run; dropping it on any return path below puts the box's own resolver back.
             let mut isolation: Option<otb_engine::egress::Isolation> = None;
+            // Started companion containers, held in an RAII guard so every early return or error
+            // stops them in reverse order. Stopped explicitly AFTER the gateway at end of run.
+            let mut companions_guard = otb_engine::launch::CompanionGuard::default();
+            // CORE-DISJOINTNESS GUARD: the gateway and its companions MUST run strictly inside
+            // `gw_cores` and never overlap `LOADCORES`.
+            if let Some(load_cores) = &cfg.load_cores {
+                let gw_set = otb_engine::procsample::parse_cores(&gw_cores);
+                let load_set = otb_engine::procsample::parse_cores(load_cores);
+                let overlap: Vec<u32> = gw_set
+                    .iter()
+                    .copied()
+                    .filter(|c| load_set.contains(c))
+                    .collect();
+                if !overlap.is_empty() {
+                    eprintln!(
+                        "refusing to launch {}: OTB_GW_CORES ({gw_cores:?}) overlaps LOADCORES \
+                         ({load_cores:?}) on cores {overlap:?}",
+                        cfg.manifest.name
+                    );
+                    return ExitCode::FAILURE;
+                }
+            }
+            let companion_specs = match cfg.manifest.companion_specs(
+                &gw_cores,
+                cfg.mock_addr.port(),
+                &gw_dir,
+            ) {
+                Ok(specs) => specs,
+                Err(e) => {
+                    eprintln!("manifest {manifest_path} companions cannot be launched: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
             let launched = match cfg.manifest.launch_spec(
                 &gw_cores,
                 cfg.mock_addr.port(),
@@ -623,12 +658,15 @@ fn main() -> ExitCode {
                 }
                 Some(Ok(mut spec)) => {
                     let mut launcher = otb_engine::launch::RealLauncher::default();
-                    // SETUP ON THE REAL INTERNET, THEN THE CATCH-ALL DNS. The image pull and the
-                    // source build happen first and once; only then does every name resolve to the
-                    // mock and the run CA become trusted, before the gateway starts.
-                    if let Err(e) =
-                        otb_engine::egress::setup_with_internet(&mut launcher, &mut spec)
-                    {
+                    // SETUP ON THE REAL INTERNET, THEN THE CATCH-ALL DNS. Every companion image,
+                    // the gateway image, and any source build happen first and once; only then
+                    // does every name resolve to the mock and the run CA become trusted, before
+                    // companions and the gateway start.
+                    if let Err(e) = otb_engine::egress::setup_with_internet_and_companions(
+                        &mut launcher,
+                        &mut spec,
+                        &companion_specs,
+                    ) {
                         eprintln!("{} never became ready: {e}", spec.runtime.identity());
                         return ExitCode::FAILURE;
                     }
@@ -640,6 +678,30 @@ fn main() -> ExitCode {
                                 spec.runtime.identity()
                             );
                             return ExitCode::FAILURE;
+                        }
+                    }
+                    // START COMPANIONS BEFORE THE GATEWAY, pinned strictly to `gw_cores`, waiting
+                    // on every companion's healthcheck before the gateway boots.
+                    if !companion_specs.is_empty() {
+                        match otb_engine::launch::CompanionGuard::start(&companion_specs) {
+                            Ok(guard) => {
+                                for c in guard.specs() {
+                                    println!(
+                                        "companion {} ({}) healthy on cores {}",
+                                        c.name,
+                                        c.runtime.identity(),
+                                        c.cores
+                                    );
+                                }
+                                companions_guard = guard;
+                            }
+                            Err(e) => {
+                                eprintln!(
+                                    "{}: companion startup failed: {e}",
+                                    spec.runtime.identity()
+                                );
+                                return ExitCode::FAILURE;
+                            }
                         }
                     }
                     match otb_engine::launch::launch_default(&mut launcher, &spec) {
@@ -665,6 +727,24 @@ fn main() -> ExitCode {
                             // directory is where anything looks for them. Declared once here so the
                             // memory phase's replay of the same commands lands in the same place.
                             otb_engine::launch::set_commands_dir(gw_dir.clone());
+                            let mut cmd_env = vec![
+                                ("OTB_GW_CONTAINER".to_string(), spec.runtime.identity()),
+                                ("OTB_GW_PORT".to_string(), spec.port.to_string()),
+                                (
+                                    "OTB_MOCK_PORT".to_string(),
+                                    cfg.mock_addr.port().to_string(),
+                                ),
+                                ("OTB_GW_AUTH".to_string(), cfg.manifest.auth.clone()),
+                            ];
+                            for (decl, cspec) in
+                                cfg.manifest.companions.iter().zip(companion_specs.iter())
+                            {
+                                cmd_env.push((
+                                    decl.container_env_var(),
+                                    cspec.runtime.identity(),
+                                ));
+                            }
+                            otb_engine::launch::set_commands_env(cmd_env);
                             for line in &cfg.manifest.commands {
                                 match otb_engine::launch::run_line(line, Duration::from_secs(120)) {
                                     Ok(()) => println!("setup: {line}"),
@@ -675,6 +755,7 @@ fn main() -> ExitCode {
                                             spec.port,
                                             Duration::from_secs(15),
                                         );
+                                        let _ = companions_guard.stop_all();
                                         return ExitCode::FAILURE;
                                     }
                                 }
@@ -696,6 +777,7 @@ fn main() -> ExitCode {
                                         spec.port,
                                         Duration::from_secs(15),
                                     );
+                                    let _ = companions_guard.stop_all();
                                     return ExitCode::FAILURE;
                                 }
                             };
@@ -710,6 +792,7 @@ fn main() -> ExitCode {
                                     spec.port,
                                     Duration::from_secs(15),
                                 );
+                                let _ = companions_guard.stop_all();
                                 return ExitCode::FAILURE;
                             }
                             if let Some(minted) = minted {
@@ -726,6 +809,7 @@ fn main() -> ExitCode {
                             // gateway that was never running would read as the gateway failing, so
                             // this stops rather than measuring nothing and calling it a result.
                             eprintln!("{} never became ready: {e}", spec.runtime.identity());
+                            let _ = companions_guard.stop_all();
                             return ExitCode::FAILURE;
                         }
                     }
@@ -734,12 +818,8 @@ fn main() -> ExitCode {
 
             let outcome = run_suite(&cfg, gw);
 
-            // Stop what we started, whatever happened. A gateway left running holds the port and the
-            // cores the NEXT gateway needs, and the failure that causes looks like the next gateway
-            // refusing to boot.
-            // AND SAY SO IF IT DID NOT STOP. Discarding this result let a gateway that outlived the
-            // budget keep the port and the cores, and the only report of it was the NEXT gateway
-            // failing to boot.
+            // Stop what we started, whatever happened: gateway FIRST, then companions in reverse
+            // order. A container left running holds ports and cores the NEXT gateway needs.
             let mut stop_failed = false;
             if let Some(spec) = &launched {
                 let stop = otb_engine::supervise::stop_and_wait(
@@ -752,7 +832,14 @@ fn main() -> ExitCode {
                     stop_failed = true;
                 }
             }
-            // The box's own resolver back, now that the gateway is gone.
+            for (name, why) in companions_guard.stop_all() {
+                eprintln!(
+                    "companion {name:?} survived the stop budget ({why}); it may still hold ports \
+                     or cores on this box"
+                );
+                stop_failed = true;
+            }
+            // The box's own resolver back, now that the gateway and companions are gone.
             if let Some(mut iso) = isolation.take() {
                 match iso.restore() {
                     Ok(()) => eprintln!("egress: /etc/resolv.conf restored"),
@@ -848,6 +935,24 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
+            }
+        }
+        Some("cleanup") => {
+            let Some(scope) = args.get(1) else {
+                eprintln!("usage: otb cleanup <run_scope>");
+                return ExitCode::from(2);
+            };
+            match otb_engine::launch::cleanup_run_containers(scope) {
+                Ok(removed) => {
+                    for name in removed {
+                        println!("removed {name}");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("cleanup failed: {e}");
+                    ExitCode::FAILURE
+                }
             }
         }
         Some("version") => {

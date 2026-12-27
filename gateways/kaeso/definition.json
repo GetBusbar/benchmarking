@@ -1,0 +1,165 @@
+{
+  "auth": "sk-kso-000000000000000000000000000000000000000000000001",
+  "class": "AI gateway",
+  "companions": [
+    {
+      "args": [],
+      "container": "kaeso-postgres-bench",
+      "env": [
+        [
+          "POSTGRES_USER",
+          "kaeso"
+        ],
+        [
+          "POSTGRES_PASSWORD",
+          "kaeso-bench"
+        ],
+        [
+          "POSTGRES_DB",
+          "kaeso"
+        ]
+      ],
+      "healthcheck": {
+        "cmd": [
+          "pg_isready",
+          "-h",
+          "127.0.0.1",
+          "-U",
+          "kaeso",
+          "-d",
+          "kaeso"
+        ],
+        "interval_s": 1,
+        "kind": "exec",
+        "retries": 60,
+        "timeout_s": 5
+      },
+      "image": "postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5",
+      "mounts": [],
+      "name": "postgres",
+      "port": 5432
+    },
+    {
+      "args": [],
+      "container": "kaeso-valkey-bench",
+      "env": [],
+      "healthcheck": {
+        "cmd": [
+          "valkey-cli",
+          "ping"
+        ],
+        "interval_s": 1,
+        "kind": "exec",
+        "retries": 60,
+        "timeout_s": 5
+      },
+      "image": "valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c",
+      "mounts": [],
+      "name": "valkey",
+      "port": 6379
+    }
+  ],
+  "config": [
+    {
+      "key": "KAESO_LISTEN",
+      "note": "0.0.0.0:{GW_PORT} - bind the rig-assigned gateway port",
+      "reason": "rig_binding"
+    },
+    {
+      "key": "KAESO_PUBLIC_URL",
+      "note": "http://localhost:{GW_PORT} - required setting; localhost is the documented non-HTTPS address",
+      "reason": "required_to_boot"
+    },
+    {
+      "key": "KAESO_POSTGRES_URL",
+      "note": "postgres://kaeso:kaeso-bench@127.0.0.1:5432/kaeso - required PostgreSQL companion",
+      "reason": "required_to_boot"
+    },
+    {
+      "key": "KAESO_VALKEY_URL",
+      "note": "redis://127.0.0.1:6379 - required Valkey companion",
+      "reason": "required_to_boot"
+    },
+    {
+      "key": "KAESO_MASTER_KEYS",
+      "note": "k1:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE= - required encryption master key",
+      "reason": "required_to_boot"
+    },
+    {
+      "key": "KAESO_MAIL_TRANSPORT",
+      "note": "log - required to boot without an SMTP server",
+      "reason": "required_to_boot"
+    },
+    {
+      "key": "KAESO_KPMR_SYNC",
+      "note": "false - use the built-in KPMR catalogue snapshot under catch-all DNS",
+      "reason": "required_to_boot"
+    },
+    {
+      "key": "KAESO_UPDATES_CHECK",
+      "note": "false - disable internet release checks under catch-all DNS",
+      "reason": "required_to_boot"
+    },
+    {
+      "key": "KAESO_PROVIDERS_OPENAI_BASE_URL",
+      "note": "http://127.0.0.1:{MOCK_PORT} - point OpenAI upstream at mock",
+      "reason": "upstream_to_mock"
+    },
+    {
+      "key": "KAESO_PROVIDERS_ANTHROPIC_BASE_URL",
+      "note": "http://127.0.0.1:{MOCK_PORT} - point Anthropic upstream at mock",
+      "reason": "upstream_to_mock"
+    },
+    {
+      "key": "KAESO_PROVIDERS_GOOGLE_BASE_URL",
+      "note": "http://127.0.0.1:{MOCK_PORT} - point Google Gemini upstream at mock",
+      "reason": "upstream_to_mock"
+    },
+    {
+      "key": "KAESO_PROVIDERS_AMAZON_BEDROCK_BASE_URL",
+      "note": "http://127.0.0.1:{MOCK_PORT} - point Amazon Bedrock Converse upstream at mock",
+      "reason": "upstream_to_mock"
+    }
+  ],
+  "config_files": [],
+  "display": "Kaeso",
+  "egress": [
+    "openai",
+    "openai-responses",
+    "anthropic",
+    "gemini",
+    "bedrock"
+  ],
+  "egress_models": {
+    "anthropic": "claude-haiku-4-5",
+    "bedrock": "amazon.nova-pro-v1:0",
+    "gemini": "gemini-2.5-flash-lite",
+    "openai": "gpt-4o-mini",
+    "openai-responses": "gpt-5.4-mini"
+  },
+  "lang": "Rust",
+  "launch": {
+    "args": [],
+    "image": "ghcr.io/logicplanes/kaeso-gateway:0.11.9@sha256:78c047bca5960f767e4bb5aba0b553f211029035c3ecb27c13fa441c599528f2",
+    "kind": "docker",
+    "mounts": []
+  },
+  "matrix": [
+    "111101",
+    "111101",
+    "111101",
+    "111101",
+    "000000",
+    "000000"
+  ],
+  "matrix_note": "Pinned Kaeso 0.11.9 (ghcr.io/logicplanes/kaeso-gateway:0.11.9): crates/kaeso-server/src/model_api/mod.rs and gemini.rs expose OpenAI Chat (/v1/chat/completions), OpenAI Responses (/v1/responses), Anthropic Messages (/v1/messages), and Google Gemini (/v1beta/models/{model}:generateContent) ingress, each translated across OpenAI Chat, OpenAI Responses, Anthropic Messages, Google Gemini, and Amazon Bedrock Converse upstreams (crates/kaeso-core/src/provider.rs). Cohere chat ingress (/v2/chat) and Bedrock Converse ingress (/model/{model}/converse) are not exposed (only /v1/rerank and /v2/rerank exist for Cohere). Cohere egress uses Cohere's OpenAI-compatible chat endpoint (DialectId::OpenAiChat) rather than native Cohere /v2/chat wire, so the Cohere egress column is 0. PostgreSQL 18.7 and Valkey 9.2.2 run as companions pinned strictly inside the gateway's own core set; optional ClickHouse request logging is left unset (Kaeso default when KAESO_CLICKHOUSE_URL is omitted).",
+  "model": "gpt-4o-mini",
+  "name": "kaeso",
+  "path": "/v1/chat/completions",
+  "port": 8080,
+  "repo": "https://github.com/logicplanes/kaeso",
+  "runtime": {
+    "container": "kaeso-bench",
+    "kind": "docker"
+  }
+}

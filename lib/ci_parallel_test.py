@@ -113,9 +113,9 @@ class CiParallelSupportTests(unittest.TestCase):
         manifest = per_cell.load_manifest(ROOT, 'busbar')
         units = per_cell.units_for('busbar', manifest)
         self.assertEqual(len(units), 48)
-        # Verify total measured units across all 16 gateways
+        # Verify total measured units across all discovered gateways
         gws = sorted(p.parent.name for p in (ROOT / 'gateways').glob('*/definition.json'))
-        self.assertEqual(len(gws), 16)
+        self.assertGreaterEqual(len(gws), 16)
         total_units = sum(len(per_cell.units_for(g, per_cell.load_manifest(ROOT, g))) for g in gws)
         self.assertGreaterEqual(total_units, 207)
 

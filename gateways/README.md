@@ -33,11 +33,21 @@ The same shape for every entrant, so two gateways can be compared by reading the
   "egress": ["openai", "anthropic"],
   "runtime": { "kind": "docker", "container": "example-bench" },
   "launch": { "kind": "docker", "image": "example/example:1.2.3", "args": [], "mounts": [] },
+  "companions": [],
   "config_files": [],
   "constants": {},
   "config": []
 }
 ```
+
+`companions` is an optional list of third-party containers (such as a database or cache) that a
+gateway requires to boot and serve requests. The harness pulls their images before DNS isolation,
+starts them in declaration order BEFORE the gateway, waits on each companion's `healthcheck`
+(`exec`, `tcp`, or `docker_health`), and stops them in reverse order AFTER the gateway (including
+on errors, cold restarts, and signals). Every companion is pinned strictly to the gateway's own
+CPU core set (`--cpuset-cpus`), never to the mock's or load generator's cores, and its memory and
+CPU are summed together with the gateway's process tree so the full operational cost of running
+the entrant is measured. Companions cannot declare cores of their own.
 
 `runtime` is the gateway's identity, declared **once**. Every memory reader, the readiness check and
 the stop path derive from it, so the thing that gets started, the thing that gets measured and the
