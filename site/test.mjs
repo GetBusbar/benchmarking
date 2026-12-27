@@ -2319,6 +2319,28 @@ test("NOISE: the rig's resolution is DERIVED from box qualification, never a cho
   assert.equal(app.rigResolutionPct(mixed), 5);
 });
 
+test("NOISE: a run merged from many boxes gives the drift of every box, from the snapshot to the resolution", () => {
+  const at = new Date(Date.now() - 1800000).toISOString();
+  const box = (drift) => ({ rig: { box_qualify: { outcome: "pass", drift_pct: drift } } });
+  const build = (rootDrift, cell_runs) => {
+    const root = buildStreamMemRepo();
+    const matrix = { gateway: "sgw", build: "snap", matrix_version: 2, served: true, measured_at: at, rig: box(rootDrift).rig,
+      upstreams: { openai: { configurable: true, served: true, cells: { openai: { served: true, perf: {
+        added_latency_p50_us: 1, added_latency_p99_us: 2, frontier: rawFrontier({ 10: 100, none: 101 }) } } } } } };
+    writeSnapshot(root, "sgw", { measuredAt: at, matrix, cell_runs });
+    return genInto(root).gateways.find((x) => x.key === "sgw");
+  };
+  // Merged: the shared rig block has no drift of its own, each box has one, and one box recorded none.
+  const merged = build(undefined, [box(-0.25), box(-7.92), box(null), box(-2.44), {}]);
+  assert.ok(Math.abs(app.rigResolutionPct({ gateways: [merged] }) - 7.67) < 1e-9);
+  // One box per gateway: the root value, as before.
+  const single = build(-1.04);
+  assert.equal(app.rigResolutionPct({ gateways: [single] }), null, "one box has no spread");
+  assert.ok(Math.abs(app.rigResolutionPct({ gateways: [merged, single] }) - 7.67) < 1e-9, "both shapes count on one board");
+  const fast = { key: "f", rig: box(1.08).rig };
+  assert.ok(Math.abs(app.rigResolutionPct({ gateways: [merged, fast] }) - 9) < 1e-9);
+});
+
 test("CHARTS: the tab draws from the live board, ranks by the metric's own direction, and drops nobody silently", () => {
   // The registry is what replaced 25 PNGs. Every entry must be drawable: a label, a direction, a
   // getter. A metric that cannot say which way is better cannot be ranked.
@@ -3141,7 +3163,7 @@ test("Δ-to-Peak: a non-peak cell reports its deviation vs the gateway's own bes
   assert.equal(app.deltaToPeak({ ingress: "openai", egress: "openai", ...g.best_cell }, g.best_cell, 10), "");
 });
 
-testWithData("matrix popup shows the SAME chosen-cell values the Performance/Custom table shows, at the SAME bound", () => {
+test("matrix popup shows the SAME chosen-cell values the Performance/Custom table shows, at the SAME bound", () => {
   const g = CHOOSER_GW;
   const cust = { ...app.newState(), mode: "custom", xlateIn: "openai", xlateOut: "anthropic" };
   const html = app.cellPopFull(g, "openai", "anthropic");
@@ -3219,7 +3241,7 @@ test("Memory tab attributes each gateway's peak cell (load_cell) and states the 
   assert.equal(memcell.get(bare).na, true);
   assert.ok(!memcell.render(bare).includes("tested-pill"), "no load_cell -> no pill");
   // The caption states the fixed identical load + cold-restart, NOT a "6x6 drives memory" claim.
-  const cap = app.captionText(app.memoryCaption({ gateways: [] }));
+  const cap = app.captionText(app.memoryCaption({ gateways: [g] }));
   assert.ok(/identical fixed load/i.test(cap) && /cold-?restart/i.test(cap), "caption states the fair fixed-load basis + cold restart");
   assert.ok(!/6x6 (sweep )?drives/i.test(cap), "caption drops any 6x6-drives-memory wording");
 });
@@ -3476,10 +3498,10 @@ function certifyRepo(root, mutate) {
   writeFileSync(mpath, JSON.stringify(m));
   return root;
 }
-function writeSnapshot(root, key, { measuredAt, matrix, files }) {
+function writeSnapshot(root, key, { measuredAt, matrix, files, cell_runs }) {
   mkdirSync(join(root, "results", "snapshots"), { recursive: true });
   writeFileSync(join(root, "results", "snapshots", `result_${key}_${measuredAt.replace(/[:.]/g, "-")}.json`),
-    JSON.stringify({ gateway: key, measured_at: measuredAt, matrix, config: files ? { files } : undefined }));
+    JSON.stringify({ gateway: key, measured_at: measuredAt, matrix, cell_runs, config: files ? { files } : undefined }));
 }
 test("the ootb_config pointer is UNTRUSTED: a path that escapes results/ is refused, never read", () => {
   // The pointer arrives inside a producer-written results JSON and its CONTENTS are published verbatim
@@ -5643,7 +5665,7 @@ test("FRONTIER: every surface NAMES the bound it is showing, and none can imply 
   }
   // The unbounded reading makes NO latency claim, and says so rather than borrowing the clause.
   assert.match(app.boundClause(null), /no latency bound at all/);
-  assert.match(app.boundClause(null), /failed no request it accepted/);
+  assert.match(app.boundClause(null), /no failed requests/);
   assert.ok(!/99%/.test(app.boundColLabel(null)), "the unbounded column must not imply a percentile bound");
   // NO SURFACE MAY STATE A BOUND AS A BARE NUMBER-AND-UNIT: the column header, the tooltip, the caption
   // and the popup all render their clause from boundClause(), so there is one sentence to be wrong.
@@ -7245,11 +7267,11 @@ test("site defaults: unbounded frontier/perf, memory Same+widest, charts Through
   assert.equal(front.bound, null);
   assert.equal(front.sortCol, "fnone");
   assert.equal(front.sortDesc, true);
-  // 2. Memory defaults to Same + widest dialect (openai on the live 13-gateway field).
+  // 2. Memory defaults to Same + widest dialect (openai where most gateways speak it, as on a full field).
   assert.equal(app.defaultMode("memory"), "same");
   assert.equal(app.newState().modeMemo.memory, "same");
   assert.equal(app.decodeUrl("/gateways/memory", "").mode, "same");
-  if (BOARD_HAS_DATA) assert.equal(app.widestDialect(data), "openai");
+  assert.equal(app.widestDialect({ gateways: [memGw("a", { "openai>openai": {}, "gemini>gemini": {} }), memGw("b", { "openai>openai": {} })] }), "openai");
   // 3. Charts defaults to Throughput (rps), keeping CPU per request and all other metrics selectable.
   assert.equal(app.CHART_METRICS[0].id, "rps");
   assert.equal(app.newState().chartMetric, "rps");
@@ -7517,11 +7539,38 @@ test("a floor left by a sweep the RIG stopped is attributed to the rig, not to t
   Object.assign(both.best_cell.frontier[0], { lower_bound: true, first_disqualified_conc: 48 });
   const note = app.frontierCell(both.best_cell, null).note;
   assert.match(note, /The rig stopped the sweep/);
-  assert.match(note, /\(48\) stopped qualifying/);
+  assert.match(note, /stopped qualifying was 48\./);
   // An ordinary floor keeps its own sentence.
   const plain = perfGwAt("p", { none: 9000 });
   plain.best_cell.frontier[0].lower_bound = true; plain.best_cell.frontier[0].first_disqualified_conc = null;
   assert.match(app.frontierCell(plain.best_cell, null).note, /ran out of ladder/);
+});
+
+test("a throughput reading names its rule: medians of all windows unpinned, windows without failures at a pin", () => {
+  const g = perfGwAt("a", { 10: 9000, none: 9500 });
+  // Concurrencies between the reading and the one named may have qualified at a lower rate, so it is not "the next".
+  for (const b of [10, null]) {
+    const note = app.frontierCell(g.best_cell, b).note;
+    assert.match(note, /The lowest higher concurrency that stopped qualifying was 1,024\./);
+    assert.doesNotMatch(note, /next concurrency/);
+  }
+  const st = { ...app.newState(), view: "performance", data: { gateways: [g] } };
+  const col = app.COLUMN_SETS.performance.find((c) => c.id === "rps"), frontier = app.COLUMN_SETS.frontier.find((c) => c.id === app.boundColId(10));
+  const prev = app.state.conc;
+  try {
+    app.state.conc = null;
+    for (const text of [txtOf(col.title), txtOf(frontier.title), app.captionText(app.frontierCaption(st, st.data))]) {
+      assert.match(text, /read as the median of its windows/);
+      // One window of three may have failed a request; the reading still stands.
+      assert.doesNotMatch(text, /failed no request it accepted/);
+    }
+    app.state.conc = 32;
+    assert.match(txtOf(col.title), /median of that rung's windows that failed no request/);
+  } finally { app.state.conc = prev; }
+  const pinned = (rung) => { g.best_cell.rungs = [{ conc: 32, rps: seal(8000), p99_us: 900, windows: 3, clean_windows: 3, ...rung }]; return app.frontierChooserCell(g, { ...st, conc: 32 }).note; };
+  assert.match(pinned({ clean_windows: 2 }), /medians of the 2 of 3 windows at this rung that failed no request/);
+  assert.match(pinned({}), /medians of the 3 windows at this rung, none of which failed a request/);
+  assert.match(pinned({ p99_us: null }), /No window without a failed request reported a tail percentile/);
 });
 
 test("a run whose every request timed out says no answer came, and blames neither side", () => {
@@ -7666,6 +7715,68 @@ test("?conc=: a rung nobody on this board drove is dropped, so the selector and 
   assert.equal(paint({ gateways: [g] }, "/gateways/performance?conc=32").page.state.conc, 32, "a driven rung is kept");
 });
 
+test("?conc=: with a concurrency pinned, no sentence says the numbers met the tail-latency bound", () => {
+  const g = perfGwAt("a", { 10: 9000, none: 9500 });
+  g.best_cell.rungs = [{ conc: 1024, rps: seal(8000), p99_us: 900000, windows: 3, clean_windows: 3 }];
+  const met = /99% of requests/;
+  const at = (url) => {
+    const { doc, page } = paint({ gateways: [g] }, url);
+    const shape = page.COLUMN_SETS.performance.find((c) => c.id === "shape");
+    return { note: doc.getElementById("bound-note").textContent, buttons: doc.getElementById("bound-seg").innerHTML,
+      shape: txtOf(shape.title), frontier: page.captionText(page.frontierCaption()) };
+  };
+  const best = at("/gateways/performance?bound=10");
+  assert.match(best.note, met);
+  assert.match(best.shape, /dotted rule marks the bound the ranked column is reading/);
+  assert.match(best.frontier, /10 ms column is the one the Performance tab ranks/);
+
+  const pinned = at("/gateways/performance?bound=10&conc=1024");
+  assert.doesNotMatch(pinned.note, met);
+  assert.match(pinned.note, /1,024 concurrent requests/, "the note says what the numbers are instead");
+  assert.match(pinned.note, /does not apply/);
+  assert.doesNotMatch(pinned.buttons, /Rank the board/, "a bound button does not re-rank a pinned board");
+  assert.doesNotMatch(pinned.shape, /the ranked column is reading/);
+  assert.doesNotMatch(pinned.frontier, /the one the Performance tab ranks/);
+
+  // The pin is read by Performance's Req/s column only: the Frontier tab still reads its bound.
+  assert.match(at("/gateways/frontier?bound=10&conc=1024").note, met);
+});
+
+test("memory and streaming: a board with no measurement says so, and describes no retired method", () => {
+  for (const board of [{ gateways: [] }, { gateways: [{ key: "a", display: "A", streaming: null, matrix: null }] }]) {
+    const { page } = paint(board, "/gateways/memory");
+    const memory = [page.captionText(page.memoryCaption(board)),
+      ...page.columnsFor("memory", board).map((c) => `${txtOf(c.label)} ${txtOf(c.title)}`)].join(" ");
+    assert.match(memory, /No memory measurements on this board yet/);
+    assert.doesNotMatch(memory, /peak cell|chosen by throughput/i);
+    const lead = page.chooserLead("streaming", board);
+    assert.match(lead, /No streaming measurements on this board yet/);
+    assert.doesNotMatch(lead, /stream suite/);
+  }
+  // A streamed cell the headline projection did not pick is still a measurement from the matrix.
+  const off = { gateways: [{ key: "a", streaming: null, matrix: { upstreams: { anthropic: { cells: { openai: { served: true, stream: { stream_served: true } } } } } } }] };
+  assert.match(app.chooserLead("streaming", off), /from the one matrix run/);
+});
+
+test("visiting Memory does not change the dialect another tab shows, and its own default still reaches the Peak memory chart", () => {
+  const wide = (key) => memGw(key, { "anthropic>anthropic": { steady_state_rss_mib: 50 } });
+  const board = { gateways: [wide("a"), wide("b"), memGw("c", { "openai>openai": { steady_state_rss_mib: 60 } })] };
+  assert.equal(app.widestDialect(board), "anthropic", "fixture: Memory's default is not the other tabs'");
+  const { page } = paint(board, "/gateways/performance");
+  const address = () => page.encodeUrl(page.state);
+  page.state.mode = "same";   // the Same button, with no dialect picked
+  const before = address();
+  page.showView("memory");
+  assert.equal(page.state.sameDialect, "anthropic");
+  page.showView("performance");
+  assert.equal(address(), before);
+
+  const walk = paint(board, "/gateways/memory").page;
+  walk.showView("charts");
+  assert.equal(walk.state.sameDialect, "anthropic", "the Peak memory chart draws the cell Memory showed");
+  assert.equal(paint(board, walk.encodeUrl(walk.state)).page.state.sameDialect, "anthropic", "and so does a reload of its address");
+});
+
 test("the Peak memory chart reads the cell the Memory tab shows", () => {
   const g = memGw("g", { "openai>openai": { steady_state_rss_mib: 50 }, "openai>gemini": { steady_state_rss_mib: 900 } });
   g.matrix.upstreams.openai.cells.openai.memory.peak_rss_mib = seal(60);
@@ -7707,13 +7818,34 @@ test("the Peak memory chart keeps a Same or Custom cell named on the Charts link
   assert.equal(drawnPeak(paint(bundle, "/gateways/charts")), 60, "with nothing chosen it is the Memory tab's own default");
 });
 
+// The same gateway beside one that speaks Anthropic only, so Memory's default dialect is not openai.
+const memPeaksWide = () => {
+  const other = memGw("other", { "anthropic>anthropic": { steady_state_rss_mib: 65 } });
+  other.matrix.upstreams.anthropic.cells.anthropic.memory.peak_rss_mib = seal(71);
+  return { gateways: [...memPeaks().gateways, other] };
+};
+
+test("every tab's address names the cells it shows, whatever dialect most gateways speak", () => {
+  assert.equal(app.widestDialect(memPeaks()), "openai", "fixture");
+  assert.equal(app.widestDialect(memPeaksWide()), "anthropic", "fixture");
+  for (const bundle of [memPeaks(), memPeaksWide()])
+    for (const view of ["performance", "streaming", "memory", "charts"])
+      for (const query of ["", "?mode=same", "?mode=same&d=openai", "?mode=same&d=anthropic", "?mode=custom&in=gemini&out=openai"]) {
+        const shown = (url) => { const { page } = paint(bundle, url), s = page.state; return { cell: [s.mode, s.sameDialect, s.xlateIn, s.xlateOut], url: page.encodeUrl(s) }; };
+        const first = shown(`/gateways/${view}${query}`);
+        assert.deepEqual(shown(first.url), first, `/gateways/${view}${query} becomes ${first.url}`);
+      }
+});
+
 test("a Charts address draws the same Peak memory cell on arrival, after Back, and on reload", () => {
-  const bundle = memPeaks();
-  for (const [memoryUrl, want] of [
-    ["/gateways/memory?mode=custom&in=gemini&out=openai", 90],
-    ["/gateways/memory?mode=max", 950],
-    ["/gateways/memory?mode=same&d=anthropic", 70],
-    ["/gateways/memory", 60],
+  for (const [bundle, memoryUrl, want] of [
+    [memPeaks(), "/gateways/memory?mode=custom&in=gemini&out=openai", 90],
+    [memPeaks(), "/gateways/memory?mode=max", 950],
+    [memPeaks(), "/gateways/memory?mode=same&d=anthropic", 70],
+    [memPeaks(), "/gateways/memory", 60],
+    [memPeaksWide(), "/gateways/memory?mode=custom&in=gemini&out=openai", 90],
+    [memPeaksWide(), "/gateways/memory?mode=same&d=openai", 60],
+    [memPeaksWide(), "/gateways/memory", 70],
   ]) {
     const live = paint(bundle, memoryUrl);
     assert.equal(drawnPeak(live), want, `${memoryUrl}, then Charts`);
@@ -7724,7 +7856,7 @@ test("a Charts address draws the same Peak memory cell on arrival, after Back, a
     assert.equal(drawnPeak(live), want, `${url} after Back`);
   }
   // An address that names no memory choice does not inherit the one this page was left on.
-  const live = paint(bundle, "/gateways/memory?mode=max");
+  const bundle = memPeaks(), live = paint(bundle, "/gateways/memory?mode=max");
   live.page.showView("performance");
   live.page.renderForPublication(bundle, "/gateways/charts");
   assert.equal(drawnPeak(live), 60);
@@ -7820,6 +7952,57 @@ test("style: the sticky columns stay opaque when sorted, and every colour variab
   const defined = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
   const missing = [...css.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1]).filter((v) => !defined.has(v));
   assert.deepEqual([...new Set(missing)], [], "a var() with no definition and no fallback drops the whole declaration");
+});
+
+const cssRule = (selector) => {
+  const css = readFileSync(join(HERE, "style.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const at = css.indexOf(`\n${selector} {`);
+  assert.ok(at >= 0, `style.css has no ${selector} rule`);
+  return css.slice(css.indexOf("{", at) + 1, css.indexOf("}", at));
+};
+test("style: the tie rule wins the collapsed border it shares with the row above", () => {
+  assert.match(cssRule("table"), /border-collapse: collapse/);
+  const width = (selector, side) => Number(cssRule(selector).match(new RegExp(`border-${side}: (\\d+)px`))[1]);
+  // Where two collapsed borders meet the wider one is drawn, and at equal width solid beats dashed.
+  assert.ok(width("tbody tr.tied-above > td", "top") > width("tbody td", "bottom"));
+});
+
+test("style: a measured failure in the drawer and the popup has the red of a failed table cell", () => {
+  const colour = (selector) => cssRule(selector).match(/(?:^|[;\s])color:\s*([^;]+);/)[1];
+  assert.equal(colour(".failtext"), colour("td.failcell"));
+});
+
+test("matrix popup: a throughput reading with no number keeps its reason beside it", () => {
+  const pop = (absent) => {
+    const g = perfGwAt("g", { 10: null, none: 40 }, absent);
+    g.matrix = { upstreams: { openai: { cells: { openai: { served: true, perf: g.best_cell } } } } };
+    const { page } = paint({ gateways: [g] }, "/gateways/matrix?bound=10");
+    return page.cellPopFull(g, "openai", "openai");
+  };
+  assert.match(pop(UNMET), /<b class="muted"[^>]*>n\/a \(no tested concurrency met this bound\)<\/b>/);
+  assert.match(pop({ reason: "rig_limited", detail: RIG_STOP }), /<b class="muted" title="[^"]*ephemeral ports[^"]*">/,
+    "and a reading with no short reason still has its row and its tooltip");
+});
+
+test("headroom: the rig's ceiling is printed with its unit, frames a second", () => {
+  const note = app.metric(sealMetric(1280, { headroom: 0.61, ceiling: 24500 }), String).note;
+  assert.match(note, /61% of this rig's own ceiling \(24,500 frames\/s\) at the same concurrency/);
+});
+
+test("method page: the box check, the instruments and the reproduce command read as the scripts do them", () => {
+  const html = readFileSync(join(HERE, "index.html"), "utf8").replace(/&nbsp;/g, " ");
+  // What the page used to claim and nothing does: a p99 floor, a per-gateway baseline, a second replayed check.
+  assert.doesNotMatch(html, /rolling baseline|replays that gateway|p99 of that direct hit|one-sided|If that download fails/);
+  // The limits the page prints are the script's own.
+  const check = readFileSync(join(ROOT, "lib", "box_qualify_preflight.py"), "utf8");
+  const limit = (name) => Number(check.match(new RegExp(`^${name} = ([\\d.]+)$`, "m"))[1]);
+  assert.match(html, new RegExp(`more than ${limit("DEFAULT_BAND_PCT")}% slower`));
+  assert.match(html, new RegExp(`more than ${limit("DEFAULT_UPPER_SANITY_PCT")}% faster`));
+  // The command a reader can paste, in the README's own form.
+  const readme = readFileSync(join(ROOT, "README.md"), "utf8");
+  const command = "BENCH_RIG_DIR=/path/to/verified-rig ./run-on-ec2.sh busbar";
+  assert.ok(html.includes(command) && readme.includes(command));
+  assert.match(html, /one box per gateway/);
 });
 
 test("memory: with no recorded window, recovery falls back to the engine's 30 s median, not the idle 60 s", () => {

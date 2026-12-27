@@ -60,8 +60,10 @@ export function isScopedRelativeTo(a, b) {
    rig could not pose the question ("untestable"), or the cell served and not one number came back, every
    absence being the rig's. One number, or one reason that may be the gateway's, is a finding. */
 const RIG_REASONS = ["harness_error", "rig_limited", "untestable"];
+// The engine also records "untestable" for a gateway that took the probe and gave no usable answer (run.rs).
+const GATEWAY_BROKE_PROBE = /^(?:the gateway accepted the connection and (?:never answered|closed it without answering)|unparseable response:)/;
 function rigLost(cell) {
-  if (cell?.served === "untestable") return true;
+  if (cell?.served === "untestable") return ![cell.reason, cell.verdict_note].some((text) => GATEWAY_BROKE_PROBE.test(text ?? ""));
   if (cell?.served !== true) return false;
   const measured = [cell.perf, cell.stream, cell.memory].some((block) => Object.entries(block || {}).some(([k, v]) => isMetricField(k) && Number.isFinite(v)))
     || (cell.perf?.frontier || []).some((r) => Number.isFinite(r.rps));

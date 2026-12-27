@@ -510,6 +510,8 @@ td.failcell {
   font-size: .8rem;
   white-space: nowrap;
 }
+/* The same failure in the drawer and the matrix popup, which have no table cell to colour. */
+.failtext { color: #b91c1c; }
 
 .zero-why {
   display: block;
@@ -867,9 +869,10 @@ td.memcurve.na { color: var(--fg-mute); }
    closer than the rig's own measurement resolution (derived from how far identical boxes drift on
    the same qualification), the order between them records which box they landed on. The rule is
    drawn ABOVE the tied row rather than colouring it: a tint reads as a status the gateway has, and
-   this is a statement about the BOUNDARY between two rows, not about either one. */
+   this is a statement about the BOUNDARY between two rows, not about either one.
+   2px, because the table collapses its borders: at equal width the row above's solid line is drawn instead. */
 tbody tr.tied-above > td {
-  border-top: 1px dashed var(--grid, rgba(154, 164, 178, .45));
+  border-top: 2px dashed var(--grid, rgba(154, 164, 178, .45));
 }
 
 /* ---- the Charts tab ---------------------------------------------------------

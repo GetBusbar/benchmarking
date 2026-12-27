@@ -56,6 +56,7 @@ const archivedShas=new Set(existsSync(archivedSpecPath)
 const isCurrentField=s=>s.rig?.engine?.commit===active.engine_commit && Date.parse(s.measured_at)>=Date.parse(active.started_at);
 test('withdrawal list keeps exactly the August 2026 field, archived final runs, and the current field',()=>{
  assert.equal(augustShas.size,15);
+ for(const key of Object.keys(withdrawnRuns)) assert.match(key,/^[a-f0-9]{64}$/,'the worker looks withdrawals up as SHA-256 hashes');
  for(const sha of augustShas) assert.equal(withdrawnRuns[sha],undefined,`August run ${sha} must stay published`);
  for(const sha of archivedShas) assert.equal(withdrawnRuns[sha],undefined,`Archived final run ${sha} must stay published`);
  const dir=join(ROOT,'results/snapshots');let intermediate=0;
@@ -69,6 +70,8 @@ test('withdrawal list keeps exactly the August 2026 field, archived final runs, 
  assert.ok(intermediate>=40,`expected the November engine-development runs to be withdrawn, found ${intermediate}`);
 });
 const artifact=process.env.OTB_TEST_ARTIFACT;
+// "Dec 2026", from "Sun, 27 Dec 2026 20:05:00 GMT".
+const month=at=>new Date(at).toUTCString().slice(8,16);
 test('built history lists only the August 2026 run and current-field runs, one row per run',{skip:!artifact},async()=>{
  const env={ASSETS:fileAssets(artifact)};
  const get=async p=>worker.fetch(new Request('https://onthebench.ai'+p),env);
@@ -92,7 +95,8 @@ test('built history lists only the August 2026 run and current-field runs, one r
   const html=await (await get(`/gateways/${family}/history`)).text();
   assert.equal((html.match(/>Run evidence</g)||[]).length,kinds.length,family);
   assert.doesNotMatch(html,/Catalog <code>catalog-/,family);
-  if(kinds.length===2) { assert.ok(page.summary?.to && page.summary.engine_changed,family); assert.match(html,/Aug 2026 → (Nov|Dec) 2026/,family); assert.match(html,/engine changed between these runs/i,family); }
+  const latest=runs.filter(r=>r.gateway_family===family).map(r=>r.measured_at).sort().at(-1);
+  if(kinds.length===2) { assert.ok(page.summary?.to && page.summary.engine_changed,family); assert.ok(html.includes(`Aug 2026 → ${month(latest)}`),family); assert.match(html,/engine changed between these runs/i,family); }
  }
  const fields=await (await get('/api/v1/fields')).json();
  assert.deepEqual(fields.fields.map(f=>f.name).sort(),[rankBaseline.baseline,'Current field'].sort());
@@ -175,4 +179,43 @@ test('releases read a retained dataset only to look for a withdrawn run, and onc
   return reads.filter(k=>!k.startsWith('releases/')).sort();};
  assert.deepEqual(await listed({}),[]);
  assert.deepEqual(await listed({[sha]:{reason:'x'}}),[`datasets/${ds}`,`field-evidence/${fid}`,`fields/${fid}`]);
+});
+test('no spelling of a path reaches the private build inputs',async()=>{
+ const files={'/_publication/withdrawn-runs.json':{},'/_publication/records.json':{private:true},'/_publication/template.html':'private','/gateways/kong.html':'page','/data.json':{}};
+ // Resolves as an asset store may: dot segments, control characters and doubled slashes are gone by the time it looks.
+ const env={ASSETS:{fetch:async req=>{const path=decodeURIComponent(new URL(req.url).pathname).replace(/\/{2,}/g,'/');return path in files?new Response('private'):new Response(null,{status:404});}}};
+ for(const path of ['/_publication/records.json','/%5fpublication/records.json','/x/..%2f_publication/records.json','/x/..%2f_publication/withdrawn-runs.json','/..%2f_publication/template.html','/x%2f..%2f_publication/records.json',
+  '/x/%2e%2e%2f_publication/records.json','/.%2f_publication/records.json','/x/..%2f..%2f_publication/template','/%255fpublication/records.json','/%25%35%66publication/records.json','//_publication/records.json','/_pub%0alication/records.json','/_publication%09/records.json','/_publi%0dcation/template'])
+  assert.equal((await call(env,path)).status,404,path);
+ for(const path of ['/gateways/kong','/data.json']) assert.equal((await call(env,path)).status,200,path);
+});
+test('a withdrawn hash is found wherever it sits in a stored document, and only there',async()=>{
+ const gone='0123456789abcdef'.repeat(4), other='f'.repeat(64), ds='dataset-'+'c'.repeat(64);
+ const status=async(text,shas)=>(await call({ASSETS:assets({'/_publication/withdrawn-runs.json':Object.fromEntries(shas.map(sha=>[sha,{reason:'x'}]))}),PUBLICATIONS:{get:async()=>text}},`/api/v1/benchmarks/${ds}`)).status;
+ const shift=n=>gone.slice(n)+'0'.repeat(n);
+ for(const text of [`run-kong-${gone}`,`run-cafe-${gone}/raw`,`cafe${gone}`,`${gone}beef`,`${'a'.repeat(70)}${gone}${'b'.repeat(3)}`,`${gone}${gone}`,`${other} ${gone}`,shift(1)+gone,'',other,gone.slice(1),gone.toUpperCase(),`${gone.slice(0,63)}g${gone}`,`${gone.slice(0,40)} ${gone.slice(40)}`,shift(5),'f'.repeat(63)+'0'])
+  for(const shas of [[gone],[other,gone],[]]) assert.equal(await status(text,shas),shas.some(sha=>text.includes(sha))?410:200,`${text} / ${shas.length}`);
+});
+test('the withdrawal check costs one pass over a document, however long the list is',async()=>{
+ const hashes=Array.from({length:570},(_,i)=>createHash('sha256').update(`withdrawn ${i}`).digest('hex'));
+ const text=JSON.stringify(Array.from({length:60000},(_,i)=>({run_id:`run-kong-${createHash('sha256').update(String(i)).digest('hex')}`,value:i})));
+ const cost=async shas=>{const env={ASSETS:assets({'/_publication/withdrawn-runs.json':Object.fromEntries(shas.map(sha=>[sha,{}]))}),PUBLICATIONS:{get:async()=>text}};
+  const start=process.cpuUsage();assert.equal((await call(env,'/api/v1/benchmarks/dataset-'+'c'.repeat(64))).status,200);const {user,system}=process.cpuUsage(start);return user+system;};
+ await cost(hashes);
+ // 570 separate searches cost hundreds of times one; the allowance is far from both.
+ const one=Math.min(await cost(hashes.slice(0,1)),await cost(hashes.slice(0,1))), all=Math.min(await cost(hashes),await cost(hashes));
+ assert.ok(all<one*6+50000,`570 hashes took ${all} us, one took ${one} us`);
+});
+test('an API query refuses an empty value and an unknown cursor; a page form may leave a field blank',async()=>{
+ const run={id:'run-kong-'+'1'.repeat(64),gateway_id:'kong',gateway_family:'kong',measured_at:'2026-08-01T00:00:00Z',evidence_available:true}, fid='field-'+'d'.repeat(64);
+ const files={'/_publication/withdrawn-runs.json':{},'/_publication/history/catalog.json':{catalog_id:'catalog-'+'6'.repeat(64),runs:[run]},'/_publication/history/families/kong/openai--openai.json':{measurements:[],definitions:{}},'/_publication/history/placements/kong/openai--openai.json':[],
+  '/_publication/history/fields.json':[{field_id:fid}],[`/_publication/history/fields/${fid}.json`]:{measurements:[]},'/_publication/records.json':{gateways:[{id:'kong',name:'Kong'}]},'/_publication/template.html':readFileSync(join(ROOT,'site/index.html'),'utf8')};
+ let down=false;
+ const env={ASSETS:assets(files),PUBLICATIONS:{get:async()=>null,list:async({cursor})=>{if(down||cursor==='garbage')throw new Error('KV list failed');return {keys:[],list_complete:true};}}};
+ for(const path of ['/api/v1/history?family=kong&metric=','/api/v1/history?family=kong&ingress=','/api/v1/history?family=kong&from=',`/api/v1/fields/${fid}/rankings?metric=`,`/api/v1/fields/${fid}/rankings?egress=`,'/api/v1/releases?cursor=','/api/v1/fields?cursor=','/api/v1/releases?cursor=garbage','/api/v1/fields?cursor=garbage'])
+  assert.equal((await quiet(()=>call(env,path))).status,400,path);
+ for(const path of ['/api/v1/history?family=kong',`/api/v1/fields/${fid}/rankings`,'/api/v1/releases?cursor=next','/api/v1/fields','/gateways/kong/history?ingress=openai&metric=&from=&to='])
+  assert.equal((await quiet(()=>call(env,path))).status,200,path);
+ down=true;
+ assert.equal((await quiet(()=>call(env,'/api/v1/releases?cursor=next'))).status,500,'a store that is down is not the reader\'s mistake');
 });

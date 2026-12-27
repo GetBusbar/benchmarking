@@ -38,7 +38,7 @@ const OUT = process.env.OUT_DIR || path.resolve(import.meta.dirname, "../results
 /* Mirrors of app.js's own constants. Kept as literals rather than imported because app.js is a
    browser script with top-level side effects; assertMirrors() below is what keeps them honest (it did
    not exist, and the mirror had already drifted: no `charts` in VIEWS or BOUND_VIEWS). */
-const VIEWS = ["gateways", "memory", "performance", "frontier", "streaming", "matrix", "charts", "method"];
+const VIEWS = ["gateways", "memory", "performance", "frontier", "streaming", "matrix", "charts", "archived", "method"];
 const TABLE_VIEWS = new Set(["performance", "frontier", "streaming", "memory"]);
 // The bound selector renders on these ONLY (app.js BOUND_VIEWS): nothing on Streaming or Memory is read
 // at a tail-latency bound, so a bound combo there would photograph a control that is not there.
@@ -133,7 +133,7 @@ async function main() {
       await page.goto(urlFor(c), { waitUntil: "networkidle" });
       // The table is rendered from data.json after fetch; wait for real rows, not just load.
       await page.waitForFunction(
-        () => document.querySelectorAll("#view-table:not(.hidden) tbody tr, #view-gateways:not(.hidden) tbody tr, #view-matrix:not(.hidden) tbody tr, #view-charts:not(.hidden) #chart-panel *, #view-method:not(.hidden) *").length > 0,
+        () => document.querySelectorAll("#view-table:not(.hidden) tbody tr, #view-gateways:not(.hidden) tbody tr, #view-matrix:not(.hidden) tbody tr, #view-charts:not(.hidden) #chart-panel *, #view-archived:not(.hidden) tbody tr, #view-method:not(.hidden) *").length > 0,
         null, { timeout: 15000 },
       ).catch(() => problems.push(`no rows: ${urlFor(c)} @${w}`));
       const f = path.join(OUT, name(c, w));

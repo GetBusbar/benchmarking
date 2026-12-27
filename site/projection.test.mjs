@@ -17,6 +17,8 @@ import { layerScopedMatrix } from "./snapshots.mjs";
 import { projectMeasurements } from "./public-data.mjs";
 import { c6Inversions, resolvedSnapshotOnDisk } from "./check-consistency.mjs";
 import { build } from "./build.mjs";
+import worker from "./worker.mjs";
+import { fileAssets } from "./serve.mjs";
 
 const SITE = dirname(fileURLToPath(import.meta.url)), REPO = join(SITE, "..");
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -41,7 +43,7 @@ function snapshot(gateway, { at = daysAgo(1), engine = ENGINE_A, cells = { opena
     matrix: { gateway, served: true, measured_at: at, build: `${gateway}:1`, rig, ...grid(cells) }, ...over };
 }
 // The site scripts find their data files beside themselves, so a fixture repository gets its own copy of them.
-function repo(t, { snapshots = [], active = null, baseline = null, instruments = null, withdrawn = null } = {}) {
+function repo(t, { snapshots = [], active = null, baseline = null, instruments = null, withdrawn = null, archived = [], reviews = null } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "site-projection-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "site"));
@@ -49,13 +51,21 @@ function repo(t, { snapshots = [], active = null, baseline = null, instruments =
   if (existsSync(join(SITE, "node_modules"))) symlinkSync(join(SITE, "node_modules"), join(root, "site", "node_modules"));
   cpSync(join(REPO, "DATA-LICENSE.md"), join(root, "DATA-LICENSE.md"));
   mkdirSync(join(root, "results", "snapshots"), { recursive: true });
-  const shas = {};
+  const shas = {}, files = {};
   for (const snap of snapshots) {
-    mkdirSync(join(root, "gateways", snap.gateway), { recursive: true });
-    writeFileSync(join(root, "gateways", snap.gateway, "definition.json"), JSON.stringify({ name: snap.gateway, display: snap.gateway, lang: "Rust", class: "Gateway", version: "1" }));
+    const dir = join(root, "gateways", archived.includes(snap.gateway) ? "archived" : "", snap.gateway);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "definition.json"), JSON.stringify({ name: snap.gateway, display: snap.gateway, lang: "Rust", class: "Gateway", version: "1" }));
     const bytes = JSON.stringify(snap), file = `result_${snap.gateway}_${snap.measured_at.replace(/[:.]/g, "-")}.json`;
     writeFileSync(join(root, "results", "snapshots", file), bytes);
-    shas[snap.gateway] = sha256(bytes);
+    shas[snap.gateway] = sha256(bytes); files[snap.gateway] = file;
+  }
+  if (archived.length) writeFileSync(join(root, "gateways", "archived.json"), JSON.stringify({ policy: "Inactive projects.", gateways: archived.map(key => (
+    { key, display: key.toUpperCase(), lang: "Rust", repo: `https://example.com/${key}`, version: "1", archived_at: "2026-01-01", reason: "No commits.", snapshot_file: files[key] })) }));
+  if (reviews) {
+    writeFileSync(join(root, "results", "run-reviews.json"), JSON.stringify(reviews(shas)));
+    mkdirSync(join(root, "results", "diagnostics", "refresh-configuration"), { recursive: true });
+    writeFileSync(join(root, "results", "diagnostics", "refresh-configuration", "proof.json"), "{}");
   }
   if (active) writeFileSync(join(root, "results", "active-field.json"), JSON.stringify({ id: "field", gateways: [], started_at: daysAgo(2), ...active }));
   if (instruments) writeFileSync(join(root, "site", "instrument-equivalence.json"), JSON.stringify({ instruments }));
@@ -138,6 +148,15 @@ test("runs on commits attested as one instrument share the active field", t => {
   assert.equal(data.benchmark_version, ENGINE_A);
   assert.deepEqual(data.definitions, definitions);
 });
+test("a start time that shuts out a run on the active instrument is refused, whichever attested commit the run names", t => {
+  for (const engine of [ENGINE_A, ENGINE_B]) {
+    const root = repo(t, { snapshots: [snapshot("early", { at: daysAgo(3), engine }), snapshot("one"), snapshot("other", { at: daysAgo(3), engine: ENGINE_OLD })],
+      active: { engine_commit: ENGINE_A }, instruments: [{ id: "otb-same", commits: [ENGINE_A, ENGINE_B], evidence: { otb_release_sha256: { [ENGINE_A]: "1", [ENGINE_B]: "1" } } }] });
+    const { status, stderr } = genData(root);
+    assert.notEqual(status, 0, engine);
+    assert.match(stderr, /excludes runs measured on its own engine: early$/m);
+  }
+});
 test("an incomplete run cannot be the row it would be refused as a layer for", t => {
   for (const flag of [{ complete: false }, { salvaged: true }, { aborted: true }]) {
     const { status, stderr } = genData(repo(t, { snapshots: [snapshot("one", flag)] }));
@@ -172,6 +191,23 @@ test("a scoped re-run the harness failed does not replace a measured cell", () =
   assert.equal(cells.gemini.__run.file, "scoped.json");
   assert.deepEqual(out.__layered.cells, ["anthropic>openai", "gemini>openai"]);
   assert.deepEqual(out.__layered.runs[0].kept_base, ["openai>openai"]);
+});
+test("a re-run whose probe the gateway itself broke replaces the older pass", () => {
+  const untestable = text => ({ served: "untestable", reason: text, verdict_note: text, probe_note: "", perf: null });
+  const layered = cell => layerScopedMatrix(grid({ openai: { openai: served(), anthropic: served() } }), grid({ openai: { openai: cell } }), { build: "b", measured_at: daysAgo(0), __file: "scoped.json" });
+  for (const text of ["the gateway accepted the connection and never answered",
+    "the gateway accepted the connection and closed it without answering: connection reset by peer",
+    "unparseable response: invalid HTTP version"]) {
+    const out = layered(untestable(text));
+    assert.equal(out.upstreams.openai.cells.openai.served, "untestable", text);
+    assert.deepEqual(out.__layered.cells, ["openai>openai"], text);
+  }
+  for (const text of ["harness_error", "rig_limited", "the gateway process never started", "could not connect to the gateway: connection refused",
+    "the probe quoted \"unparseable response\" from an earlier run", ""]) {
+    const out = layered(untestable(text));
+    assert.equal(out.upstreams.openai.cells.openai.served, true, text);
+    assert.deepEqual(out.__layered.runs[0].kept_base, ["openai>openai"], text);
+  }
 });
 test("a served cell the rig measured nothing on does not replace a measured one, and its run page says so", t => {
   const blank = reason => ({ served: true, perf: { added_latency_p99_us: null, frontier: [{ p99_bound_us: null, rps: null, lower_bound: false }], sweep_max_proxy: [] },
@@ -279,22 +315,145 @@ test("every rate of a sweep the rig interrupted is a floor, and publishes as one
   assert.equal(build({ root, out: join(root, "dist"), history: false }).publication.gateways.length, 1);
 });
 
-// The oracle against published runs: a fixture repository whose snapshots are the smallest committed ones the baseline names.
-async function publishedBoard(t, files = null) {
-  const root = repo(t);
-  const withdrawn = JSON.parse(readFileSync(join(REPO, "results/withdrawn-runs.json"), "utf8")).runs;
-  files ??= readdirSync(join(REPO, "results/snapshots")).filter(f => /^result_(litellm-rust|helicone)_2026-08/.test(f) && !withdrawn[sha256(readFileSync(join(REPO, "results/snapshots", f)))]);
-  for (const f of files) {
-    const key = f.split("_")[1];
-    const gwDir = existsSync(join(REPO, "gateways", key)) ? join(REPO, "gateways", key) : join(REPO, "gateways/archived", key);
-    cpSync(gwDir, join(root, "gateways", key), { recursive: true });
-    cpSync(join(REPO, "results/snapshots", f), join(root, "results/snapshots", f));
+const archivedRow = page => /<tr data-archived-gw="gone">[\s\S]*?<\/tr>/.exec(page)[0];
+function archivedBoard(t, cell, over = {}) {
+  const root = repo(t, { snapshots: [snapshot("live"), snapshot("gone", { at: daysAgo(40), cells: { openai: { openai: cell, anthropic: served() } }, ...over.snapshot })], archived: ["gone"], ...over });
+  const out = join(root, "dist");
+  return { root, run: () => genData(root), page: () => { build({ root, out, history: false }); return archivedRow(readFileSync(join(out, "gateways", "archived.html"), "utf8")); }, out };
+}
+test("an archived gateway whose final run is withdrawn keeps its row and publishes nothing from the run", t => {
+  const board = archivedBoard(t, served(), { withdrawn: shas => [shas.gone] });
+  const { status, stderr, data } = board.run();
+  assert.equal(status, 0, stderr);
+  const [row] = data.archived_gateways;
+  assert.equal(row.key, "gone"); assert.equal(row.reason, "No commits.");
+  assert.deepEqual(row.withdrawn, { reason: "Withdrawn" });
+  for (const k of ["openai_to_openai", "served_pairs", "run_id", "sha256", "snapshot_file", "measured_at", "build", "engine_commit", "engine_short"]) assert.equal(row[k], null, k);
+  const html = board.page();
+  assert.match(html, /No commits\./); assert.match(html, /[Ff]inal run withdrawn[^<]*(<[^>]+>)?[^<]*Withdrawn/);
+  assert.doesNotMatch(html, /gateways\/runs\//); assert.doesNotMatch(html, /9,000|12,000|100 µs/);
+  assert.doesNotMatch(html, /gone\/history/, "no run is left, so there is no history page to link");
+});
+test("a run review withholds an archived cell as it does a board cell", t => {
+  const reason = "The probe sent the wrong header.";
+  const board = archivedBoard(t, served(), { reviews: shas => ({ [shas.gone]: { gateway: "gone", reason, excluded_ingress: ["openai"], reviewed_at: daysAgo(1), evidence: "https://onthebench.ai/api/v1/reviews/proof.json" } }) });
+  const { status, stderr, data } = board.run();
+  assert.equal(status, 0, stderr);
+  const [row] = data.archived_gateways;
+  assert.equal(row.served_pairs, 1);
+  const { added_latency_p99_us: p99, steady_state_rss_mib: rss, frontier } = row.openai_to_openai;
+  for (const env of [p99, rss]) assert.deepEqual([env.value, env.reason, env.detail], [null, "harness_error", reason]);
+  assert.deepEqual(frontier, []);
+  const html = board.page();
+  assert.match(html, new RegExp(reason)); assert.doesNotMatch(html, /9,000|12,000|100 µs|measured before the throughput frontier/);
+});
+test("an archived gateway's final run must be a finished, published measurement", t => {
+  for (const [flag, said] of [[{ complete: false }, /incomplete/i], [{ salvaged: true }, /incomplete/i], [{ aborted: true }, /incomplete/i], [{ candidate: true }, /candidate/i], [{ matrix: null }, /no matrix/i], [{ matrix: { upstreams: {} } }, /no matrix/i]]) {
+    const { status, stderr } = archivedBoard(t, served(), { snapshot: flag }).run();
+    assert.notEqual(status, 0, JSON.stringify(flag)); assert.match(stderr, said); assert.match(stderr, /archived\.json/);
   }
+});
+test("an archived row says why a value is absent and marks a floor, as the board does", t => {
+  const p = perf(), detail = "every cleanly-served rung had a tail latency at or above 10ms", stop = "sweep interrupted by the rig at c=128";
+  Object.assign(p, { added_latency_p50_us: null });
+  Object.assign(p.frontier[0], { rps: null, concurrency: null, p99_us: null, first_disqualified_conc: null });
+  const mem = { ...memory(), steady_state_rss_mib: null };
+  const board = archivedBoard(t, served({ perf: p, memory: mem, absences: { "perf.frontier.10ms.rps": { reason: "bound_not_met", detail }, "perf.frontier.unbounded.first_disqualified_conc": { reason: "rig_limited", detail: stop },
+    "perf.added_latency_p50_us": { reason: "below_resolution", detail: "too close to weigh" }, "memory.steady_state_rss_mib": { reason: "search_exhausted", detail: "never settled" } } }));
+  const { status, stderr, data } = board.run();
+  assert.equal(status, 0, stderr);
+  const oo = data.archived_gateways[0].openai_to_openai;
+  assert.deepEqual([oo.added_latency_p50_us.reason, oo.steady_state_rss_mib.reason, oo.idle_rss_mib.value], ["below_resolution", "search_exhausted", 10]);
+  const at = ms => oo.frontier.find(r => r.bound_ms === ms);
+  assert.deepEqual([at(10).rps.reason, at(10).rps.detail, at(null).rps.value, at(null).lower_bound], ["bound_not_met", detail, 12000, true]);
+  const html = board.page();
+  assert.match(html, /≈0 \/ 200 µs/); assert.match(html, /n\/a \/ ≥ 12,000/); assert.match(html, /no tested concurrency met this bound/);
+  assert.match(html, new RegExp(`${stop}`)); assert.match(html, /never settled/);
+});
+
+const retained = (root, area, name, snap) => { mkdirSync(join(root, "results", area), { recursive: true }); writeFileSync(join(root, "results", area, name), typeof snap === "string" ? snap : JSON.stringify(snap)); };
+test("withdrawing a run withdraws its metadata line in results/history too", t => {
+  const old = snapshot("one", { at: daysAgo(9) }), line = at => JSON.stringify({ suite: "matrix", measured_at: at, build: "one:1" });
+  const root = repo(t, { snapshots: [old, snapshot("one")] }), out = join(root, "dist"), undocumented = daysAgo(20);
+  retained(root, "history", "one.jsonl", [line(old.measured_at), line(undocumented)].join("\n"));
+  const listed = () => build({ root, out, history: false }).archives.map(r => [r.measured_at, r.disposition]);
+  const before = listed();
+  assert.deepEqual(before.filter(([at]) => at === old.measured_at), [[old.measured_at, "recorded"]]);
+  withdraw(root, [sha256(JSON.stringify(old))]);
+  assert.deepEqual(listed(), before.filter(([at]) => at !== old.measured_at));
+  assert.ok(before.some(([at, d]) => at === undocumented && d === "metadata_only"), "a line whose run nobody withdrew stays");
+});
+// Two of these are comparable: same engine, mock, configuration, qualification and definitions.
+const comparable = (days, p99, over = {}) => snapshot("one", { at: daysAgo(days), cells: { openai: { openai: served({ perf: perf(p99) }) } }, config: { files: {} }, definitions: { "perf.added_latency": "added latency" },
+  rig: { engine: { commit: ENGINE_A, dirty: false }, mock: { sha256: "m" }, box_qualify: { outcome: "pass" } }, ...over });
+test("a run kept as evidence is listed but never stands in for a published reading", async t => {
+  const root = repo(t, { snapshots: [comparable(1, 120)] }), out = join(root, "dist");
+  for (const [area, days] of [["archive", 6], ["partial", 5], ["invalid", 4], ["evidence", 3], ["diagnostics", 2]]) retained(root, area, `${area}.json`, comparable(days, 100 * days));
+  const { archives } = build({ root, out, history: false });
+  assert.deepEqual(archives.map(r => r.disposition), ["recorded", "diagnostic", "evidence", "invalid", "partial", "recorded"]);
+  // The trend is against the archived run, six days back (600 us), on every surface that computes one.
+  const published = archives.at(-1).id, trends = JSON.parse(readFileSync(join(out, "data.json"), "utf8")).gateways[0].history_trends;
+  assert.ok(Object.keys(trends).length > 0);
+  for (const [key, trend] of Object.entries(trends)) assert.equal(trend.previous_run_id, published, key);
+  const html = readFileSync(join(out, "gateways", "one", "history.html"), "utf8");
+  assert.match(html, /-80\.0%/); assert.doesNotMatch(html, /-40\.0%/, "compared with the diagnostic run");
+  const page = await (await worker.fetch(new Request("https://onthebench.ai/api/v1/history?family=one"), { ASSETS: fileAssets(out) })).json();
+  assert.equal(page.points[0].trend.previous_run_id, published);
+  assert.equal(page.summary.from.run_id, published);
+});
+test("an archived gateway's history keeps its name and links only pages that exist", async t => {
+  const board = archivedBoard(t, served()); board.page();
+  const env = { ASSETS: fileAssets(board.out) }, get = path => worker.fetch(new Request("https://onthebench.ai" + path), env);
+  const [run] = JSON.parse(readFileSync(join(board.out, "_publication/runs.json"), "utf8")).filter(r => r.gateway_id === "gone");
+  assert.match(await (await get(`/gateways/runs/${run.id}`)).text(), /<h1>[\s\S]{0,120}GONE/);
+  assert.match(await (await get("/gateways/runs")).text(), />GONE</);
+  for (const query of ["", "?metric=added_latency_p50_us"]) for (const [family, name, linked] of [["gone", "GONE", false], ["live", "live", true]]) {
+    const html = await (await get(`/gateways/${family}/history${query}`)).text();
+    assert.match(html, new RegExp(`<h1>${name} history</h1>`), family + query);
+    assert.equal(html.includes(`/gateways/${family}/evidence`), linked, family + query);
+    assert.equal((await get(`/gateways/${family}/evidence`)).status, linked ? 200 : 404);
+  }
+});
+test("a retained field that lost a run states the range and the roster it has left", t => {
+  const snapshots = [snapshot("one", { at: daysAgo(5) }), snapshot("two", { at: daysAgo(3) })], root = repo(t, { snapshots }), out = join(root, "dist");
+  const { publication } = build({ root, out, history: false });
+  const field = () => { build({ root, out, history: false }); const [f] = JSON.parse(readFileSync(join(out, "_publication/history/fields.json"), "utf8")).filter(f => f.name === "old-field"); return JSON.parse(readFileSync(join(out, `_publication/history/fields/${f.field_id}.json`), "utf8")); };
+  writeBaseline(root, publication);
+  assert.deepEqual([field().measured_range, field().gateways.map(g => g.id)], [publication.measured_range, ["one", "two"]]);
+  withdraw(root, [sha256(JSON.stringify(snapshots[0]))]);
+  const left = field();
+  assert.deepEqual(left.measured_range, { earliest: snapshots[1].measured_at, latest: snapshots[1].measured_at });
+  assert.deepEqual(left.gateways.map(g => g.id), ["two"]);
+});
+
+// The oracle of a fixture repository, against its own data. `mutate` gets the row and the whole bundle.
+async function oracleOf(root) {
   const { status, stderr, data } = genData(root);
   assert.equal(status, 0, stderr);
   const app = createRequire(import.meta.url)(join(root, "site/app.js"));
   const { checkConsistency } = await import(pathToFileURL(join(root, "site/check-consistency.mjs")).href);
-  return { data, errorsOf: (mutate, key = "helicone") => { const d = structuredClone(data); mutate(d.gateways.find(g => g.key === key)); return checkConsistency(d, app).errors; } };
+  return { data, errorsOf: (mutate, key = "helicone") => { const d = structuredClone(data); mutate(d.gateways.find(g => g.key === key), d); return checkConsistency(d, app).errors; } };
+}
+const flagged = (errorsOf, key) => (label, mutate, pattern) => {
+  const errors = errorsOf(mutate, key);
+  assert.ok(errors.some(e => pattern.test(e)), `${label}: ${JSON.stringify(errors.slice(0, 3))}`);
+};
+// Against published runs: a fixture repository whose snapshots are the smallest committed ones the baseline names.
+async function publishedBoard(t, files = null) {
+  const root = repo(t);
+  const withdrawn = JSON.parse(readFileSync(join(REPO, "results/withdrawn-runs.json"), "utf8")).runs;
+  files ??= readdirSync(join(REPO, "results/snapshots")).filter(f => /^result_(litellm-rust|helicone)_2026-08/.test(f) && !withdrawn[sha256(readFileSync(join(REPO, "results/snapshots", f)))]);
+  const snaps = files.map(f => [f, JSON.parse(readFileSync(join(REPO, "results/snapshots", f), "utf8"))]);
+  // The copies are dated to end yesterday, or the board's age limit would fail these tests by the calendar.
+  const shift = Date.parse(daysAgo(1)) - Math.max(...snaps.map(([, s]) => Date.parse(s.measured_at)));
+  for (const [f, snap] of snaps) {
+    const key = f.split("_")[1];
+    const gwDir = existsSync(join(REPO, "gateways", key)) ? join(REPO, "gateways", key) : join(REPO, "gateways/archived", key);
+    cpSync(gwDir, join(root, "gateways", key), { recursive: true });
+    for (const stamped of [snap, snap.matrix]) stamped.measured_at = new Date(Date.parse(stamped.measured_at) + shift).toISOString();
+    writeFileSync(join(root, "results/snapshots", f), JSON.stringify(snap));
+  }
+  return oracleOf(root);
 }
 test("a real v1.1 run whose rungs miss a bound passes the oracle, reason and all", async t => {
   const { data, errorsOf } = await publishedBoard(t, ["result_one-api_2026-11-09T20-47-53Z.json"]);
@@ -326,4 +485,75 @@ test("the oracle compares throughput with the raw artifact and misses nothing it
   expect("a changed serving state", g => { cell(g).served = "not_configurable"; }, /^R1: helicone\.matrix\[openai->openai\].*served/);
   expect("a lost best cell", g => { g.best_cell = null; }, /^R4: helicone\.best_cell/);
   expect("a lost streaming record", g => { g.streaming = null; }, /^R4: helicone\.streaming/);
+});
+test("the oracle notices a metric, a stamp or a row the bundle lost", async t => {
+  const { errorsOf } = await publishedBoard(t);
+  const expect = flagged(errorsOf), cell = g => g.matrix.upstreams.openai.cells.openai;
+  expect("a deleted cell metric", g => { delete cell(g).perf.added_latency_p99_us; }, /^R1: helicone\.matrix\[openai->openai\]\.added_latency_p99_us/);
+  expect("a deleted memory metric", g => { delete cell(g).memory.peak_rss_mib; }, /^R1: helicone\.matrix\[openai->openai\]\.peak_rss_mib/);
+  expect("a deleted headline metric", g => { delete g.best_cell.added_latency_p50_us; }, /^R1: helicone\.best_cell\.added_latency_p50_us/);
+  expect("a deleted streaming metric", g => { delete g.streaming.streams_sustained; }, /^R1: helicone\.streaming\.streams_sustained/);
+  expect("another build", g => { g.matrix.build = "other:1"; }, /^R3: helicone\.matrix\.build/);
+  expect("a record stamped with another run", g => { g.best_cell.source.measured_at = daysAgo(9); }, /^R3: helicone\.best_cell\.source\.measured_at/);
+  expect("a row dated by nothing on disk", g => { g.measured_at = daysAgo(0); }, /^R3: helicone\.measured_at/);
+  expect("a lost row", (g, d) => { d.gateways.splice(d.gateways.indexOf(g), 1); }, /^R3: helicone .*no row/);
+});
+test("the oracle recomputes the dollar lanes from the raw rate and the disclosed price", async t => {
+  const blank = perf(); Object.assign(blank.frontier[1], { rps: null, concurrency: null, p99_us: null, lower_bound: false });
+  const absences = { "perf.frontier.unbounded.rps": { reason: "bound_not_met", detail: "nothing held" } };
+  const { errorsOf, data } = await oracleOf(repo(t, { snapshots: [snapshot("one", { cells: { openai: { openai: served(), anthropic: served({ perf: blank, absences }) } } })] }));
+  assert.deepEqual(errorsOf(() => {}, "one"), []);
+  assert.equal(data.gateways[0].matrix.upstreams.openai.cells.anthropic.perf.cost_per_million_usd.reason, "not_applicable");
+  const expect = flagged(errorsOf, "one"), at = (g, ingress) => g.matrix.upstreams.openai.cells[ingress].perf;
+  expect("a wrong rate per dollar", g => { g.best_cell.rps_per_dollar.value *= 1.01; }, /^R1: one\.best_cell\.rps_per_dollar/);
+  expect("a wrong cost", g => { at(g, "openai").cost_per_million_usd.value *= 2; }, /^R1: one\.matrix\[openai->openai\]\.cost_per_million_usd/);
+  expect("a lost lane", g => { delete at(g, "openai").cost_per_million_usd; }, /^R1: one\.matrix\[openai->openai\]\.cost_per_million_usd/);
+  expect("a free gateway", g => { at(g, "anthropic").cost_per_million_usd = sealMetric(0); }, /^R1: one\.matrix\[anthropic->openai\]\.cost_per_million_usd/);
+  expect("another price", g => { g.best_cell.gateway_hourly_usd = 0.01; }, /^R1: one\.best_cell\.gateway_hourly_usd/);
+});
+test("the oracle checks archived rows against the runs they name", async t => {
+  const p = perf(); Object.assign(p.frontier[0], { rps: null, concurrency: null, p99_us: null, first_disqualified_conc: null });
+  const cell = served({ perf: p, memory: { ...memory(), steady_state_rss_mib: 15 }, absences: { "perf.frontier.10ms.rps": { reason: "bound_not_met", detail: "too slow" } } });
+  const { run, root } = archivedBoard(t, cell), { errorsOf } = await oracleOf(root);
+  assert.equal(run().status, 0);
+  assert.deepEqual(errorsOf(() => {}, "live"), []);
+  const expect = (label, mutate, pattern) => flagged(errorsOf, "live")(label, (g, d) => mutate(d.archived_gateways[0], d), pattern);
+  expect("a latency", a => { a.openai_to_openai.added_latency_p99_us.value += 1; }, /^R1: archived_gateways\.gone\.openai_to_openai\.added_latency_p99_us/);
+  expect("a memory reading", a => { a.openai_to_openai.steady_state_rss_mib.value += 1; }, /^R1: archived_gateways\.gone\.openai_to_openai\.steady_state_rss_mib/);
+  expect("a rate", a => { a.openai_to_openai.frontier.at(-1).rps.value += 1; }, /^R1: archived_gateways\.gone\.openai_to_openai\.frontier\.unbounded/);
+  expect("a floor", a => { a.openai_to_openai.frontier.at(-1).lower_bound = false; }, /^R1: archived_gateways\.gone\.openai_to_openai\.frontier\.unbounded/);
+  expect("a flattened reason", a => { a.openai_to_openai.frontier[0].rps.reason = "not_measured"; }, /^R1: archived_gateways\.gone\.openai_to_openai\.frontier\.10ms/);
+  expect("a lost metric", a => { delete a.openai_to_openai.idle_rss_mib; }, /^R1: archived_gateways\.gone\.openai_to_openai\.idle_rss_mib/);
+  expect("the served pairs", a => { a.served_pairs += 1; }, /^R1: archived_gateways\.gone\.served_pairs/);
+  expect("the run id", a => { a.run_id = `run-gone-${"0".repeat(64)}`; }, /^R1: archived_gateways\.gone\.run_id/);
+  expect("the date", a => { a.measured_at = daysAgo(1); }, /^R1: archived_gateways\.gone\.measured_at/);
+  expect("the engine", a => { a.engine_commit = ENGINE_B; }, /^R1: archived_gateways\.gone\.engine_commit/);
+  expect("a bare number", a => { a.openai_to_openai.added_latency_p99_us = 200; }, /^C1: data\.archived_gateways/);
+  expect("a lost row", (a, d) => { d.archived_gateways = []; }, /^R1: archived_gateways\.gone.*no row/);
+  expect("an invented row", (a, d) => { d.archived_gateways.push({ ...a, key: "ghost" }); }, /^R1: archived_gateways\.ghost/);
+});
+test("the oracle refuses numbers on an archived row whose run is withdrawn", async t => {
+  const { root } = archivedBoard(t, served()), before = await oracleOf(root);
+  assert.deepEqual(before.errorsOf(() => {}, "live"), []);
+  withdraw(root, [before.data.archived_gateways[0].sha256]);
+  const errors = before.errorsOf(() => {}, "live");
+  for (const k of ["openai_to_openai", "run_id", "sha256", "served_pairs"]) assert.ok(errors.some(e => e.startsWith(`R1: archived_gateways.gone.${k}`) && /withdrawn/.test(e)), `${k}: ${errors.slice(0, 3)}`);
+  const after = await oracleOf(root);
+  assert.deepEqual(after.errorsOf(() => {}, "live"), []);
+  assert.ok(after.errorsOf((g, d) => { d.archived_gateways[0].withdrawn = null; }, "live").some(e => /^R1: archived_gateways\.gone\.withdrawn/.test(e)));
+});
+test("the oracle checks the rank baseline against the runs it names", async t => {
+  const root = repo(t, { snapshots: [snapshot("old", { at: daysAgo(30), engine: ENGINE_OLD }), snapshot("fresh")], active: { engine_commit: ENGINE_A }, baseline: shas => [shas.old] });
+  // A later run of the same gateway is on disk too, and is not the one the baseline names.
+  writeFileSync(join(root, "results", "snapshots", "result_old_later.json"), JSON.stringify(snapshot("old", { at: daysAgo(20), engine: ENGINE_OLD, cells: { openai: { openai: served({ perf: perf(999) }), anthropic: served() }, anthropic: { openai: served(), anthropic: served() } } })));
+  const { errorsOf } = await oracleOf(root);
+  assert.deepEqual(errorsOf(() => {}, "fresh"), []);
+  const expect = (label, mutate, pattern) => flagged(errorsOf, "fresh")(label, (g, d) => mutate(d.rank_baseline.gateways.old, d), pattern);
+  expect("a cell metric", b => { b.matrix.upstreams.openai.cells.anthropic.perf.added_latency_p99_us.value += 1; }, /^R1: rank_baseline\.old\.matrix\[anthropic->openai\]\.added_latency_p99_us/);
+  expect("a headline rate", b => { b.best_cell.frontier.at(-1).rps.value += 1; }, /^R1: rank_baseline\.old\.best_cell\.frontier/);
+  expect("its date", b => { b.measured_at = daysAgo(20); }, /^R3: rank_baseline\.old\.measured_at/);
+  expect("a lost row", (b, d) => { delete d.rank_baseline.gateways.old; }, /^R1: rank_baseline\.old .*no row/);
+  expect("an invented row", (b, d) => { d.rank_baseline.gateways.ghost = b; }, /^R1: rank_baseline\.ghost/);
+  expect("a lost baseline", (b, d) => { delete d.rank_baseline; }, /^R1: rank_baseline/);
+  expect("its range", (b, d) => { d.rank_baseline.measured_range.latest = daysAgo(1); }, /^R1: rank_baseline\.measured_range/);
 });

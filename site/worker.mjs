@@ -36,18 +36,25 @@ async function withdrawnRuns(env) {
   if (!response.ok) throw new Error(`Withdrawal list unavailable: ${response.status}`);
   return response.json();
 }
-const withdrawnShas = async env => Object.keys(await withdrawnRuns(env));
-const namesWithdrawn = (text, shas) => typeof text === "string" && shas.some(sha => text.includes(sha));
+const withdrawnShas = async env => new Set(Object.keys(await withdrawnRuns(env)));
+// One pass over the text however long the list is. A hash may sit inside a longer hex run, so every offset counts.
+function namesWithdrawn(text, shas) {
+  if (typeof text !== "string" || !shas.size) return false;
+  for (const [hex] of text.matchAll(/[a-f0-9]{64,}/g)) for (let i = 0; i + 64 <= hex.length; i++) if (shas.has(hex.slice(i, i + 64))) return true;
+  return false;
+}
 async function storedFieldWithdrawn(env, id, shas) {
-  if (!shas.length) return false;
+  if (!shas.size) return false;
   return namesWithdrawn(await env.PUBLICATIONS?.get(`fields/${id}`), shas) || namesWithdrawn(await env.PUBLICATIONS?.get(`field-evidence/${id}`), shas);
 }
 const WITHDRAWN = () => error(410, "This publication includes withdrawn runs and is unavailable.");
 const dashboard = new Set(["/", "/gateways", ...["memory", "performance", "frontier", "streaming", "matrix", "charts", "archived", "method"].map(v => `/gateways/${v}`)]);
-function parameters(url, allowed) {
-  for (const key of url.searchParams.keys()) {
+// `blank`: an HTML form submits the fields its reader left empty.
+function parameters(url, allowed, { blank = false } = {}) {
+  for (const [key, value] of url.searchParams) {
     if (!allowed.includes(key)) throw new RangeError(`Unknown parameter: ${key}`);
     if (url.searchParams.getAll(key).length !== 1) throw new RangeError(`Repeated parameter: ${key}`);
+    if (value === "" && !blank) throw new RangeError("Query values must not be empty");
   }
   return Object.fromEntries(url.searchParams);
 }
@@ -58,7 +65,6 @@ function dropUnknown(url, allowed) {
 const oversized = () => error(413, "One measurement exceeds the response budget. Filter by gateway, ingress, egress and metric, or use /api/v1/summary and its raw evidence links.");
 function filterQuery(url, publication, allowed) {
   const q = parameters(url, allowed);
-  if (Object.values(q).some(v => v === "")) throw new RangeError("Query values must not be empty");
   for (const key of ["gateway", "a", "b"]) if (q[key] && !publication.gateways.some(g => g.id === q[key])) throw new URIError(`Unknown gateway: ${q[key]}`);
   for (const [key, known] of [["ingress", INGRESS_PROTOCOLS], ["egress", PROTOCOLS]]) if (q[key] && !known.includes(q[key])) throw new RangeError(`Unknown protocol: ${q[key]}`);
   if (q.metric && q.metric !== "throughput_rps" && !publication.metrics.includes(q.metric)) throw new RangeError(`Unknown metric: ${q.metric}`);
@@ -74,16 +80,26 @@ function integer(value, fallback, min, max) {
   if (!/^\d+$/.test(value) || Number(value) < min || Number(value) > max) throw new RangeError(`Expected integer from ${min} through ${max}`);
   return Number(value);
 }
+// The store throws for a cursor it never issued as it does when it is down: a first page that loads tells the two apart.
+async function listStored(env, options, cursor) {
+  if (cursor === undefined) return env.PUBLICATIONS.list(options);
+  try { return await env.PUBLICATIONS.list({ ...options, cursor }); }
+  catch { await env.PUBLICATIONS.list({ ...options, limit: 1 }); }
+  throw new RangeError("Unknown cursor: restart from the first page");
+}
 async function route(request, env) {
   const url = new URL(request.url), path = decodeURIComponent(url.pathname);
   // Plain http and www both land on the one canonical https origin.
   if (url.hostname.endsWith("onthebench.ai") && (url.protocol === "http:" || url.hostname === "www.onthebench.ai")) { url.protocol = "https:"; url.hostname = "onthebench.ai"; return Response.redirect(url.href, 308); }
-  if (/%2f|%5c|%2e/i.test(path) || path.includes("\\") || path.startsWith("/_publication")) return error(404, "Not found");
+  // The asset store resolves the path once more, so refuse whatever could still change there and test the result.
+  if (/%[0-9a-f]{2}|[\\\x00-\x1f]|(?:^|\/)\.\.?(?:\/|$)/i.test(path) || /^\/+_publication/.test(new URL(ORIGIN + path).pathname)) return error(404, "Not found");
   if (request.method === "OPTIONS") return new Response(null, { status: 204 });
   if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405, headers: { Allow: "GET, HEAD, OPTIONS" } });
   if (path.length > 500 || url.search.length > 2000) return error(400, "Request URL too long");
   if (path.length > 1 && path.endsWith("/")) { url.pathname = path.slice(0, -1); return Response.redirect(url.href, 308); }
   if (path === "/gateways/methodology" || path === "/gateways/methodology.md") { url.pathname = path.replace("methodology", "method"); return Response.redirect(url.href, 308); }
+  // Tab names from older links, the same list as VIEW_ALIASES in app.js.
+  if (/^\/gateways\/(results|peak|matched|passthrough|translation)$/.test(path)) { url.pathname = "/gateways/performance"; return Response.redirect(url.href, 308); }
   if (path === "/security.txt") { url.pathname = "/.well-known/security.txt"; return Response.redirect(url.href, 301); }
   if (path.endsWith(".txt") && !["/robots.txt", "/humans.txt", "/.well-known/security.txt"].includes(path) && !path.startsWith("/llms")) {
     const alternate = new URL(url); alternate.pathname = path.replace(/\.txt$/, ".md");
@@ -108,15 +124,15 @@ async function route(request, env) {
   if (path === '/api/v1/history' || historyMatch) {
     const filters = ['family','ingress','egress','metric','bound','from','to','limit','offset','catalog','a','b'];
     if (historyMatch) dropUnknown(url, filters);
-    const q = parameters(url, filters);
+    const q = parameters(url, filters, { blank: !!historyMatch });
     if (historyMatch) q.family = historyMatch[1];
     q.ingress ||= 'openai'; q.egress ||= 'openai'; q.metric ||= 'added_latency_p99_us';
     if (!INGRESS_PROTOCOLS.includes(q.ingress) || !PROTOCOLS.includes(q.egress)) throw new RangeError('Unknown protocol');
     let catalog = await input('/_publication/history/catalog.json');
     const archivedRevision = q.catalog && q.catalog !== catalog.catalog_id;
     // A revision retained from before a withdrawal still names the withdrawn runs, in its catalog and its shards.
-    let withdrawn = [];
-    const keep = id => !withdrawn.some(sha => String(id).endsWith(sha));
+    let withdrawn = new Set();
+    const keep = id => !withdrawn.has(String(id).slice(-64));
     if (archivedRevision && /^catalog-[a-f0-9]{64}$/.test(q.catalog)) {
       const stored = await env.PUBLICATIONS?.get(`history/catalogs/${q.catalog}`);
       if (stored) {
@@ -171,8 +187,9 @@ async function route(request, env) {
     }
     if (!historyMatch) return json({...page,comparisons});
     const canonical=path.replace(/\.md$/,'');
-    const display=(await getPublication()).gateways?.find(g=>g.id===q.family)?.name||q.family;
-    const html=renderArticle(await input('/_publication/template.html',false),{path:canonical,title:`${display} benchmark history`,body:historyArticle(q.family,page,q,comparisons,display)});
+    const row=(await getPublication()).gateways?.find(g=>g.id===q.family);
+    const display=row?.name || (await input('/data.json')).archived_gateways?.find(g=>g.key===q.family)?.display || q.family;
+    const html=renderArticle(await input('/_publication/template.html',false),{path:canonical,title:`${display} benchmark history`,body:historyArticle(q.family,page,q,comparisons,display,!!row)});
     return text(historyMatch[2]?htmlToMarkdown(html):html,historyMatch[2]?'text/markdown':'text/html');
   }
   const fieldRanks = path.match(/^\/api\/v1\/fields\/(field-[a-f0-9]{64})\/rankings$/);
@@ -184,7 +201,7 @@ async function route(request, env) {
     const collection=fields.some(f=>f.field_id===fieldRanks[1]) ? await input(`/_publication/history/fields/${fieldRanks[1]}.json`) : JSON.parse(await env.PUBLICATIONS?.get(`field-evidence/${fieldRanks[1]}`) || 'null');
     if(!collection) throw new URIError('Unknown field');
     const withdrawn=await withdrawnRuns(env);
-    if (collection.measurements.some(m=>withdrawn[String(m.run_id).slice(-64)]) || (!fields.some(f=>f.field_id===fieldRanks[1]) && namesWithdrawn(JSON.stringify(collection), Object.keys(withdrawn)))) return WITHDRAWN();
+    if (collection.measurements.some(m=>withdrawn[String(m.run_id).slice(-64)]) || (!fields.some(f=>f.field_id===fieldRanks[1]) && namesWithdrawn(JSON.stringify(collection), new Set(Object.keys(withdrawn))))) return WITHDRAWN();
     if (q.metric !== 'throughput_rps' && collection.measurements.length && !collection.measurements.some(m => Object.hasOwn(m.metrics, q.metric))) throw new RangeError(`Unknown metric: ${q.metric}`);
     if (q.bound !== undefined && !['1','5','10','50','100','none'].includes(q.bound)) throw new RangeError('Unknown throughput bound');
     return json({schema_version:'1.0',field_id:fieldRanks[1],...fieldRankings(collection,q)});
@@ -192,7 +209,7 @@ async function route(request, env) {
   if (path === '/api/v1/releases' && env.PUBLICATIONS) {
     const q=parameters(url,['limit','cursor']);
     const limit=integer(q.limit,20,1,100);
-    const list=await env.PUBLICATIONS.list({prefix:'releases/',limit,...(q.cursor?{cursor:q.cursor}:{})});
+    const list=await listStored(env,{prefix:'releases/',limit},q.cursor);
     const shas=await withdrawnShas(env);
     const raw=(await Promise.all(list.keys.map(k=>env.PUBLICATIONS.get(k.name)))).filter(Boolean);
     const kept=[], checked=new Map();
@@ -204,7 +221,7 @@ async function route(request, env) {
     for (const text of raw) {
       if (namesWithdrawn(text, shas)) continue;
       let hidden=false;
-      if (shas.length) for (const id of [...(text.match(/field-[a-f0-9]{64}/g)||[]), ...(text.match(/dataset-[a-f0-9]{64}/g)||[])]) if (await hides(id)) { hidden=true; break; }
+      if (shas.size) for (const id of [...(text.match(/field-[a-f0-9]{64}/g)||[]), ...(text.match(/dataset-[a-f0-9]{64}/g)||[])]) if (await hides(id)) { hidden=true; break; }
       if (!hidden) kept.push(JSON.parse(text));
     }
     const releases=kept;
@@ -216,7 +233,7 @@ async function route(request, env) {
     if (env.PUBLICATIONS) {
       if(q.offset) throw new RangeError('Follow cursor pagination for retained fields');
       const limit=integer(q.limit,20,1,100);
-      const list=await env.PUBLICATIONS.list({prefix:'field-index/',limit,...(q.cursor?{cursor:q.cursor}:{})});
+      const list=await listStored(env,{prefix:'field-index/',limit},q.cursor);
       const shas=await withdrawnShas(env);
       const all=(await Promise.all(list.keys.map(k=>env.PUBLICATIONS.get(k.name)))).filter(Boolean).map(JSON.parse);
       const fields=[];
@@ -246,7 +263,6 @@ async function route(request, env) {
   }
   if (path === "/api/v1/runs") {
     const q = parameters(url, ["gateway", "family", "limit", "offset"]);
-    if (Object.values(q).some(v => v === "")) throw new RangeError("Query values must not be empty");
     const catalog = await input("/_publication/runs.json");
     if (q.gateway && !catalog.some(r => r.gateway_id === q.gateway)) throw new URIError("Unknown historical gateway");
     if (q.family && !catalog.some(r => r.gateway_family === q.family)) throw new URIError("Unknown gateway family");

@@ -174,7 +174,8 @@ function shortTrendHtml(t) {
   }
   return `<span class="history-trend trend-${t.state}" title="${esc(`${t.label} vs the previous comparable run${reasons ? `. ${reasons}` : ''}`)}">${esc(t.symbol)} ${fmtSignedPct(t.change_percent, 1)}</span>`;
 }
-export function historyArticle(family, page, q, comparisons = [], display = family) {
+// `onBoard`: only a gateway with a row on the board has an evidence page to link.
+export function historyArticle(family, page, q, comparisons = [], display = family, onBoard = false) {
   const link = `/gateways/${family}`;
   const options = values => values.map(v => `<option value="${esc(v)}"${v === q.metric ? ' selected' : ''}>${esc(metricLabel(v))}</option>`).join('');
   const protocol = (name, value) => `<select name="${name}">${[...new Set([...(name === 'egress' ? PROTOCOLS : INGRESS_PROTOCOLS), value])].map(p => `<option value="${esc(p)}"${p === value ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select>`;
@@ -182,7 +183,7 @@ export function historyArticle(family, page, q, comparisons = [], display = fami
   const points = page.points.filter((p, i, all) => all.findIndex(o => o.run_id === p.run_id) === i);
   const runOption = p => `<option value="${esc(p.run_id)}">${esc(formatTimestamp(p.measured_at) || p.measured_at || 'Undated')} — ${esc(p.gateway_build?.split('@')[0] || 'build not recorded')}</option>`;
   const metricName = q.metric === 'throughput_rps' ? readingLabel({ metric: q.metric, bound: q.bound || DEFAULT_BOUND_TOKEN }) : metricLabel(q.metric);
-  return `<h1>${esc(display)} history</h1><nav aria-label="Gateway"><a href="${link}">Overview</a> · <strong>History</strong> · <a href="${link}/evidence">Evidence</a></nav>
+  return `<h1>${esc(display)} history</h1><nav aria-label="Gateway"><a href="${link}">Overview</a> · <strong>History</strong>${onBoard ? ` · <a href="${link}/evidence">Evidence</a>` : ''}</nav>
   ${summaryHtml(page.summary)}
   <h2>Runs</h2>
   <form method="get" class="history-controls"><label>Ingress ${protocol('ingress', q.ingress)}</label><label>Upstream ${protocol('egress', q.egress)}</label><label>Metric <select name="metric">${options(page.metrics)}</select></label><label>Throughput p99 bound <select name="bound">${['1','5','10','50','100','none'].map(b=>`<option value="${b}"${b === (q.bound || DEFAULT_BOUND_TOKEN) ? ' selected' : ''}>${b === 'none' ? 'Unbounded' : `${b} ms`}</option>`).join('')}</select></label><label>From <input type="date" name="from" value="${esc(q.from || '')}"></label><label>Through <input type="date" name="to" value="${esc(q.to || '')}"></label><button>Show runs</button></form>

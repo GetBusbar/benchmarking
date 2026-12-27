@@ -112,6 +112,17 @@ test("tracking parameters do not break a shared page, while the API stays strict
   }
   for (const path of ["/api/v1/compare?a=a&b=b", "/api/v1/history?family=a", "/api/v1/summary?gateway=a"]) assert.equal((await ask(env, path + "&fbclid=abc")).status, 400, path);
 });
+test("a link to a retired tab name lands on Performance with everything it asked for", async () => {
+  const { default: app } = await import("./app.js");
+  const selection = (path, search) => { const { view, mode, sameDialect, xlateIn, xlateOut, bound, conc, sortCol } = app.decodeUrl(path, search); return { view, mode, sameDialect, xlateIn, xlateOut, bound, conc, sortCol }; };
+  for (const name of ["results", "peak", "matched", "passthrough", "translation"]) for (const query of ["", "?mode=same&d=anthropic&bound=10&conc=64", "?xin=openai&xout=gemini&sort=rps20"]) {
+    const old = `/gateways/${name}`, moved = await ask(inMemory({}), old + query);
+    assert.equal(moved.status, 308, old + query);
+    const to = new URL(moved.headers.get("Location"));
+    assert.equal(to.pathname + to.search, `/gateways/performance${query}`);
+    assert.deepEqual(selection(to.pathname, to.search), selection(old, query), "the page reads the new address as it read the old one");
+  }
+});
 test("rankings refuse a metric or bound the field never published", async () => {
   const id = `field-${"a".repeat(64)}`, field = { gateways: [{ id: "a" }, { id: "b" }], measurements: [measured("a"), measured("b")] };
   const env = inMemory({ "/_publication/history/fields.json": [{ field_id: id }], [`/_publication/history/fields/${id}.json`]: field });
@@ -162,6 +173,22 @@ test("the contract documents every error the worker answers with", () => {
   assert.ok(!operation("/api/v1/summary").responses["410"]);
 });
 
+test("a run's measurements and the evidence behind a review match the contract that documents them", async () => {
+  const { default: Ajv } = await import("ajv/dist/2020.js");
+  const spec = openapi(), ajv = new Ajv({ strict: false, allErrors: true }).addSchema({ $id: "otb", components: spec.components });
+  const matches = (path, value, label) => {
+    const check = ajv.compile({ $ref: "otb" + spec.paths[path].get.responses["200"].content["application/json"].schema.$ref });
+    assert.ok(check(value), `${label}: ${JSON.stringify(check.errors)?.slice(0, 1200)}`);
+  };
+  const id = `run-a-${"1".repeat(64)}`;
+  const env = inMemory({ "/_publication/history/catalog.json": { catalog_id: "catalog-x", runs: [{ id }] }, [`/_publication/history/runs/${id}.json`]: { definitions: {}, measurements: [] } });
+  matches("/api/v1/runs/{id}/measurements", await (await ask(env, `/api/v1/runs/${id}/measurements`)).json(), "run measurements");
+  // The build serves these files as they are.
+  const evidence = name => JSON.parse(readFileSync(new URL(`../results/${name}`, import.meta.url), "utf8"));
+  const files = Object.values(evidence("run-reviews.json")).map(review => `diagnostics/${review.evidence_file}`);
+  for (const file of [...files, "diagnostics/refresh-configuration/one-api-dashboard-probe-2026-11-08.json"]) matches("/api/v1/reviews/{name}.json", evidence(file), file);
+});
+
 const artifact = process.env.OTB_TEST_ARTIFACT;
 test("published HTTP interface works without JavaScript", { skip: !artifact }, async () => {
   const env = { ASSETS: fileAssets(artifact) };
@@ -179,7 +206,7 @@ test("published HTTP interface works without JavaScript", { skip: !artifact }, a
   for (const [path, type] of [["/llms.txt","text/plain"],["/sitemap.xml","application/xml"],["/gateways/performance.md","text/markdown"],["/gateways/data.csv","text/csv"],["/openapi.json","application/json"]]) {
     const r = await call(path); assert.equal(r.status, 200); assert.ok(r.headers.get("Content-Type").includes(type));
   }
-  for (const path of ["/does-not-exist", "/api/v1/gateways/does-not-exist", "/_publication/records.json", "/%5fpublication/template.html"]) assert.equal((await call(path)).status, 404, path);
+  for (const path of ["/does-not-exist", "/api/v1/gateways/does-not-exist", "/_publication/records.json", "/%5fpublication/template.html", "/x/..%2f_publication/records.json", "/x/..%2f_publication/withdrawn-runs.json", "/..%2f_publication/template.html", "/x%2f..%2f_publication/records.json", "/%255fpublication/records.json", "//_publication/records.json", "/_pub%0alication/records.json"]) assert.equal((await call(path)).status, 404, path);
   for (const query of ["limit=0", "offset=-1", "gateway=", "ingress=imaginary", "limit=1&limit=2", "garbage=x"]) assert.equal((await call("/api/v1/measurements?" + query)).status, 400, query);
   const r = await call(`/api/v1/measurements?gateway=${first}&limit=1`);
   assert.equal(r.headers.get("Access-Control-Allow-Origin"), "*");
@@ -229,6 +256,10 @@ test("agent contract: bounded retrieval, schemas, freshness and provenance", { s
   const pub = await (await call("/api/v1/benchmarks/latest")).json(); validate("LatestCollection", pub);
   const first = pub.gateways[0].id, second = pub.gateways[1].id;
   for (const [path, schema] of [["/api/v1", "Discovery"], ["/api/v1/gateways", "Catalog"], [`/api/v1/gateways/${first}`, "GatewayEvidence"], ["/api/v1/methodology", "Methodology"], ["/api/v1/schema", "SchemaIndex"], ["/api/v1/measurements?limit=2", "MeasurementPage"], ["/api/v1/measurements?limit=2&compact=1", "MeasurementPage"], ["/api/v1/definitions", "Definitions"], ["/api/v1/runs?limit=2", "RunPage"], [`/api/v1/benchmarks/${pub.dataset_id}`, "BenchmarkResource"], [`/api/v1/benchmarks/${(pub.measurements.find(m => m.run_id)?.run_id || (await (await call("/api/v1/runs?limit=1")).json()).runs[0].id)}`, "BenchmarkResource"]]) validate(schema, await (await call(path)).json());
+  const [run] = (await (await call("/api/v1/runs?limit=1")).json()).runs;
+  validate("MeasurementPage", await (await call(`/api/v1/runs/${run.id}/measurements?limit=1`)).json());
+  const reviews = await (await call("/api/v1/run-reviews.json")).json(); validate("RunReviews", reviews);
+  for (const review of Object.values(reviews)) validate("ReviewEvidence", await (await call(new URL(review.evidence).pathname)).json());
   const body = await (await call("/api/v1/summary")).text();
   assert.ok(Buffer.byteLength(body) < 64 * 1024, "summary fits a small retrieval context");
   const summary = JSON.parse(body); validate("Summary", summary);
@@ -512,4 +543,19 @@ test("archived gateways page publishes policy, final runs, engine SHA, and reaso
   assert.match(md, /Helicone/);
   assert.match(md, /One-API/);
   assert.match(md, /TensorZero/);
+});
+test("the screenshot tool knows every tab of the site and what to wait for on each", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const modules = mkdtempSync(`${tmpdir()}/otb-shots-`);
+  try {
+    // A stand-in browser: reaching it means the tool accepted its own list of tabs.
+    mkdirSync(`${modules}/playwright`);
+    writeFileSync(`${modules}/playwright/index.js`, 'exports.chromium = { launch() { throw new Error("browser reached"); } };');
+    const tool = new URL("./screenshot-matrix.mjs", import.meta.url).pathname;
+    assert.match(spawnSync(process.execPath, [tool], { encoding: "utf8", env: { ...process.env, NODE_PATH: modules, OUT_DIR: `${modules}/out` } }).stderr, /browser reached/);
+    const source = readFileSync(tool, "utf8"), tabs = name => JSON.parse(source.match(new RegExp(`^const ${name} = (?:new Set\\()?(\\[[^\\]]*\\])`, "m"))[1]);
+    for (const view of tabs("VIEWS").filter(v => !tabs("TABLE_VIEWS").includes(v))) assert.ok(source.includes(`#view-${view}:not(.hidden)`), view);
+  } finally { rmSync(modules, { recursive: true, force: true }); }
 });

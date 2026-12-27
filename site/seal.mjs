@@ -87,8 +87,8 @@ export const FRONTIER_BOUNDS_MS = [1, 5, 10, 50, 100];
 
 // WHICH BOUND THE BOARD SHOWS BEFORE THE READER PICKS ONE.
 //
-// `null` selects the unbounded peak reading (maximum clean throughput with no tail-latency cap,
-// zero failures only), so every measured gateway gets a headline throughput and cost reading on
+// `null` selects the unbounded peak reading (maximum throughput with no tail-latency cap, where the
+// median of the concurrency's windows has no failed requests), so every measured gateway gets a headline throughput and cost reading on
 // first load without being dropped behind a tight tail filter.
 //
 // IT IS A VIEW, NOT A VERDICT, and that is the whole difference from the constant it replaces.
@@ -364,9 +364,10 @@ export function sealRungs(sweep) {
   }
   return [...byConc.keys()].sort((a, b) => a - b).map((conc) => {
     const windows = byConc.get(conc);
-    /* THE ENGINE'S OWN RULE (frontier::Rung::served_cleanly: ok > 0 && fail == 0), not an approximation.
-       A window whose `fail` is null is a window whose failures are UNKNOWN, and `?? 0` used to certify it
-       as clean. `ok` is checked when the artifact carries it (older snapshots predate the field). */
+    /* STRICTER THAN THE ENGINE'S FRONTIER, which reads a concurrency as the median of all its windows, failed
+       ones included. Only windows that served requests and failed none count here, so a pinned rung and the
+       frontier reading at the same concurrency can differ. A window whose `fail` is null has UNKNOWN failures and
+       is not clean. `ok` is checked when the artifact carries it (older snapshots predate the field). */
     const clean = windows.filter((w) => Number.isFinite(w.rps) && w.fail === 0
       && (w.ok == null || (Number.isFinite(w.ok) && w.ok > 0)));
     const failed = windows.filter((w) => Number.isFinite(w.fail) && w.fail > 0).length;

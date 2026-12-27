@@ -29,6 +29,7 @@ import { createHash } from "node:crypto";
 import { absentEntryFor, sealMatrixCellsInPlace, sealPerfCell, sealStreaming, cpuFpsSourceFor, matrixHasCellMemory } from "./seal-matrix.mjs";
 import { snapshotCellCoords, isScopedRelativeTo, layerScopedMatrix, isCandidateCheck } from "./snapshots.mjs";
 import { applyRunReview } from "./run-reviews.mjs";
+import { canonicalCellState, METRIC_STATES } from "./states.mjs";
 import { instrumentOf } from "./check-consistency.mjs";
 import { sealMetric, sealFrontier, sealRungs, makeSource, SWEEP, UNGATED_LAT_FIELDS, UNGATED_COST_FIELDS, DEFAULT_BOUND_MS, frontierAt, UNGATED_STREAM_FIELDS, isMetricField, zeroNoteFor, BOUND_ZERO_REASONS } from "./seal.mjs";
 
@@ -445,6 +446,9 @@ const allGateways = gatewayKeys.map((key) => {
       g.matrix = snap.matrix;                                      // matrix from the snapshot (sole source)
       g.matrix_from_snapshot = true;
       g.snapshot_file = snap.__file ?? null;                       // which archived run the board renders
+      // A run merged from many boxes has no drift of its own in `rig`: each box recorded one, and the tie rule needs them.
+      if (Array.isArray(snap.cell_runs))
+        g.box_drifts = snap.cell_runs.map((r) => r?.rig?.box_qualify?.drift_pct).filter(Number.isFinite);
       // METRIC DEFINITIONS (task: project data.definitions): carried on the SAME snapshot that just
       // became this row's matrix, never read independently of it. The definitions are generated from
       // the engine's own constants (engine/src/suite.rs metric_definitions), so a definitions map is
@@ -702,7 +706,7 @@ const engineOf = (g) => instrumentIdOf(engineShaOf(g));
 // A refresh explicitly retains every entrant, withholding all earlier runs.
 // A run measured on the active engine that the start time then excludes is the same silent blank.
 if (activeField) {
-  const onEngine = allGateways.filter((g) => g.rig?.engine?.commit === activeField.engine_commit);
+  const onEngine = allGateways.filter((g) => engineOf(g) === instrumentIdOf(activeField.engine_commit));
   const excluded = onEngine.filter((g) => !(displayedMeasuredMs(g) >= Date.parse(activeField.started_at)));
   if (excluded.length) {
     throw new Error(`active field ${activeField.id} started_at ${activeField.started_at} excludes runs measured on its own engine: ${excluded.map((g) => g.key).join(", ")}`);
@@ -1233,22 +1237,24 @@ if (!BASELINE_RUNS && existsSync(archivedSpecPath)) {
     }
     const rawBytes = readFileSync(snapPath);
     const sha256 = createHash("sha256").update(rawBytes).digest("hex");
-    const snap = JSON.parse(rawBytes.toString("utf8"));
-    const ups = snap.matrix?.upstreams || {};
-    const oo = ups.openai?.cells?.openai || null;
-    const perf = oo?.perf || null;
-    const mem = oo?.memory || null;
-    const frontier = Array.isArray(perf?.frontier) ? perf.frontier : [];
-    const rpsAt = (boundUs) => {
-      const hit = frontier.find((f) => f.p99_bound_us === boundUs);
-      return typeof hit?.rps === "number" ? hit.rps : null;
-    };
-    let servedPairs = 0;
-    for (const up of Object.values(ups)) {
-      for (const cell of Object.values(up?.cells || {})) {
-        if (cell && (cell.served === true || cell.ok === true)) servedPairs++;
-      }
+    const withdrawn = withdrawnRuns[sha256] ?? null;
+    // A withdrawn run contributes only the reason it was withdrawn: `snap` is then empty and every field below null.
+    const snap = withdrawn ? {} : applyRunReview(JSON.parse(rawBytes.toString("utf8")), runReviews[sha256]);
+    if (!withdrawn) {
+      const refused = isCandidateCheck(snap) ? "a candidate check, not a published result"
+        : isIncomplete(snap) ? "marked incomplete/salvaged/aborted" : !snapshotCellCoords(snap.matrix).size ? "carrying no matrix cells" : null;
+      if (refused) throw new Error(`gateways/archived.json: the final run of ${entry.key}, ${entry.snapshot_file}, is ${refused}; name a finished run`);
     }
+    const ups = snap.matrix?.upstreams || {};
+    const oo = ups.openai?.cells?.openai || {};
+    const servedPairs = Object.values(ups).flatMap((up) => Object.values(up?.cells || {})).filter((cell) => canonicalCellState(cell) === "served").length;
+    // Why a whole block is missing: the cell's own state and words, as the board shows them.
+    const state = canonicalCellState(oo);
+    const hole = state === "served" ? { reason: "not_measured", detail: oo.perf_dropped }
+      : { reason: [oo.reason, state].find((r) => METRIC_STATES.includes(r)) ?? "not_measured", detail: oo.verdict_note || oo.probe_note || oo.reason };
+    const reading = (block, k) => sealMetric(oo[block]?.[k], { absent: oo[block] ? absentEntryFor(oo.absences, block, k) : hole });
+    // The rig's own words when it cut the sweep short, which a floor's tooltip repeats.
+    const stops = Object.entries(oo.absences || {}).filter(([k]) => oo.perf && k.endsWith(".first_disqualified_conc"));
     const engineCommit = snap.rig?.engine?.commit ?? null;
     return {
       key: entry.key,
@@ -1261,26 +1267,25 @@ if (!BASELINE_RUNS && existsSync(archivedSpecPath)) {
       last_code_commit_date: entry.last_code_commit_date ?? null,
       github_archived: Boolean(entry.github_archived),
       reason: entry.reason,
-      snapshot_file: entry.snapshot_file,
-      run_id: `run-${entry.key}-${sha256}`,
-      sha256,
+      withdrawn: withdrawn && { reason: withdrawn.reason },
+      snapshot_file: withdrawn ? null : entry.snapshot_file,
+      run_id: withdrawn ? null : `run-${entry.key}-${sha256}`,
+      sha256: withdrawn ? null : sha256,
       measured_at: snap.measured_at ?? null,
       build: snap.build ?? null,
       hardware: snap.hardware ?? null,
       arch: snap.arch ?? null,
       engine_commit: engineCommit,
       engine_short: engineCommit ? engineCommit.slice(0, 7) : null,
-      served_pairs: servedPairs,
-      openai_to_openai: oo ? {
-        added_latency_p50_us: typeof perf?.added_latency_p50_us === "number" ? perf.added_latency_p50_us : null,
-        added_latency_p99_us: typeof perf?.added_latency_p99_us === "number" ? perf.added_latency_p99_us : null,
-        rps_10ms: rpsAt(10000),
-        rps_50ms: rpsAt(50000),
-        rps_100ms: rpsAt(100000),
-        rps_unbounded: rpsAt(null),
-        steady_state_rss_mib: typeof mem?.steady_state_rss_mib === "number" ? mem.steady_state_rss_mib : null,
-        idle_rss_mib: typeof mem?.idle_rss_mib === "number" ? mem.idle_rss_mib : null,
-      } : null,
+      served_pairs: withdrawn ? null : servedPairs,
+      openai_to_openai: withdrawn ? null : {
+        added_latency_p50_us: reading("perf", "added_latency_p50_us"),
+        added_latency_p99_us: reading("perf", "added_latency_p99_us"),
+        steady_state_rss_mib: reading("memory", "steady_state_rss_mib"),
+        idle_rss_mib: reading("memory", "idle_rss_mib"),
+        frontier: sealFrontier(oo.perf?.frontier, oo.absences),
+        ...(stops.length ? { absences: Object.fromEntries(stops) } : {}),
+      },
     };
   });
 }
