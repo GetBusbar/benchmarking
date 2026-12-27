@@ -12,8 +12,8 @@ gateways/<name>/
   <its own config>    whatever file the gateway itself reads    if it reads one
 ```
 
-`definition.json` and `inbound.json` describe every entrant. One is configured entirely through its
-image and has nothing else; another needs four more files. The count is decided by the gateway, not by us.
+`definition.json` and `inbound.json` describe every entrant. Some need only one more file (`env`
+or `headers.json`); another needs a dozen. The count is decided by the gateway, not by us.
 
 ## definition.json
 
@@ -55,10 +55,10 @@ the stop path derive from it, so the thing that gets started, the thing that get
 thing that gets stopped cannot be three different processes. Three manifests once drifted here and
 published a gateway's idle memory from one process tree beside its peak from another.
 
-`launch` is `docker` (an image) or `native` (a binary built from source). Prefer, in order: the
+`launch` is `docker` (an image) or `native` (a process run directly on the box). Prefer, in order: the
 project's **official image**, then a **binary the project publishes**, then a **build from a pinned
 commit**. The first two are the project's own artifact; the third makes our build flags part of their
-number, so it is the fallback and only three entrants need it.
+number, so it is the fallback for a project that publishes neither for the box's architecture.
 
 `egress` lists the upstream dialects this gateway is configured for. It is **not** a capability
 claim. The researched `matrix` declares supported pairings: `1` cells are probed and `0` cells are
@@ -123,9 +123,9 @@ Only if the gateway selects its upstream from a request header. Keyed by **egres
 ```
 
 Authentication headers do **not** go here. What the client sends to authenticate is decided by the
-**ingress dialect** and is identical for every gateway — anthropic ingress uses `x-api-key` and
+**ingress dialect** and is identical for every gateway: anthropic ingress uses `x-api-key` and
 `anthropic-version`, gemini uses `x-goog-api-key`, the rest use `authorization: Bearer`. That lives
-in the engine, once, so thirteen copies of one table cannot drift.
+in the engine, once, so a copy per gateway cannot drift.
 
 ## The gateway's own config
 

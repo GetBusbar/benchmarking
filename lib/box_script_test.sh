@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The parts of run-on-ec2.sh that run ON a bench box, extracted from the shipped script and run in a temp
 # directory with curl, docker, otb, ssh and scp stubbed: the toolchain install, the rig under whatever name
-# its bundle uses, the order of candidate image and prefetch, and what happens when otb ends.
+# its bundle uses, the order of candidate image and prefetch, how the run is started and detached, the
+# loopback NOTRACK rules, and what happens when otb ends.
 #
 # Run: bash lib/box_script_test.sh
 set -uo pipefail
@@ -53,7 +54,12 @@ needs_cargo(){ # gw commit
   ( HERE="$ROOT" BENCH_COMMIT="$2" gw="$1"; eval "$(grep '_needs_cargo=' "$SRC" | sed 's/^ *local //')" 2>/dev/null; echo "${_needs_cargo:-}" )
 }
 needing="$(for g in "$ROOT"/gateways/*/; do g="$(basename "$g")"; [ "$(needs_cargo "$g" HEAD)" != 1 ] || echo "$g"; done | tr '\n' ' ')"
-check "the gateways that need cargo are the ones whose build runs it" "$needing" "$(git -C "$ROOT" grep -l 'cargo build' HEAD -- 'gateways/*/build.sh' | cut -d/ -f2 | tr '\n' ' ')"
+at_head(){ git -C "$ROOT" show "HEAD:gateways/$1" 2>/dev/null; }
+builds="$(for g in "$ROOT"/gateways/*/; do g="$(basename "$g")"
+  at_head "$g/definition.json" | python3 -c 'import json, sys; sys.exit(not json.load(sys.stdin)["launch"].get("build"))' 2>/dev/null \
+    && at_head "$g/build.sh" | grep -q 'cargo build' && echo "$g"; done | tr '\n' ' ')"
+check "the gateways that need cargo are the ones whose manifest declares a build that runs it" "$needing" "$builds"
+check "there is at least one" "$([ -n "$builds" ] && echo yes)" yes
 check "a commit git cannot read counts as needing it" "$(needs_cargo kong nosuchcommit)" 1
 
 # ── the rig, under every name lib/verify_rig.py accepts ───────────────────────────────────────────
@@ -93,6 +99,47 @@ candidate ""
 check "without a candidate, prefetch reads the published image" "$(cat "$d/prefetched-from")" published:1
 candidate next:2
 check "a candidate check prefetches from the CANDIDATE image" "$(cat "$d/prefetched-from")" next:2
+
+# ── the run is started and detached ───────────────────────────────────────────────────────────────
+extract launch 'ssh "${SSHOPT[@]}" ubuntu@"$ip" "cd ~/benchmarking && rm -f .run-done' 'launch_rc=$?'
+stub setsid <<<'exec "$@"'
+launch(){ # like sshd without a terminal: the session lasts until everything holding its output has closed it
+  ssh(){ local out st; shift; out="$(HOME="$box" PATH="$bin:$PATH" bash -c "$*" 2>&1)"; st=$?; echo "$out"; return "$st"; }
+  local SSHOPT=() ip=box glog="$work/glog"; eval "$(cat "$work/launch.sh")"; rc=$?; unset -f ssh
+}
+box="$work/launched"; mkdir -p "$box/benchmarking"
+echo '/bin/sleep 4; echo 0 > .run-done' > "$box/benchmarking/.run.sh"
+launch
+check "the launch returns while the run is still going" "$rc|$([ -e "$box/benchmarking/.run-done" ] && echo over || echo going)" "0|going"
+for _ in $(seq 1 200); do [ -s "$box/benchmarking/.run-done" ] && break; /bin/sleep 0.05; done
+check "and the run finishes without it" "$(cat "$box/benchmarking/.run-done" 2>/dev/null)" 0
+box="$work/nowhere"; mkdir -p "$box"
+launch
+check "a launch that found no checkout on the box is a failure" "$([ "$rc" -ne 0 ] && echo failed)" failed
+
+# ── loopback NOTRACK ──────────────────────────────────────────────────────────────────────────────
+extract notrack 'if command -v iptables >/dev/null 2>&1; then' '_somaxconn='
+awk '/^sudoq\(\) \{/{p=1} p{print} p&&/^\}/{exit}' "$SRC" > "$work/sudoq.sh"
+stub sudo <<<'shift; exec "$@"'
+stub sleep <<<'echo "$1" >> "$RULES.slept"'
+stub iptables <<'E'
+shift 2; op="$1"; shift
+case "$op" in
+  -C) grep -qxF -- "$*" "$RULES" ;;
+  -A) [ ! -e "$RULES.none" ] && echo "$*" >> "$RULES" ;;
+  -S) sed 's/^/-A /' "$RULES" ;;
+esac
+E
+notrack(){ RULES="$work/rules" PATH="$bin:$PATH" bash -c "set -uo pipefail; source '$work/sudoq.sh'; source '$work/notrack.sh'" > "$work/out" 2>/dev/null; }
+: > "$work/rules"
+notrack
+check "a fresh box gets both rules without waiting" "$(cat "$work/out")|$(grep -c . "$work/rules")|$(cat "$work/rules.slept" 2>/dev/null)" "[rig] loopback NOTRACK: 2 rules|2|"
+notrack
+check "a second run adds none" "$(grep -c . "$work/rules")" 2
+: > "$work/rules"; touch "$work/rules.none"
+notrack
+check "no rule at all is reported as one 0" "$(cat "$work/out")" "[rig] loopback NOTRACK: 0 rules"
+stub sleep <<<'exit 0'; rm "$bin/sudo" "$bin/iptables"
 
 # ── otb ends ──────────────────────────────────────────────────────────────────────────────────────
 extract finish 'export OTB_RUN_ID=' '__REMOTE_END__'

@@ -73,7 +73,7 @@ unpack() { # unpack <image> <rootfs>
 }
 
 # tini roots the measured process tree (apip-gateway.sh).
-sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q tini >/dev/null
+sudo -n NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -q tini >/dev/null
 
 sudo -n mkdir -p "$BASE"
 sudo -n chown "$ME" "$BASE"

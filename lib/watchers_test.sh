@@ -22,15 +22,18 @@ said() { grep -qF -- "$1" "$FX/out" && echo yes || echo no; }
 count() { grep -cF -- "$1" "$CALLS"; }
 held() { ls "$REPO/$1" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
 
-# trusts_first <who>: the host key is authenticated before anything connects, and every connection checks it.
+# trusts_first <who>: the host key is authenticated before anything connects, and every connection checks it
+# and ends itself when the path to the box vanishes.
 trusts_first() {
   check "$1 authenticates the box's host key first" "$(grep -E '^(ssh|rsync|ssh_trust) ' "$CALLS" | head -1 | cut -d' ' -f1)" ssh_trust
   check "$1 never skips host key checking" "$(grep -E '^(ssh|rsync) ' "$CALLS" | grep -vc 'StrictHostKeyChecking=yes')" 0
+  check "$1 never waits on a connection that is gone" "$(grep -E '^(ssh|rsync) ' "$CALLS" | grep -vc 'ServerAliveInterval=15 -o ServerAliveCountMax=8')" 0
 }
 never_connected() { check "$1 never connects to a box it could not authenticate" "$(nonzero "$RC")$(grep -cE '^(ssh|rsync) ' "$CALLS")" yes0; }
 
 # scene <name>: a fresh tree. A stub answers from $FX/<what>, or $FX/<what>.<n> for its n-th call; .rc is
-# its exit status, and .signal a signal it sends the script under test first.
+# its exit status, .unread ends the reader of the script's output first (run_unread), and .signal a signal it
+# then sends the script under test.
 scene() {
   echo "-- $1"
   REPO="$TMP/$1"; FX="$REPO/fx"; CALLS="$FX/calls"
@@ -47,6 +50,7 @@ scene() {
 #!/usr/bin/env bash
 n=$(( $(cat "$FX/$1.count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FX/$1.count"
 if [ -e "$FX/$1.$n" ]; then cat "$FX/$1.$n"; elif [ -e "$FX/$1" ]; then cat "$FX/$1"; fi
+if [ -e "$FX/$1.$n.unread" ]; then r="$(cat "$FX/reader")"; kill "$r"; while kill -0 "$r" 2>/dev/null; do /bin/sleep 0.05; done; fi
 for s in "$FX/$1.$n.signal" "$FX/$1.signal"; do [ ! -e "$s" ] || kill -s "$(cat "$s")" "$(cat "$FX/pid")"; done
 [ ! -e "$FX/$1.$n.rc" ] || exit "$(cat "$FX/$1.$n.rc")"
 [ ! -e "$FX/$1.rc" ] || exit "$(cat "$FX/$1.rc")"
@@ -58,6 +62,7 @@ case "$2" in
   describe-instances)
     case "$*" in
       *Name=key-name*) answer bykey ;;
+      *State.Name*) answer state ;;
       *KeyName*) answer box ;;
       *"].PublicIpAddress"*) echo 192.0.2.1 ;;
       *) answer rows ;;
@@ -98,6 +103,7 @@ src="${*: -2:1}"; dst="${*: -1}"
 case "$src" in
   *'result_busbar_*.json') answer final || exit; echo '{}' > "$dst/result_busbar_fixture.json" ;;
   *mutants.out/) answer report || exit; echo report > "$dst/outcomes.json" ;;
+  *result_busbar_x.json) answer newer || exit; echo '{}' > "$dst" ;;
   *) mkdir -p "$(dirname "$dst")"; echo '{}' > "$dst" ;;
 esac
 STUB
@@ -121,8 +127,14 @@ run() {
   local script="$1"; shift
   # shellcheck disable=SC2016
   PATH="$REPO/bin:$PATH" BENCH_STATE_DIR="$REPO/state" \
-    "$BASH" -c 'echo $$ > "$FX/pid"; exec "$BASH" "$@"' _ "$REPO/$script" "$@" > "$FX/out" 2>&1
+    "$BASH" -c 'echo $$ > "$FX/pid"; exec "$BASH" "$@"' _ "$REPO/$script" "$@" > "${OUT:-$FX/out}" 2>&1
   RC=$?
+}
+# run_unread <script> [args]: the same, with the output going through a pipe to a reader that can be ended.
+run_unread() {
+  mkfifo "$FX/pipe"
+  ( cat "$FX/pipe" > "$FX/out" & echo $! > "$FX/reader"; wait ) 2>/dev/null &
+  OUT="$FX/pipe" run "$@"; wait
 }
 no_bare_aws() { check "only lib/bench-aws talks to AWS" "$(grep -c '^aws ' "$CALLS")" 0; }
 
@@ -135,6 +147,11 @@ check "a clean run lands in results/snapshots" "$(held results/snapshots)" resul
 check "its box is terminated" "$(logged 'terminate-instances --instance-ids i-0123456789abcdef0')" yes
 trusts_first watch-orphans.sh
 no_bare_aws
+
+scene orphans-unread
+printf '0\nrundone=0\n' > "$FX/poll"; touch "$FX/poll.1.unread"
+run_unread watch-orphans.sh busbar
+check "nobody reading the output does not keep a finished box running" "$RC$(count terminate-instances)" 01
 
 scene orphans-untrusted
 echo 1 > "$FX/trust.rc"
@@ -235,6 +252,22 @@ run_cells results/snapshots/baseline.json
 check "a new cell is relayed" "$RC$(said 'RELAY: cell 1')" 0yes
 check "the box's host key is authenticated first" "$(grep -E '^(ssh|rsync|ssh_trust) ' "$CALLS" | head -1 | cut -d' ' -f1)" ssh_trust
 check "no connection skips host key checking" "$(grep -E '^(ssh|rsync) ' "$CALLS" | grep -vc 'StrictHostKeyChecking=yes')" 0
+check "nor waits when the path to the box is gone" "$(grep -E '^(ssh|rsync) ' "$CALLS" | grep -vc 'ServerAliveInterval=15 -o ServerAliveCountMax=8')" 0
+
+cells_scene cells-last-pull-failed-once
+echo 0 > "$FX/rundone"; echo 12 > "$FX/newer.1.rc"
+run_cells results/snapshots/baseline.json
+check "a finished run is judged on a snapshot that was read" "$RC$(said RUN-DONE=0)$(count 'rsync ')$(count 'cell-verdict ')" 2yes21
+
+cells_scene cells-list-failed-once
+echo 0 > "$FX/rundone"; : > "$FX/newest.1"; echo 255 > "$FX/newest.1.rc"
+run_cells results/snapshots/baseline.json
+check "also when it was only the listing that failed" "$RC$(said RUN-DONE=0)$(count 'rsync ')$(count 'cell-verdict ')" 2yes11
+
+cells_scene cells-last-pull-always-fails
+echo 0 > "$FX/rundone"; echo 12 > "$FX/newer.rc"
+MAXUNREACH=3 run_cells results/snapshots/baseline.json
+check "a finished run whose snapshot cannot be read is not reported as judged" "$RC$(said RUN-DONE=0)$(said 'were not read')$(count 'cell-verdict ')" 4yesyes0
 
 cells_scene cells-untrusted
 echo 1 > "$FX/trust.rc"
@@ -306,6 +339,36 @@ check "and the run is not a success" "$(nonzero "$RC")" yes
 check "the way back to it is printed" "$(said "watch-mutants.sh $IID $IP")" yes
 check "with the time it has left" "$(said "$IID shuts itself down 720 minutes after launch")" yes
 check "and how to let a new address in" "$(said 'authorize-security-group-ingress --group-id sg-0123 --protocol tcp --port 22 --cidr')" yes
+
+for answer in running error; do
+  scene "mutants-unreachable-$answer"
+  printf '1\nrc=\n' > "$FX/mutants.1"
+  [ "$answer" = running ] && echo running > "$FX/state" || { echo 'RequestLimitExceeded' > "$FX/state"; echo 1 > "$FX/state.rc"; }
+  run run-mutants-ec2.sh
+  kept_box "and so is one of which EC2 says '$(cat "$FX/state")'"
+done
+
+# ended: EC2 says that the box is over; its id may already be unknown.
+ended() { if [ "$1" = unknown ]; then echo 'error: InvalidInstanceID.NotFound' > "$FX/state"; echo 1 > "$FX/state.rc"; echo 1 > "$FX/terminate-instances.rc"; else echo "$1" > "$FX/state"; fi; }
+for how in terminated unknown; do
+  scene "mutants-box-ended-$how"
+  printf '1\nrc=\n' > "$FX/mutants.1"; ended "$how"
+  run run-mutants-ec2.sh
+  check "a box that EC2 already ended ($how) leaves no key or group behind" \
+    "$(nonzero "$RC")$(count delete-security-group)$(count delete-key-pair)$(held state | grep -c "$IID.pem")$(said 'TERMINATE FAILED')" yes110no
+done
+
+scene mutants-interrupt-unread
+printf '1\nrc=\n' > "$FX/mutants"
+touch "$FX/mutants.2.unread"; echo TERM > "$FX/mutants.2.signal"
+run_unread run-mutants-ec2.sh
+check "an interrupt that ended the reader of the output too still terminates the box and cleans up" \
+  "$RC$(count terminate-instances)$(count delete-security-group)$(count delete-key-pair)" 143111
+
+scene mutants-unread
+printf '0\nrc=0\n' > "$FX/mutants"; touch "$FX/mutants.1.unread"
+run_unread run-mutants-ec2.sh
+check "a run whose reader is gone still brings its report home" "$RC$(count terminate-instances) $(held "results/mutants/$IID")" "01 mutants.log outcomes.json"
 
 scene mutants-lost-before-the-pull
 printf '0\nrc=0\n' > "$FX/mutants"
@@ -418,6 +481,26 @@ for reached in never once; do
   kept_box "a box reached $reached over ssh and then lost is left running"
   check "and the way back to it is printed" "$(said "watch-mutants.sh $IID $IP")$(said "$IID shuts itself down")$(said 'authorize-security-group-ingress --group-id sg-0123')" yesyesyes
 done
+
+for how in terminated unknown; do
+  scene "watch-mutants-box-ended-$how"
+  echo key > "$REPO/state/$IID.pem"; ended "$how"
+  run watch-mutants.sh "$IID" "$IP"
+  check "a box that EC2 already ended ($how) leaves no key or group behind" \
+    "$(nonzero "$RC")$(count delete-security-group)$(count delete-key-pair)$(held state | grep -c "$IID.pem")$(said 'TERMINATE FAILED')" yes110no
+done
+
+scene watch-mutants-box-ended-before
+box engine-mutants "$RUN" None; ended terminated; echo 1 > "$FX/trust.rc"
+run watch-mutants.sh "$IID" "$IP"
+check "a group that EC2 no longer lists with the box is named" "$(count delete-security-group)$(count delete-key-pair)$(said "security group $RUN may still exist")" 01yes
+
+scene watch-mutants-interrupt-unread
+printf '1\nrc=\n' > "$FX/mutants"
+touch "$FX/mutants.2.unread"; echo TERM > "$FX/mutants.2.signal"
+run_unread watch-mutants.sh "$IID" "$IP"
+check "an interrupt that ended the reader of the output too still terminates the box and cleans up" \
+  "$RC$(count terminate-instances)$(count delete-security-group)$(count delete-key-pair)" 143111
 
 scene watch-mutants-hangup
 printf '1\nrc=\n' > "$FX/mutants"

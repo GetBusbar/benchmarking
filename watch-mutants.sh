@@ -16,11 +16,11 @@ STATE="${BENCH_STATE_DIR:-$HOME/.cache/gateway-bench}"
 KEYFILE="$STATE/$IID.pem"   # run-mutants-ec2.sh leaves its key under the instance id
 [[ -s "$KEYFILE" ]] || KEYFILE="$STATE/${BENCH_KEY_NAME:-gateway-bench-key}.pem"
 KNOWN_HOSTS="$STATE/$IID.known_hosts"
-SSHOPT=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KNOWN_HOSTS" -o ConnectTimeout=15 -i "$KEYFILE")
+SSHOPT=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KNOWN_HOSTS" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 -i "$KEYFILE")
 printf -v RSYNC_SSH '%q ' ssh "${SSHOPT[@]}"
 OUT="$HERE/results/mutants/$IID"
 
-log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*" || true; }
 row="$(bench-aws ec2 describe-instances --instance-ids "$IID" \
     --query 'Reservations[].Instances[].[Tags[?Key==`Name`]|[0].Value,KeyName,SecurityGroups[0].GroupName,SecurityGroups[0].GroupId,LaunchTime]' \
     --output text)" || { log "cannot look up $IID - nothing connected to or terminated"; exit 1; }
@@ -29,11 +29,21 @@ IFS=$'\t' read -r name key_name group_name group_id launched <<<"$row"
   || { log "$IID is not a mutants box (Name=${name:-none}) - nothing connected to or terminated"; exit 1; }
 
 REACHED=0   # set once ssh has worked; until then, and after the box is lost, nothing is terminated
+# box_gone: 0 only when EC2 says $IID is ending or over, by its own shutdown timer or by hand.
+box_gone() {
+  local out
+  if ! out="$(bench-aws ec2 describe-instances --instance-ids "$IID" \
+      --query 'Reservations[0].Instances[0].State.Name' --output text 2>&1)"; then
+    [[ "$out" == *InvalidInstanceID.NotFound* ]]; return
+  fi
+  case "${out##*$'\n'}" in shutting-down|terminated) return 0 ;; esac
+  return 1
+}
 finish() {
-  trap '' INT TERM HUP   # a second signal must not cut the terminate short
+  trap '' INT TERM HUP PIPE   # a second signal, or a line nobody reads, must not cut the terminate short
   if [[ $REACHED == 0 ]]; then log "NOT terminating $IID"; return; fi
   log "terminating $IID"
-  if ! bench-aws ec2 terminate-instances --instance-ids "$IID" >/dev/null; then
+  if ! bench-aws ec2 terminate-instances --instance-ids "$IID" >/dev/null && ! box_gone; then
     log "TERMINATE FAILED for $IID - it is still billing; terminate it by hand"
     return
   fi
@@ -43,12 +53,15 @@ finish() {
   bench-aws ec2 wait instance-terminated --instance-ids "$IID" >/dev/null 2>&1
   if [[ "$group_name" == "$key_name" ]]; then
     bench-aws ec2 delete-security-group --group-id "$group_id" >/dev/null || log "could not delete security group $group_id ($group_name)"
+  elif [[ "$group_name" == None ]]; then   # what EC2 lists for a box that has ended
+    log "security group $key_name may still exist - delete it by that name"
   fi
   bench-aws ec2 delete-key-pair --key-name "$key_name" >/dev/null || log "could not delete key pair $key_name"
   rm -f "$STATE/$IID.pem" || log "could not delete $STATE/$IID.pem"
 }
 # No ssh does not mean no run: this machine may have changed network. Hours of results are on that box.
 leave_box() { # leave_box <why>
+  if box_gone; then REACHED=1; log "$1 - $IID is already gone, deleting its key and security group"; return; fi
   REACHED=0
   log "$1 - its run may be healthy"
   log "$IID shuts itself down MUTANT_MAX_MIN minutes (720 unless the runner was given another) after its launch at $launched. To reattach before that:"
@@ -59,6 +72,7 @@ leave_box() { # leave_box <why>
 # EXIT does the terminate; a signal only has to exit. A handler that terminated and returned would
 # drop straight back into the poll loop against a dead box, and the script could never be stopped.
 trap finish EXIT
+trap '' PIPE   # whoever reads this output may go away; the watch goes on
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
@@ -103,6 +117,6 @@ if [[ $pulled != 1 ]]; then
 fi
 # cargo-mutants exits 0 (all caught), 2 (some missed) or 3 (some timed out) when it tested every mutant.
 case "$mutants_rc" in
-  0|2|3) log "report in $OUT" ;;
+  0|2|3) log "report in $OUT"; exit 0 ;;
   *) log "MUTANTS RUN FAILED (exit=${mutants_rc:-never recorded}) - what is in $OUT is not a complete report"; exit 1 ;;
 esac

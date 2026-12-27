@@ -31,7 +31,7 @@ SRC="$GW_DIR/src"
 # ubuntu user passwordless sudo, which the harness already relies on elsewhere; if that ever stops
 # being true this must fail loudly at the missing package rather than hang the run waiting on a tty
 # that is not there.
-sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q git build-essential pkg-config libssl-dev protobuf-compiler
+sudo -n NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -q git build-essential pkg-config libssl-dev protobuf-compiler
 command -v protoc >/dev/null || { echo "build: protoc is required by this gateway's build dependencies and is not installed"; exit 1; }
 
 [ -d "$SRC" ] || git clone -q "$REPO" "$SRC"
@@ -41,6 +41,8 @@ command -v protoc >/dev/null || { echo "build: protoc is required by this gatewa
 git -C "$SRC" fetch -q origin 2>/dev/null || true
 git -C "$SRC" checkout -q "$COMMIT"
 
+# otb starts this pinned to the load generator's few cores; the compile may use every core, nothing is measured yet.
+if command -v taskset >/dev/null; then taskset -cp "0-$(($(nproc --all) - 1))" $$ >/dev/null || true; fi
 ( cd "$SRC" && cargo build --release --bin aisix )
 
 BIN="$SRC/target/release/aisix"

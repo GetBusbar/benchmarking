@@ -45,7 +45,7 @@ CELLS_TOTAL="${CELLS_TOTAL:-48}"
 MAX_UNREADABLE="${MAX_UNREADABLE:-6}"
 MAX_NO_FINAL="${MAX_NO_FINAL:-3}"
 
-log() { printf '[%s] %s-watch: %s\n' "$(date -u +%H:%M:%S)" "$GW" "$*"; }
+log() { printf '[%s] %s-watch: %s\n' "$(date -u +%H:%M:%S)" "$GW" "$*" || true; }
 mkdir -p "$STATE" || exit 1
 # This monitor receives an IP, not an instance identity. Resolve the exact running
 # gateway through AWS before authenticating its host key; never trust an IP alone.
@@ -61,7 +61,7 @@ if [[ ! "$IID" =~ ^i-[0-9a-f]+$ || "$resolved_ip" != "$IP" || -n "$extra" || "$r
 fi
 KNOWN_HOSTS="$STATE/$IID.known_hosts"
 python3 "$HERE/lib/ssh_trust.py" "$IID" "$IP" "$KNOWN_HOSTS" || exit 1
-SSHOPT=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KNOWN_HOSTS" -o ConnectTimeout=25 -i "$KEYFILE")
+SSHOPT=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KNOWN_HOSTS" -o ConnectTimeout=25 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 -i "$KEYFILE")
 printf -v RSYNC_SSH '%q ' ssh "${SSHOPT[@]}"
 PARTIAL_FILE="$PARTIAL/$GW${cell:+--$cell}.json"
 # Same homes as 'run-on-ec2.sh harvest': a lone cell in results/snapshots/ would layer onto the board.
@@ -181,3 +181,4 @@ except Exception: print(0)' 2>/dev/null || echo 0)\"
   sleep 240
 done
 log "done - the orchestrator owns termination, this script terminates nothing"
+exit 0

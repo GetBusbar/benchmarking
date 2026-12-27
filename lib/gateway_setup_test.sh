@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The gateway setup steps that decide whether a gateway may be measured, run with curl, docker and sudo
 # stubbed: a channel or model that never answered must be refused, and a transport error must be retried.
+# Also: no package install on a box may restart its services, and a source build may use every core.
 #
 # Run: bash lib/gateway_setup_test.sh
 set -uo pipefail
@@ -99,6 +100,31 @@ check "choreolabs: nested mounts are unmounted before their parent" \
 for d in proc dev sys; do
   check "choreolabs: $d stops propagating to the host as soon as it is bound" \
     "$(mounts | grep -A1 -E -- "--r?bind /$d " | tail -1 | grep -c -- "--make-rslave ROOT/$d")" 1
+done
+
+# ── every package install on a box ───────────────────────────────────────────────────────────────
+# Ubuntu's needrestart answers an install by restarting services (docker, sshd) in the middle of a run.
+installs="$(cd "$ROOT" && grep -nE '^[^#]*sudoq? .*(apt-get|dpkg) ' gateways/*/*.sh run-on-ec2.sh run-mutants-ec2.sh)"
+check "there are package installs to look at" "$([ "$(printf '%s\n' "$installs" | grep -c .)" -ge 5 ] && echo yes)" yes
+check "each one only lists the services it would restart" "$(printf '%s\n' "$installs" | grep -v 'NEEDRESTART_MODE=l ')" ""
+
+# ── source builds: otb starts build.sh pinned to the load generator's cores ───────────────────────
+mkdir "$TMP/build-bin"
+stub() { { echo '#!/usr/bin/env bash'; cat; } > "$TMP/build-bin/$1"; chmod +x "$TMP/build-bin/$1"; }
+for c in sudo protoc python3; do stub "$c" < /dev/null; done
+stub nproc <<<'echo 16'
+stub git <<<'case "$*" in *"rev-parse HEAD") sed -n "s/^COMMIT=\([0-9a-f]*\).*/\1/p" "$BUILD" ;; esac'
+stub taskset <<<'[ "$3" != "$PPID" ] || echo "taskset $1 $2 itself" >> "$TMP/build-calls"; [ ! -e "$TMP/no-affinity" ]'
+stub cargo <<<'echo cargo >> "$TMP/build-calls"; mkdir -p target/release; cp "$0" target/release/aisix'
+for gw in aisix litellm-rust; do
+  dir="$TMP/repo/gateways/$gw"; mkdir -p "$dir/src/.git" "$dir/src/litellm/rust"
+  cp "$ROOT/gateways/$gw/build.sh" "$dir/"
+  for how in "" no-affinity; do
+    : > "$TMP/build-calls"; rm -f "$TMP/no-affinity"; [ -z "$how" ] || touch "$TMP/$how"
+    BUILD="$dir/build.sh" PATH="$TMP/build-bin:$PATH" bash "$dir/build.sh" > "$TMP/out" 2>&1; RC=$?
+    check "$gw: the build takes every core before it compiles${how:+, and compiles all the same if it may not}" \
+      "$RC|$(tr '\n' ' ' < "$TMP/build-calls")" "0|taskset -cp 0-15 itself cargo "
+  done
 done
 
 reset

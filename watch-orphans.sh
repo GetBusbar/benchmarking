@@ -16,7 +16,8 @@ KEYFILE="$STATE/${BENCH_KEY_NAME:-gateway-bench-key}.pem"
 GWS=("$@")
 [[ ${#GWS[@]} -gt 0 ]] || { echo "usage: watch-orphans.sh <gateway> [gateway...]"; exit 1; }
 
-log() { printf '[%s] orphans: %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+log() { printf '[%s] orphans: %s\n' "$(date -u +%H:%M:%S)" "$*" || true; }
+trap '' PIPE   # whoever reads this output may go away; a line nobody reads must not stop a terminate
 mkdir -p "$STATE" || exit 1
 mkdir -p "$HERE/results/partial" "$HERE/results/snapshots" "$HERE/results/history"
 
@@ -68,7 +69,7 @@ while :; do
       log "$gw: host key authentication failed - not pulling or terminating this box"
       continue
     fi
-    SSHOPT=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KNOWN_HOSTS" -o ConnectTimeout=25 -i "$KEYFILE")
+    SSHOPT=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KNOWN_HOSTS" -o ConnectTimeout=25 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 -i "$KEYFILE")
     printf -v RSYNC_SSH '%q ' ssh "${SSHOPT[@]}"
     # `pgrep -c` prints 0 AND exits non-zero when nothing matches, so `|| echo 0` appended a second
     # zero ("00", equal to neither "0" nor a live count). `|| true` keeps pgrep's own answer. The ssh
@@ -129,3 +130,4 @@ if [[ $unresolved -gt 0 ]]; then
   exit 1
 fi
 log "all orphans resolved"
+exit 0

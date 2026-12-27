@@ -24,7 +24,7 @@ JOBS="${MUTANT_JOBS:-12}"                      # test processes in flight; see t
 MAX_MIN="${MUTANT_MAX_MIN:-720}"               # box self-terminates after this many minutes, whatever happens here
 SSM="/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id"
 
-log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*" || true; }
 
 SHA="$(git -C "$HERE" rev-parse HEAD)"
 # `branch -r --contains` exits 0 even when NO remote branch contains the commit (it just prints
@@ -56,13 +56,23 @@ find_launched_box() {
   log "keeping the key pair and security group of that name: such a box still uses them"
   return 1
 }
+# box_gone: 0 only when EC2 says $IID is ending or over, by its own shutdown timer or by hand.
+box_gone() {
+  local out
+  if ! out="$(bench-aws ec2 describe-instances --instance-ids "$IID" \
+      --query 'Reservations[0].Instances[0].State.Name' --output text 2>&1)"; then
+    [[ "$out" == *InvalidInstanceID.NotFound* ]]; return
+  fi
+  case "${out##*$'\n'}" in shutting-down|terminated) return 0 ;; esac
+  return 1
+}
 cleanup() {
-  trap '' INT TERM HUP   # a second signal must not cut the terminate short
+  trap '' INT TERM HUP PIPE   # a second signal, or a line nobody reads, must not cut the terminate short
   [[ $LEAVE_BOX == 0 ]] || return
   if [[ -z "$IID" && -n "$LAUNCHED_AT" ]]; then find_launched_box || return; fi
   if [[ -n "$IID" ]]; then
     log "terminating $IID"
-    if ! bench-aws ec2 terminate-instances --instance-ids "$IID" >/dev/null; then
+    if ! bench-aws ec2 terminate-instances --instance-ids "$IID" >/dev/null && ! box_gone; then
       log "TERMINATE FAILED for $IID - it is still billing; terminate it by hand (or ./run-on-ec2.sh kill)"
       log "keeping $KEYFILE and security group $SG: the box still uses them"
       return
@@ -86,12 +96,14 @@ cleanup() {
 # EXIT does the terminate; a signal only has to EXIT. A handler that terminated the box and returned
 # would resume the script - straight back into the poll loop against a dead host, forever.
 trap cleanup EXIT
+trap '' PIPE   # whoever reads this output may go away; the run goes on
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 die() { log "FATAL: $*"; exit 1; }
 # No ssh does not mean no run: this machine may have changed network. Hours of results are on that box.
 leave_box() { # leave_box <why>
+  if box_gone; then log "$1 - $IID is already gone, deleting its key and security group"; return; fi
   LEAVE_BOX=1
   log "$1 - NOT terminating $IID, its run may be healthy"
   log "$IID shuts itself down $MAX_MIN minutes after launch, about $((MAX_MIN - ($(date +%s) - LAUNCHED_AT) / 60)) minutes from now. To reattach before that:"
@@ -132,7 +144,7 @@ IP="$(bench-aws ec2 describe-instances --instance-ids "$IID" \
 [[ -n "$IP" && "$IP" != "None" ]] || die "$IID has no public IP"
 KNOWN_HOSTS="$STATE/$IID.known_hosts"
 python3 "$HERE/lib/ssh_trust.py" "$IID" "$IP" "$KNOWN_HOSTS" || die "host key authentication failed"
-SSHOPT=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KNOWN_HOSTS" -o ConnectTimeout=15 -i "$KEYFILE")
+SSHOPT=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KNOWN_HOSTS" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 -i "$KEYFILE")
 printf -v RSYNC_SSH '%q ' ssh "${SSHOPT[@]}"
 log "ip $IP - waiting for ssh"
 ssh_ok=0
@@ -144,8 +156,8 @@ done
 log "provisioning (rust + cargo-mutants); this compiles cargo-mutants once, a few minutes"
 ssh "${SSHOPT[@]}" "ubuntu@$IP" bash -s <<'REMOTE'
 set -e
-sudo apt-get update -qq
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential pkg-config libssl-dev git >/dev/null
+sudo -n NEEDRESTART_MODE=l apt-get update -qq
+sudo -n NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential pkg-config libssl-dev git >/dev/null
 curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null
 . "$HOME/.cargo/env"
 cargo install cargo-mutants --locked >/dev/null 2>&1 || cargo install cargo-mutants --locked
@@ -218,7 +230,7 @@ if [[ $pulled != 1 ]]; then
 fi
 # cargo-mutants exits 0 (all caught), 2 (some missed) or 3 (some timed out) when it tested every mutant.
 case "$mutants_rc" in
-  0|2|3) log "report in $OUT"; ls -la "$OUT" | head ;;
+  0|2|3) log "report in $OUT"; ls -la "$OUT" | head || true; exit 0 ;;
   *) log "MUTANTS RUN FAILED (exit=${mutants_rc:-never recorded}) - what is in $OUT is not a complete report"
      tail -20 "$OUT/mutants.log" 2>/dev/null
      exit 1 ;;

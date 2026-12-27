@@ -4,8 +4,8 @@
 # stubbed: which snapshot counts as this run's, when a box is really gone, which boxes get terminated,
 # and which failures abort the field.
 #
-# It runs the SHIPPED code: everything from `teardown()` to the trap lines, and everything from the
-# box-qualification settings to the end of the script. Only the AWS key/SG setup and the publish
+# It runs the SHIPPED code: everything from `teardown()` to the end of the trap lines, and everything from
+# the box-qualification settings to the end of the script. Only the AWS key/SG setup and the publish
 # helpers above it are replaced. No network, no AWS.
 #
 # Run: bash lib/box_job_test.sh   (needs bash 5.1+, like the launch path itself)
@@ -28,7 +28,9 @@ awk '/^teardown\(\) \{/{p=1} /^pids=\(\)/{p=0} p' "$SRC" > "$work/teardown.sh"
 awk '/^BENCH_QUALIFY="/{p=1} /^log "fanning out/{p=0} p' "$SRC" > "$work/job.sh"
 awk '/^log "fanning out/{p=1} p' "$SRC" > "$work/loop.sh"
 grep '^unit_slug() ' "$SRC" > "$work/slug.sh"
-for f in teardown job loop slug; do
+awk '/^pids=\(\)/{p=1} p{print} /_on_signal 143/{exit}' "$SRC" > "$work/traps.sh"
+awk '/^LAUNCH_REF=/{p=1} p{print} p&&/^\}/{exit}' "$SRC" > "$work/ref.sh"
+for f in teardown job loop slug traps ref; do
   [ -s "$work/$f.sh" ] || { echo "FAIL - could not extract the $f code from run-on-ec2.sh"; exit 1; }
 done
 
@@ -49,10 +51,12 @@ BENCH_CELL_OUT="$FIELD/results/cells/run1"
 # and SECONDS reads it. A sleep that returned at once and moved nothing would hide what a limit really counts.
 unset SECONDS; SECONDS=0
 sleep(){ [ -n "${iid:-}" ] || return 0; local c="$SC/$gw.clock"; echo $(( $(cat "$c" 2>/dev/null || echo 0) + $1 )) > "$c"; SECONDS="$(cat "$c")"; }
-source "$WORK/slug.sh"; source "$WORK/teardown.sh"; pids=()
+source "$WORK/ref.sh"; source "$WORK/slug.sh"; source "$WORK/teardown.sh"; pids=()
 if [ "$MODE" = job ]; then source "$WORK/job.sh"; bench_gateway "$1"; exit $?; fi
-trap teardown EXIT; trap '_on_signal 130' INT; trap '_on_signal 143' TERM
-source "$WORK/job.sh"; source "$WORK/loop.sh"
+source "$WORK/traps.sh"
+source "$WORK/job.sh"
+[ "$MODE" != codes ] || bench_gateway(){ return "$JOB_RC"; }
+source "$WORK/loop.sh"
 E
 
 # ── the stubs. A box is `box-<gw>`, its instance `i-<gw>`; its behaviour is files under $SC. ──────
@@ -64,13 +68,20 @@ stub mv <<'E'
 case "$*" in *box-qualify/kept-*) [ -e "$SC/mark_rename_fails" ] && exit 1 ;; esac
 exec /bin/mv "$@"
 E
-stub scp <<<'case "$*" in *box-qualify-preflight*) exit 1 ;; *benchmarking/rig/*) [ ! -e "$SC/rig_copy_fails" ] ;; esac'
+stub scp <<'E'
+for d in "$@"; do :; done
+case "$*" in
+  *box-qualify-preflight*) [ -e "$SC/preflight" ] || exit 1; echo '{}' > "$d" ;;
+  *benchmarking/rig/*) [ ! -e "$SC/rig_copy_fails" ] ;;
+esac
+E
 stub git <<'E'
 echo "$*" >> "$SC/git.log"
 case "$*" in
   *ls-tree*) p="$*"; p="${p##* -- }"; p="${p%% *}/definition.json"
              case "$*" in *--name-only*) echo "$p" ;; *) printf '100644 blob abc\t%s\n' "$p" ;; esac ;;
   *"diff --cached --quiet"*) exit 1 ;;
+  *symbolic-ref*) cat "$SC/ref" 2>/dev/null || echo refs/heads/main ;;
 esac
 exit 0
 E
@@ -78,6 +89,7 @@ stub python3 <<'E'
 echo "$*" >> "$SC/python.log"
 case "$*" in *json.dump*box.json*) exit "$(cat "$SC/boxjson_rc" 2>/dev/null || echo 0)" ;;
   *history/append.py*) ls "$SC/live" | grep -c . > "$SC/live_at_append"
+    [ ! -e "$SC/switch_at_append" ] || echo refs/heads/wip > "$SC/ref"
     [ ! -e "$SC/term_at_append" ] || kill -TERM "$PPID" ;; esac
 exit 0
 E
@@ -88,14 +100,17 @@ case "$cmd" in
     n=$(( $(cat "$SC/$gw.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$SC/$gw.n"
     t="$(sed -n "${n}p" "$SC/$gw.poll")"; [ -n "$t" ] || t="$(tail -1 "$SC/$gw.poll")"
     late="$(cat "$SC/$gw.slow" 2>/dev/null || echo 0)"
-    case "$t" in NAP) t=SSHFAIL; late=18000 ;; esac   # this machine slept 5 h and its network is not back yet
+    case "$t" in UPON\ *) set -- $t   # UPON <file> <reply>: hold this box until <file> is there
+      for _ in $(seq 1 200); do [ -e "$SC/$2" ] && break; /bin/sleep 0.05; done; shift 2; t="$*" ;;
+    esac
+    case "$t" in
+      NAP) t=SSHFAIL; late=18000 ;;              # this machine slept 5 h and its network is not back yet
+      SLEPT\ *) t="${t#SLEPT }"; late=18000 ;;   # it sleeps for 5 h after this reply
+      GONE) t=SSHFAIL; echo terminated > "$SC/$gw.state" ;;
+    esac
     echo $(( $(cat "$SC/$gw.clock" 2>/dev/null || echo 0) + late )) > "$SC/$gw.clock"
     echo "$t" > "$SC/$gw.cur"
-    case "$t" in
-      SSHFAIL) exit 255 ;;
-      UPON\ *) set -- $t   # UPON <file> <reply>: hold this box until <file> is there
-        for _ in $(seq 1 200); do [ -e "$SC/$2" ] && break; /bin/sleep 0.05; done; shift 2; t="$*" ;;
-    esac
+    case "$t" in SSHFAIL|BLIP) exit 255 ;; esac   # after a BLIP the next ssh gets through
     case "$t" in DONE*)
       [ ! -e "$SC/$gw.disk_breaks" ] || chmod a-w "$FIELD/results/box-qualify"
       [ ! -e "$SC/$gw.log_breaks" ] || { rm -f "$FIELD/results/fanout-$gw.log"; mkdir "$FIELD/results/fanout-$gw.log"; } ;;
@@ -103,12 +118,14 @@ case "$cmd" in
     printf '%s\n' "${t//|/$'\n'}" ;;
   ' true') [ "$(cat "$SC/$gw.cur" 2>/dev/null)" != SSHFAIL ] ;;
   *BOX_QUALIFICATION_FAILED*) exit 1 ;;
-  *systemd/shutdown/scheduled*) [ ! -e "$SC/$gw.no_timer" ] ;;
+  *systemd/shutdown/scheduled*) [ ! -e "$SC/$gw.no_timer" ] || exit 1
+    [ ! -e "$SC/$gw.timer_blip" ] || { rm "$SC/$gw.timer_blip"; exit 255; } ;;
   *'shutdown -h'*) [ ! -e "$SC/$gw.no_rearm" ] || exit 255; echo "$gw $cmd" >> "$SC/shutdown.log" ;;
   *'cat > '*|*'tar -xf'*) cat >/dev/null ;;
 esac
 E
 stub rsync <<'E'
+echo "$*" >> "$SC/rsync.log"
 for d in "$@"; do :; done
 case "$*" in
   *box-*:*/results/snapshots/*)
@@ -152,6 +169,14 @@ go(){ # mode unit...   -> $rc, output in $out
   local mode="$1"; shift; out="$work/out"
   MODE="$mode" WORK="$work" PATH="$bin:$PATH" bash "$work/field.sh" "$@" > "$out" 2>&1; rc=$?
 }
+# piped unit...   a field in the background ($pid) whose output goes to a reader ($reader) that a test can end
+piped(){
+  out="$work/out"; rm -f "$work/pipe"; mkfifo "$work/pipe"; cat "$work/pipe" > "$out" & reader=$!
+  MODE=field WORK="$work" PATH="$bin:$PATH" BENCH_STALL_MIN=100000 bash "$work/field.sh" "$@" > "$work/pipe" 2>&1 & pid=$!
+}
+seen(){ for _ in $(seq 1 200); do [ -e "$1" ] && return 0; /bin/sleep 0.05; done; return 1; }   # file: wait for it, at most 10 s
+polled(){ for _ in $(seq 1 200); do [ "$(cat "$SC/$1.n" 2>/dev/null || echo 0)" -ge "$2" ] && return 0; /bin/sleep 0.05; done; return 1; }   # gw n
+ended(){ wait "$pid" 2>/dev/null; rc=$?; kill "$reader" 2>/dev/null; wait "$reader" 2>/dev/null; }
 snaps="$FIELD/results/snapshots"; bq="$FIELD/results/box-qualify"
 marks(){ (cd "$bq" && ls | grep -E '^(pending|kept)-' | tr '\n' ' '); }
 rescue(){ grep "KEPT RUNNING: i-$1 " "$2" 2>/dev/null | grep "OTB_AWS_REGION=us-east-2 .*harvest $1\$" | grep -c '120 min.* UTC'; }   # gw file
@@ -207,6 +232,13 @@ check "and a box that answers but makes no progress is terminated" "$(ls "$SC/li
 reset; box alpha RUNNING NAP "RUNNING|[cell 2/36] openai>openai: served" "DONE 0"
 go job alpha
 check "this machine sleeping for 5 h does not end a run whose box answers again" "$rc" 0
+reset; box alpha RUNNING "SLEPT RUNNING" BLIP "DONE 0"; box beta $(runs 30) "DONE 0"
+go field alpha beta
+check "nor when only the first poll after it fails: the finished run is pulled and no peer is stopped" \
+  "$rc|$(has "$out" "FIELD ABORT")|$(sort "$bq/measured-run1.txt" 2>/dev/null | tr '\n' ' ')" "0|no|alpha beta "
+reset; box alpha "RUNNING|[cell 1/36]" "SLEPT RUNNING|[cell 1/36]" "RUNNING|[cell 1/36]" "DONE 0"
+go job alpha
+check "nor when the first answer after it shows the same cell as before" "$rc|$(has "$out" STALLED)" "0|no"
 
 for state in running ERROR; do
   reset; box alpha RUNNING SSHFAIL; echo "$state" > "$SC/alpha.state"; box beta $(runs 30) "DONE 0"
@@ -223,6 +255,35 @@ check "the same at the overall limit" "$(ls "$SC/live")|$(has "$out" "hit max wa
 reset; box alpha RUNNING SSHFAIL; touch "$SC/alpha.no_timer"
 BENCH_STALL_MIN=5 go field alpha
 check "but a box whose own shutdown timer was never confirmed is terminated" "$(ls "$SC/live")|$(has "$out" "FIELD ABORT")" "|yes"
+reset; box alpha RUNNING SSHFAIL; touch "$SC/alpha.timer_blip"
+BENCH_STALL_MIN=5 go field alpha
+check "one failed look at that timer does not count as never" "$(ls "$SC/live")" i-alpha
+
+# Until its limit fires, a box that does not answer may already have finished: nothing here may end it either.
+lost="SSHFAIL SSHFAIL SSHFAIL SSHFAIL"
+kept_alpha="../field/results/box-qualify/kept-run1-i-alpha"
+reset; box alpha RUNNING SSHFAIL; box beta "UPON $kept_alpha GONE"
+BENCH_STALL_MIN=100000 go field alpha beta
+check "a peer whose box is gone aborts the field: the box without ssh is kept, with its key and group" \
+  "$rc|$(has "$out" "FIELD ABORT")|$(ls "$SC/live")|$(grep -cE 'delete-key-pair|delete-security-group' "$SC/aws.log")" "1|yes|i-alpha|0"
+reset; box alpha RUNNING SSHFAIL
+piped alpha; seen "$SC/$kept_alpha"; kill -TERM "$pid"; ended
+check "an interrupt while there is no ssh: the box is kept" "$rc|$(ls "$SC/live")|$(marks)" "143|i-alpha|kept-run1-i-alpha "
+reset; box alpha RUNNING $lost RUNNING
+piped alpha; polled alpha 8; kill -TERM "$pid"; ended
+check "an interrupt once ssh is back: the box is terminated and nothing is kept" "$rc|$(ls "$SC/live")|$(marks)" "143||"
+reset; box alpha RUNNING $lost RUNNING SSHFAIL
+piped alpha; polled alpha 11; kill -TERM "$pid"; ended
+check "a box lost, answering and lost again is kept" "$rc|$(ls "$SC/live")|$(marks)" "143|i-alpha|kept-run1-i-alpha "
+reset; box alpha RUNNING $lost "DONE 1"
+BENCH_STALL_MIN=100000 go field alpha
+check "a box that comes back with a failed run is terminated" "$rc|$(ls "$SC/live")|$(marks)" "1||"
+reset; box alpha RUNNING $lost "DONE 0"
+BENCH_STALL_MIN=100000 go field alpha
+check "one that comes back finished is pulled and terminated" "$rc|$(ls "$SC/live")|$(marks)|$(cat "$bq/measured-run1.txt")" "0|||alpha"
+reset; box alpha RUNNING $lost GONE
+BENCH_STALL_MIN=100000 go field alpha
+check "one that EC2 then says is gone is no longer kept" "$rc|$(marks)|$(grep -c 'delete-security-group' "$SC/aws.log")" "1||1"
 
 # ── a finished box whose snapshot could not be pulled ─────────────────────────────────────────────
 reset; box alpha "DONE 0"; echo 12 > "$SC/alpha.rsync_fail"
@@ -231,6 +292,7 @@ check "a failed pull of a finished run is a failure" "$([ "$rc" -ne 0 ] && echo 
 check "the box is left running for harvest" "$(ls "$SC/live")|$(grep -c 'terminate-instances.*i-alpha' "$SC/aws.log")" "i-alpha|0"
 check "its own shutdown timer is re-armed" "$(has "$SC/shutdown.log" "shutdown -h +120")" yes
 check "its mark holds the whole rescue text, with the region the box is in" "$(marks)|$(rescue alpha "$bq/kept-run1-i-alpha")" "kept-run1-i-alpha |1"
+check "and how to let another address in" "$(grep -c "OTB_AWS_REGION=us-east-2 $FIELD/lib/bench-aws ec2 authorize-security-group-ingress --group-id sg-1 --protocol tcp --port 22 --cidr" "$bq/kept-run1-i-alpha")" 1
 check "a kept box is named at the end and does not abort" "$(grep -c 'NOT PULLED.*alpha' "$out")|$(has "$out" "FIELD ABORT")" "1|no"
 check "the operator is told which box, how to rescue it and when it goes" \
   "$(grep 'harvest alpha' "$out" | grep -c 'i-alpha.*120 min')" "$(grep -c 'harvest alpha' "$out")"
@@ -256,7 +318,17 @@ check "and the run still ends non-zero" "$(yes_if "$rc" -ne 0)" yes
 
 reset; box alpha "DONE 0"; echo 12 > "$SC/alpha.rsync_fail"
 go field 'alpha@openai>openai'
-check "a per-cell box is kept the same way" "$(ls "$SC/live")|$(yes_if "$rc" -ne 0)|$(grep -c 'NOT PULLED.*alpha@openai>openai' "$out")" "i-alpha|yes|1"
+check "a per-cell box is kept the same way, and the batch's exit code says so" "$(ls "$SC/live")|$rc|$(grep -c 'NOT PULLED.*alpha@openai>openai' "$out")" "i-alpha|77|1"
+reset; box alpha "DONE 0"; echo 12 > "$SC/alpha.rsync_fail"; box beta "UPON alpha.pulling DONE 1"
+BENCH_FIELD_ABORT=0 go field 'alpha@openai>openai' 'beta@openai>openai'
+check "a batch with another failure beside the kept box exits 1" "$rc" 1
+units=(); for i in $(seq 1 77); do units+=("gw$i@openai>openai"); done
+for n in 75 77; do
+  reset; JOB_RC=1 BENCH_FIELD_ABORT=0 go codes "${units[@]:0:$n}"
+  check "$n failed cells do not read as exit code $n" "$rc" 1
+done
+reset; JOB_RC=0 go codes 'alpha@openai>openai'
+check "a batch without a failure exits 0" "$rc" 0
 
 reset; box alpha "DONE 0"; echo 12 > "$SC/alpha.rsync_fail"; touch "$SC/alpha.no_timer" "$SC/alpha.no_rearm"
 go field alpha
@@ -296,6 +368,24 @@ for how in "" mark_rename_fails; do
     "$rc|$(ls "$SC/live")|$(marks)|$(grep -c 'delete-security-group' "$SC/aws.log")" "0|||1"
 done
 
+# ── nobody reads this run's output any more ───────────────────────────────────────────────────────
+reset; box alpha RUNNING
+piped alpha; polled alpha 1; kill "$reader"; wait "$reader" 2>/dev/null; kill -TERM "$pid"; ended
+check "an interrupt that ended the reader of this run's output too: the box is terminated" "$rc|$(ls "$SC/live")" "143|"
+reset; box alpha "UPON reader_gone DONE 0"
+piped alpha; seen "$SC/alpha.n"; kill "$reader"; wait "$reader" 2>/dev/null; touch "$SC/reader_gone"; ended
+check "a run whose reader is gone still finishes, records its history and terminates its box" \
+  "$rc|$(ls "$SC/live")|$(grep -c 'append.py.*result_alpha' "$SC/python.log")|$(has "$SC/git.log" "push final publish")" "0||1|yes"
+
+# ── files a box job leaves here ───────────────────────────────────────────────────────────────────
+reset; box alpha "DONE 0"; touch "$SC/preflight"
+go job alpha
+check "a preflight verdict is kept in results/box-qualify/, not among the snapshots" "$rc|$(ls "$snaps")|$(ls "$bq" | grep -c '^box-qualify-run1-alpha.json$')" "0|result_alpha_2026-12-27.json|1"
+check "the config sidecar is staged under the box's own name" "$(grep -o 'incoming-alpha[^ ]*' "$SC/rsync.log" | sort -u)" incoming-alpha-i-alpha.txt
+reset; box alpha "DONE 0"; touch "$SC/preflight"
+go job 'alpha@openai>openai'
+check "a per-cell piece keeps its preflight verdict beside it" "$rc|$(ls "$FIELD/results/cells/run1/alpha/openai--openai" | grep -c preflight)" "0|1"
+
 # ── a per-cell box whose identity file cannot be written ──────────────────────────────────────────
 reset; box alpha "DONE 0"; echo 1 > "$SC/boxjson_rc"
 go job 'alpha@openai>openai'
@@ -327,6 +417,15 @@ check "the boxes are terminated before the history is written" "$(cat "$SC/live_
 reset; box alpha "DONE 0"; box beta "UPON alpha.published DONE 1"; touch "$SC/term_at_append"
 go field alpha beta
 check "after an abort's teardown the history push can be interrupted again" "$rc|$(has "$SC/git.log" "push final publish")|$(ls "$SC/live")" "143|no|"
+
+# ── what is published, and what is not ────────────────────────────────────────────────────────────
+reset; box alpha "DONE 0"
+BENCH_NO_PUBLISH=1 go field alpha
+check "a held-back run adds nothing to the history that a later publish would push" "$rc|$(grep -c append.py "$SC/python.log")|$(has "$SC/git.log" push)" "0|0|no"
+check "and prints the command that adds it once it is approved" "$(grep -cE "python3 $FIELD/history/append.py $snaps/result_alpha_2026-12-27.json *\$" "$out")" 1
+reset; box alpha "DONE 0"; touch "$SC/switch_at_append"
+go field alpha
+check "a checkout switched to another branch during the run is not pushed" "$(yes_if "$rc" -ne 0)|$(has "$SC/git.log" "push final")|$(grep -c 'REFUSED.*refs/heads/main.*refs/heads/wip' "$out")" "yes|no|1"
 
 reset; box alpha "DONE 75"
 go field alpha

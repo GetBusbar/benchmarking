@@ -41,7 +41,7 @@ E
 run(){ # bash-binary script-args...
   local b="$1"; shift; rm -f "$AWS_LOG" "$AWS_LOG.dead"; : > "$AWS_LOG"
   env -u AWS_DEFAULT_REGION -u AWS_REGION -u OTB_AWS_REGION -u OTB_AWS_KEYCHAIN_SERVICE -u BENCH_KEY_NAME \
-    BENCH_RIG_DIR="${RIG-$work/rig}" BENCH_STATE_DIR="$work/state" ${REGION_ENV:-A=1} \
+    BENCH_RIG_DIR="${RIG-$work/rig}" BENCH_STATE_DIR="$work/state" ${REGION_ENV:-A=1} ${EXTRA:-A=1} \
     "$b" "$repo/run-on-ec2.sh" "$@" > "$out" 2>&1; rc=$?
 }
 
@@ -55,6 +55,12 @@ for b in "$BASH" /bin/bash; do
 done
 check "each per-cell box keeps its own run log" \
   "$(cat "$repo/results/history/alpha--openai--openai.run.log" "$repo/results/history/alpha--openai--gemini.run.log" 2>/dev/null | tr '\n' ' ')" "log of box-1 log of box-2 "
+for v in BENCH_CANDIDATE_IMAGE=next:2 BENCH_CANDIDATE_ARCHIVE=/tmp/next.tar; do
+  EXTRA="$v" run "$BASH" kill
+  check "kill works with ${v%%=*} set" "$rc|$(says 'remaining: 0')" "0|yes"
+  EXTRA="$v" run "$BASH" harvest
+  check "harvest works with ${v%%=*} set" "$rc|$(says 'pulled snapshots from 2 box(es), 0 failed')" "0|yes"
+done
 REGION_ENV=AWS_REGION=eu-west-1 run "$BASH" kill
 check "kill says its answer covers one region" "$(says 'checked eu-west-1 only')" yes
 REGION_ENV=OTB_AWS_REGION=ap-south-1 run "$BASH" harvest
@@ -74,6 +80,12 @@ for v in "3 2" "4 4" "5 0" "5 1" "5 3" "6 0"; do
   check "bash ${v/ /.}: launch refused for lack of 'wait -n -p' = $want, before any AWS call" "$(says 'needs bash 5.1')|$(grep -c . "$AWS_LOG")" "$want|0"
 done
 cp "$SRC" "$repo/run-on-ec2.sh"
+for v in BENCH_CANDIDATE_IMAGE=next:2 BENCH_CANDIDATE_ARCHIVE=/tmp/next.tar; do
+  # Past the preflight, which the git stub otherwise always fails first.
+  EXTRA="$v BENCH_SKIP_PREFLIGHT=1 BENCH_ALLOW_SEED=1 BENCH_COMMIT=c0ffee BENCH_ENGINE_COMMIT=c0ffee" run "$BASH" alpha
+  check "a whole-gateway run with ${v%%=*} set is refused before any AWS call" \
+    "$rc|$(says 'REFUSING: BENCH_CANDIDATE_IMAGE/BENCH_CANDIDATE_ARCHIVE is set')|$(grep -c . "$AWS_LOG")" "2|yes|0"
+done
 
 # ── the shipped guards, run on their own ──────────────────────────────────────────────────────────
 awk '/^KEYNAME="/{p=1} p{print} p&&/^esac/{exit}' "$SRC" > "$work/key.sh"; echo 'echo "$KEYNAME"' >> "$work/key.sh"

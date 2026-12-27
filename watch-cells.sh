@@ -36,13 +36,13 @@ if [[ ! "$IID" =~ ^i-[0-9a-f]+$ || "$resolved_ip" != "$IP" || -n "$extra" || "$r
 fi
 KNOWN_HOSTS="$WORK/$IID.known_hosts"
 python3 "$HERE/lib/ssh_trust.py" "$IID" "$IP" "$KNOWN_HOSTS" >&2 || exit 1
-SSH=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KNOWN_HOSTS" -o ConnectTimeout=12 -i "$KEY")
+SSH=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KNOWN_HOSTS" -o ConnectTimeout=12 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 -i "$KEY")
 printf -v RSYNC_SSH '%q ' "${SSH[@]}"
 unreach=0
 while :; do
   [ -f "$WORK/STOP" ] && { echo "STOP file present"; exit 3; }
   # newest partial snapshot path on the box (engine writes/updates it as cells land)
-  remote="$("${SSH[@]}" ubuntu@"$IP" "ls -t ~/benchmarking/results/snapshots/result_${GW}_*.json 2>/dev/null | head -1" 2>/dev/null)"
+  remote="$("${SSH[@]}" ubuntu@"$IP" "ls -t ~/benchmarking/results/snapshots/result_${GW}_*.json 2>/dev/null | head -1" 2>/dev/null)"; listed=$?
   done_rc="$("${SSH[@]}" ubuntu@"$IP" 'cat ~/benchmarking/.run-done 2>/dev/null' 2>/dev/null)"
   if [ -z "$remote" ] && [ -z "$done_rc" ]; then
     # box up but nothing written yet, or a transient ssh miss
@@ -53,10 +53,17 @@ while :; do
     fi
     sleep "$POLL"; continue
   fi
-  unreach=0
-  if [ -n "$remote" ]; then
-    rsync -az --timeout=60 -e "$RSYNC_SSH" "ubuntu@$IP:$remote" "$NEW" 2>/dev/null || true
+  # Without this poll's snapshot there is nothing to judge, and a finished run would be reported from an older one.
+  if [ "$listed" -ne 0 ] || { [ -n "$remote" ] && ! rsync -az --timeout=60 -e "$RSYNC_SSH" "ubuntu@$IP:$remote" "$NEW"; }; then
+    unreach=$((unreach+1))
+    echo "the snapshot on $IP could not be read ($unreach/$MAXUNREACH)" >&2
+    if [ "$unreach" -ge "$MAXUNREACH" ]; then
+      [ -z "$done_rc" ] || echo "RUN-DONE=$done_rc"
+      echo "UNREACHABLE for $unreach polls: its newest cells were not read"; exit 4
+    fi
+    sleep "$POLL"; continue
   fi
+  unreach=0
   # Its stderr stays visible: a crash must not look like "no new cells".
   out="$(python3 "$HERE/cell-verdict.py" --baseline "$BASELINE" --new "$NEW" --state "$STATE")"; verdict_rc=$?
   relay="$(printf '%s\n' "$out" | grep '^RELAY:' || true)"
