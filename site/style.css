@@ -37,7 +37,6 @@
   --overlay: rgba(0,0,0,.5);
   --best: rgba(108,182,255,.14);
   --sorted-col-bg: rgba(76,195,138,.08);
-  --img-bg: #fff;
 }
 [data-theme="light"] {
   color-scheme: light;
@@ -62,7 +61,6 @@
   --overlay: rgba(31,35,40,.4);
   --best: rgba(9,105,218,.12);
   --sorted-col-bg: rgba(26,127,75,.07);
-  --img-bg: #fff;
 }
 
 * { box-sizing: border-box; }
@@ -136,7 +134,6 @@ body.home .site-header { padding-bottom: 1.4rem; }
 body.home .site-footer { display: none; }
 .hero { padding: 2.6rem 0 .4rem; }
 .hero-word { margin: 0 0 .5rem; font-size: 1.75rem; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; max-width: 24ch; }
-.hero-tag { margin: 0; font-size: 1.08rem; color: var(--fg-dim); max-width: 46ch; }
 .home-pitch { margin-top: 1.3rem; max-width: 62ch; color: var(--fg-dim); }
 .home-pitch p { margin: .35rem 0; }
 /* Neutrality disclosure: same accent-bar treatment as the Method essay's standfirst. */
@@ -259,7 +256,7 @@ thead th .dir { color: var(--accent); }
 thead th.sorted, tbody td.sorted-col { background: var(--sorted-col-bg); }
 /* keep the two sticky left columns opaque even when they are the sorted one */
 #results-table tbody td.sorted-col:nth-child(1),
-#results-table tbody td.sorted-col:nth-child(2) { background: var(--sorted-col-bg); }
+#results-table tbody td.sorted-col:nth-child(2) { background: linear-gradient(var(--sorted-col-bg), var(--sorted-col-bg)), var(--bg-raise); }
 tbody td { padding: .5rem .55rem; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
 tbody tr:last-child td { border-bottom: none; }
 tbody tr:hover td { background: var(--bg-hover); }
@@ -276,7 +273,6 @@ td.name a { color: var(--fg); font-weight: 600; }
 }
 /* Per-gateway freshness signal (matrix-sole-source: each gateway is measured + published
    independently, so the board carries mixed per-gateway ages — surfaced, not hidden). */
-.row-measured { margin-top: .15rem; }
 .measured-at { font-size: .7rem; color: var(--fg-mute); }
 .measured-at.stale { color: var(--fg-mute); }
 .drawer-measured { margin-top: .35rem; font-size: .74rem; color: var(--fg-mute); }
@@ -454,18 +450,11 @@ tbody tr { cursor: pointer; }
 .cell.served { background: var(--green); }
 .cell.failed { background: var(--red); }
 .cell.unprobed { background: var(--grey); }
-/* not configurable: neutral, visibly distinct from both a red fail and the grey unprobed_auth */
-/* FOUR GREY STATES, FOUR SHAPES. They were near-identical pale squares; each now has its own pattern
-   (drawn in --fg-mute / --fg-dim so it holds in light and dark), and the legend uses the same classes.
-     not configured  - diagonal hatching (a probe ran and did not complete correctly)
-     not declared    - empty square, solid outline (research only, no probe)
-     not verified    - dashed outline with a centre dot (the harness could not get it serving)
-     untestable      - outline crossed by one diagonal (a recorded harness limitation) */
-/* THREE COLOURS ONLY: green served, grey no result (not configured, not declared, untestable,
-   unprobed), red fail (not served, or the harness could not get it serving). The engine's exact
-   wording rides on hover, in the accessible name and in the drawer; colour never carries it alone. */
-.cell.notconf, .cell.notconf.notdecl, .cell.untestable { background: var(--grey); }
-.cell.unverified { background: var(--red); }
+/* THREE COLOURS ONLY: green served, grey no result (not configured, not declared, not measured, untestable,
+   unprobed, or not verified: the harness could not get it serving), red fail (a refusal the run recorded).
+   The engine's exact wording rides on hover, in the accessible name and in the drawer; colour never carries
+   it alone. */
+.cell.notconf, .cell.notconf.notdecl, .cell.untestable, .cell.unverified { background: var(--grey); }
 /* compact cell legend: one line of colored squares + short labels, mirrors the cell classes */
 .matrix-legend {
   list-style: none; margin: .2rem 0 .1rem; padding: 0;
@@ -521,6 +510,8 @@ td.failcell {
   font-size: .8rem;
   white-space: nowrap;
 }
+/* The same failure in the drawer and the matrix popup, which have no table cell to colour. */
+.failtext { color: #b91c1c; }
 
 .zero-why {
   display: block;
@@ -727,18 +718,6 @@ td.memcurve.na { color: var(--fg-mute); }
    levels already plotted (peak → last sample). Thick and faint so it reads as a magnitude behind the curve
    rather than as another line on it; a gateway that released nothing draws none at all. */
 .rss-release { color: var(--accent, currentColor); }
-.memory-charts.hidden { display: none; }
-.memory-charts { margin-top: 1.5rem; }
-
-/* charts (now folded into the Method tab, below the suite cards) */
-.charts-heading { margin: 2.2rem 0 .2rem; padding-top: 1.4rem; border-top: 1px solid var(--border); }
-.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 1.1rem; }
-.gallery figure {
-  margin: 0; background: var(--bg-raise); border: 1px solid var(--border);
-  border-radius: 8px; padding: .7rem; cursor: zoom-in;
-}
-.gallery img { width: 100%; height: auto; display: block; border-radius: 4px; background: var(--img-bg); }
-.gallery figcaption { color: var(--fg-dim); font-size: .8rem; padding: .55rem .2rem 0; }
 
 /* ---- method: a long-form essay, not a spec sheet ----------------------------
    The methodology page is prose. Its hierarchy comes from type (size, weight,
@@ -772,13 +751,6 @@ td.memcurve.na { color: var(--fg-mute); }
 /* footer */
 .site-footer { border-top: 1px solid var(--border); background: var(--bg-raise); padding: 1.4rem 0 2rem; font-size: .84rem; }
 .site-footer p { margin: .35rem 0; }
-
-/* lightbox */
-.lightbox {
-  position: fixed; inset: 0; background: rgba(0,0,0,.82); display: flex;
-  align-items: center; justify-content: center; cursor: zoom-out; z-index: 50; padding: 2rem;
-}
-.lightbox img { max-width: 100%; max-height: 100%; border-radius: 6px; background: var(--img-bg); }
 
 /* theme toggle (top-right of header) */
 .header-top { position: relative; }
@@ -850,7 +822,6 @@ td.memcurve.na { color: var(--fg-mute); }
   .compare-bar { flex-wrap: wrap; gap: .5rem; padding: .6rem .8rem; }
   .compare-inner { padding: 1rem 1rem 1.4rem; }
   .compare-panel { padding: 2vh .5rem; }
-  .gallery { grid-template-columns: 1fr; }
   /* The essay column is already narrower than a phone viewport at this size, so
      it just fills the wrap; only the type scale needs easing back. */
   .essay { max-width: 100%; }
@@ -898,9 +869,10 @@ td.memcurve.na { color: var(--fg-mute); }
    closer than the rig's own measurement resolution (derived from how far identical boxes drift on
    the same qualification), the order between them records which box they landed on. The rule is
    drawn ABOVE the tied row rather than colouring it: a tint reads as a status the gateway has, and
-   this is a statement about the BOUNDARY between two rows, not about either one. */
+   this is a statement about the BOUNDARY between two rows, not about either one.
+   2px, because the table collapses its borders: at equal width the row above's solid line is drawn instead. */
 tbody tr.tied-above > td {
-  border-top: 1px dashed var(--grid, rgba(154, 164, 178, .45));
+  border-top: 2px dashed var(--grid, rgba(154, 164, 178, .45));
 }
 
 /* ---- the Charts tab ---------------------------------------------------------
@@ -952,20 +924,15 @@ main.wrap{padding-top:1.6rem;padding-bottom:3rem}.publication-article a{overflow
 .history-controls label { display:flex; flex-direction:column; gap:.35rem; min-width:0; flex:1 1 9rem; }
 .history-controls input, .history-controls select, .history-controls button { font:inherit; padding:.5rem; border:1px solid var(--border,#b8c2ca); border-radius:.35rem; max-width:100%; }
 .history-controls select { min-width:0; width:100%; }
-.history-chart { display:block; width:100%; height:auto; }
 .table-scroll { overflow-x:auto; }
 
-.refresh-status { margin:1rem 0; padding:1rem; border:1px solid var(--border); border-radius:.5rem; color:var(--muted); }
+.refresh-status { margin:1rem 0; padding:1rem; border:1px solid var(--border); border-radius:.5rem; color:var(--fg-mute); }
 
 #gateways-table td.contrib { color:var(--fg-dim); white-space:nowrap; }
 #gateways-table .contrib-link { color:var(--accent); }
 
-.history-comparison-reasons { display: block; margin-top: .25rem; color: var(--muted); font-size: .8em; }
+.history-comparison-reasons { display: block; margin-top: .25rem; color: var(--fg-mute); font-size: .8em; }
 
-.metric-trend { font-size: .75em; font-weight: 500; text-decoration: none; }
-.metric-trend:hover, .metric-trend:focus-visible { text-decoration: underline; }
-
-.rank-change { color: var(--muted); }
 /* Rank movement vs the August 2026 field, right-aligned in the Gateway cell. */
 #results-table td.name .rank-move { float: right; margin-left: .4rem; font-size: .75em; font-weight: 600; font-variant-numeric: tabular-nums; line-height: inherit; cursor: help; }
 #results-table td.name .rank-move.trend-flat { color: var(--muted, #66717c); font-weight: 400; }

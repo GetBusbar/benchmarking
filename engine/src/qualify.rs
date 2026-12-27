@@ -5,8 +5,9 @@
 //
 // A contaminated box - one whose peak throughput has collapsed - must not run a full 6x6 and have the
 // result published as a gateway regression. It replays a known load with no gateway in the path and
-// compares the throughput against a rolling baseline (`PEAK_DRIFT_PCT`), and that verdict is published
-// as `rig.box_qualify` inside the snapshot.
+// compares the throughput against a rolling baseline, and that verdict is published
+// as `rig.box_qualify` inside the snapshot. The band is `QUALIFY_BAND_PCT` in `suite.rs`, which takes the
+// observation and publishes the band beside the verdict.
 //
 // ONE STAGE, NOT TWO. This header used to describe a stage 1 that compared the box's gateway-free
 // LATENCY FLOOR against its own baseline, ahead of the throughput stage. That stage is not wired:
@@ -19,7 +20,6 @@ use crate::measurement::{Absent, Measurement};
 use serde::{Deserialize, Serialize};
 
 pub const FLOOR_DRIFT_PCT: f64 = 4.0;
-pub const PEAK_DRIFT_PCT: f64 = 25.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -480,7 +480,7 @@ mod nonfinite_observation_tests {
                 let (outcome, _) = judge(
                     Measurement::Measured(bad),
                     baseline,
-                    PEAK_DRIFT_PCT,
+                    20.0,
                     Sense::HigherIsBetter,
                 );
                 assert_eq!(outcome, Outcome::Fail, "an observation of {bad} must fail");

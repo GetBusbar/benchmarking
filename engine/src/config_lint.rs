@@ -3,18 +3,17 @@
 //
 // Config necessity, as a lint over Manifest values.
 //
-// The shell counterpart, lib/gateway_config_lint.sh, enforces this standard: every gateway config is
-// the bare minimum required to run. A setting appears only if it is required to boot, to point an
-// upstream at the test mock, to expose an ingress path the matrix drives, or to bind the port or
-// cores the rig requires. We do not turn features on, we do not turn them off, and we do not restate
+// The standard, which this module states and enforces through `otb validate` and `otb run`: every
+// gateway config is the bare minimum required to run. A setting appears only if it is required to
+// boot, to point an upstream at the test mock, to expose an ingress path the matrix drives, or to bind
+// the port or cores the rig requires. We do not turn features on, we do not turn them off, and we do not restate
 // a default: a restated default is still a line we wrote, and it silently becomes an override the
 // day upstream changes what the default is.
 //
-// The shell lint reads a free-text GW_CONFIG_WHY block and greps for one of four words. Here the
-// four necessities are ConfigReason, an enum a ConfigSetting cannot be built without, so rule 1 below
-// is not really a check, it is a comment explaining why the type already made the violation
-// unrepresentable. What the type cannot catch is: a restated default, an empty key or value, and two
-// settings fighting over one key. Those are what this module checks.
+// The four necessities are ConfigReason, an enum a ConfigSetting cannot be built without, so a
+// setting with no reason is unrepresentable. What the type cannot catch is an empty key or value, two
+// settings fighting over one key, and a restated default. Those are what this module checks; the last
+// only where the caller passes the known defaults, and neither subcommand passes any today.
 
 use crate::manifest::{ConfigReason, Manifest};
 use std::collections::BTreeMap;
@@ -322,8 +321,7 @@ mod real_field_tests {
     use std::collections::BTreeMap as Map;
 
     /// Discovered from the gateways' own directories, not listed in one file. Same reason as
-    /// `manifest::real_field_tests::field`: a single file naming every entrant is the roster the
-    /// isolation lint exists to prevent.
+    /// `manifest::real_field_tests::field`: no file outside a gateway's directory names it.
     fn field() -> Map<String, Manifest> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../gateways");
         let mut out = Map::new();

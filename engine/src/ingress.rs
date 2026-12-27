@@ -245,10 +245,11 @@ impl Dialect {
     /// Why a complete 2xx SSE body is NOT a finished run of this inbound-only dialect, or `None`.
     ///
     /// The event names are the protocols' own. AG-UI: `RUN_STARTED` first, text in
-    /// `TEXT_MESSAGE_CONTENT.delta`, `RUN_FINISHED` last, `RUN_ERROR` for a failed run. UI Message
-    /// Stream: `start` first, text in `text-delta.delta`, `finish` then the `[DONE]` sentinel last,
-    /// `error` for a failed run. A stream that opened and then broke is not an answer a client can use,
-    /// so the terminal event is required as well as the text.
+    /// `TEXT_MESSAGE_CONTENT.delta` or its shorthand `TEXT_MESSAGE_CHUNK.delta`, `RUN_FINISHED` last,
+    /// `RUN_ERROR` for a failed run. UI Message Stream: `start` first, text in `text-delta.delta`,
+    /// `finish` then the `[DONE]` sentinel last, `error` for a failed run. A stream that opened and
+    /// then broke is not an answer a client can use, so the terminal event is required as well as
+    /// the text.
     fn run_stream_problem(self, body: &[u8]) -> Option<String> {
         let body = String::from_utf8_lossy(body).replace("\r\n", "\n");
         let mut events: Vec<String> = body
@@ -536,9 +537,11 @@ impl Dialect {
     /// - openai: a chunk is content iff a `delta` carries a non-empty `content` string. The role
     ///   head, the `finish_reason` tail and the `[DONE]` sentinel all fail that, and `[DONE]` is not
     ///   even JSON.
-    /// - anthropic: an event is content iff its `type` is `content_block_delta`. Every other typed
-    ///   event in that protocol is framing.
-    /// - ag-ui: an event is content iff its `type` is `TEXT_MESSAGE_CONTENT` with a non-empty
+    /// - anthropic: an event is content iff its `type` is `content_block_delta` and its `delta`
+    ///   carries a non-empty `text`, `partial_json` or `thinking`. Every other event in that
+    ///   protocol is framing.
+    /// - ag-ui: an event is content iff its `type` is `TEXT_MESSAGE_CONTENT`, or the
+    ///   `TEXT_MESSAGE_CHUNK` that stands in for a start/content/end triple, with a non-empty
     ///   `delta`. `RUN_*`, `TEXT_MESSAGE_START`/`END`, `CUSTOM` and the rest are framing.
     /// - ui-message-stream: a chunk is content iff its `type` is `text-delta` with a non-empty
     ///   `delta`. `start`, `start-step`, `text-start`, their closers and `[DONE]` are framing.
@@ -566,18 +569,20 @@ impl Dialect {
                         })
                     })
             }
-            Dialect::Anthropic => serde_json::from_str::<serde_json::Value>(data)
-                .ok()
-                .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(str::to_string))
-                .is_some_and(|t| t == "content_block_delta"),
+            Dialect::Anthropic => serde_json::from_str::<serde_json::Value>(data).is_ok_and(|v| {
+                v["type"].as_str() == Some("content_block_delta")
+                    && ["text", "partial_json", "thinking"]
+                        .into_iter()
+                        .any(|k| v["delta"][k].as_str().is_some_and(|t| !t.is_empty()))
+            }),
             Dialect::AgUi | Dialect::UiMessageStream => {
-                let kind = if *self == Dialect::AgUi {
-                    "TEXT_MESSAGE_CONTENT"
+                let kinds: &[&str] = if *self == Dialect::AgUi {
+                    &["TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CHUNK"]
                 } else {
-                    "text-delta"
+                    &["text-delta"]
                 };
                 serde_json::from_str::<serde_json::Value>(data).is_ok_and(|v| {
-                    v["type"].as_str() == Some(kind)
+                    v["type"].as_str().is_some_and(|t| kinds.contains(&t))
                         && v["delta"].as_str().is_some_and(|t| !t.is_empty())
                 })
             }
@@ -618,9 +623,9 @@ impl Dialect {
     /// The header names the RIG ITSELF puts on every request of this dialect.
     ///
     /// Derived from `auth_headers` rather than listed again, so it cannot go stale the day a dialect
-    /// changes how it authenticates. Used by `manifest::Manifest` to refuse a manifest that declares
-    /// one of these itself: see the duplicate-credential refusal there for why sending both is a
-    /// measurement fault rather than an untidiness.
+    /// changes how it authenticates. Used by `Manifest::rig_owned_headers_declared` to report a manifest
+    /// that declares one of these itself: see there for why sending both is a measurement fault rather
+    /// than an untidiness.
     pub fn rig_owned_header_names(&self) -> Vec<String> {
         self.auth_headers("")
             .into_iter()
@@ -1097,6 +1102,25 @@ mod tests {
             .sse_event_is_content(r#"{"type":"TEXT_MESSAGE_CONTENT","messageId":"x","delta":""}"#));
     }
 
+    // AG-UI documents `TEXT_MESSAGE_CHUNK` as shorthand for a start/content/end triple. A gateway
+    // that sends only those answered with text and was published as not serving the cell.
+    #[test]
+    fn an_ag_ui_run_may_carry_its_text_in_chunk_events() {
+        let run = |delta: &str| {
+            sse(&[
+                r#"{"type":"RUN_STARTED","threadId":"t","runId":"r"}"#,
+                &format!(
+                    r#"{{"type":"TEXT_MESSAGE_CHUNK","messageId":"m","role":"assistant","delta":"{delta}"}}"#
+                ),
+                r#"{"type":"RUN_FINISHED","threadId":"t","runId":"r"}"#,
+            ])
+        };
+        assert_eq!(Dialect::AgUi.nonstream_response_problem(&run("ok")), None);
+        assert!(Dialect::AgUi.nonstream_response_problem(&run("")).is_some());
+        assert!(!Dialect::UiMessageStream
+            .sse_event_is_content(r#"{"type":"TEXT_MESSAGE_CHUNK","delta":"ok"}"#));
+    }
+
     #[test]
     fn an_inbound_only_dialect_is_a_row_and_never_a_column() {
         let all = Dialect::INGRESS.to_vec();
@@ -1265,6 +1289,38 @@ mod tests {
             assert!(other.sse_event_is_content("anything at all"));
             assert_eq!(other.stream_prelude_frames(), 0);
         }
+    }
+
+    // A TRANSLATOR THAT LOSES THE TEXT STILL SENDS THE EVENTS. Counting an empty delta let an anthropic
+    // stream with no assistant text fill the whole content budget and publish as fully delivered.
+    #[test]
+    fn an_anthropic_delta_counts_only_when_it_carries_something() {
+        let content = |delta: &str| {
+            Dialect::Anthropic.sse_event_is_content(&format!(
+                r#"{{"type":"content_block_delta","index":0,"delta":{delta}}}"#
+            ))
+        };
+        for carries in [
+            r#"{"type":"text_delta","text":"x"}"#,
+            r#"{"type":"input_json_delta","partial_json":"{\"a\""}"#,
+            r#"{"type":"thinking_delta","thinking":"hm"}"#,
+        ] {
+            assert!(content(carries), "{carries} is model output");
+        }
+        for empty in [
+            r#"{"type":"text_delta","text":""}"#,
+            r#"{"type":"input_json_delta","partial_json":""}"#,
+            r#"{"type":"thinking_delta","thinking":""}"#,
+            r#"{"type":"text_delta","text":null}"#,
+            r#"{"type":"text_delta"}"#,
+            r#"{}"#,
+            "null",
+        ] {
+            assert!(!content(empty), "{empty} carries no token");
+        }
+        // The payload alone is not enough: the event has to be a content block's.
+        assert!(!Dialect::Anthropic
+            .sse_event_is_content(r#"{"type":"message_delta","delta":{"text":"x"}}"#));
     }
 
     // THE PRELUDE IS WHY A DELIVERY RATIO NEEDS A DENOMINATOR OF ITS OWN. A fixed frame budget is

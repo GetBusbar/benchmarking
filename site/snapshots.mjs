@@ -19,6 +19,9 @@
    cells it never looked at keep the older run's numbers. Every layered cell is stamped with the run
    that actually produced it, so the board never claims a spliced cell was measured when its neighbours
    were. */
+import { isMetricField } from "./seal.mjs";
+// A candidate check (run-field.py --candidate-image) is never a published result, wherever its file lands.
+export const isCandidateCheck = (snapshot) => snapshot?.candidate === true;
 export function snapshotCellCoords(m) {
   const out = new Set();
   if (!m || typeof m !== "object") return out;
@@ -53,19 +56,36 @@ export function isScopedRelativeTo(a, b) {
   for (const k of a) if (b.has(k)) return true;
   return false;
 }
-/* Layer `scoped` over `base`, returning a new matrix. Both are snapshot matrices. */
+/* rigLost(cell): did this run learn nothing about the cell, by the rig's fault alone? Either the engine says the
+   rig could not pose the question ("untestable"), or the cell served and not one number came back, every
+   absence being the rig's. One number, or one reason that may be the gateway's, is a finding. */
+const RIG_REASONS = ["harness_error", "rig_limited", "untestable"];
+// The engine also records "untestable" for a gateway that took the probe and gave no usable answer (run.rs).
+const GATEWAY_BROKE_PROBE = /^(?:the gateway accepted the connection and (?:never answered|closed it without answering)|unparseable response:)/;
+function rigLost(cell) {
+  if (cell?.served === "untestable") return ![cell.reason, cell.verdict_note].some((text) => GATEWAY_BROKE_PROBE.test(text ?? ""));
+  if (cell?.served !== true) return false;
+  const measured = [cell.perf, cell.stream, cell.memory].some((block) => Object.entries(block || {}).some(([k, v]) => isMetricField(k) && Number.isFinite(v)))
+    || (cell.perf?.frontier || []).some((r) => Number.isFinite(r.rps));
+  const absences = Object.values(cell.absences || {});
+  return !measured && absences.length > 0 && absences.every((a) => RIG_REASONS.includes(a?.reason));
+}
+/* Layer `scoped` over `base`, returning a new matrix. Both are snapshot matrices. A re-run that learned
+   nothing about a cell does not take the measurement the base run made there (`kept_base`). */
 export function layerScopedMatrix(base, scoped, scopedSnap) {
   const merged = structuredClone(base);
   const stamp = { build: scopedSnap.build ?? null, measured_at: scopedSnap.measured_at ?? null,
                   file: scopedSnap.__file ?? null };
   const layered = [];
   const dropped = [];
+  const keptBase = [];
   for (const [egress, up] of Object.entries(scoped.upstreams || {})) {
     for (const [ingress, cell] of Object.entries((up && up.cells) || {})) {
       const target = merged.upstreams?.[egress]?.cells;
       // An upstream the base never had: nothing to layer onto. RECORDED, never silently discarded, so the
       // provenance says measured cells exist that the board does not show.
       if (!target) { dropped.push(`${ingress}>${egress}`); continue; }
+      if (rigLost(cell) && target[ingress]?.served === true) { keptBase.push(`${ingress}>${egress}`); continue; }
       const c = structuredClone(cell);
       // THE CELL CARRIES THE RUN THAT PRODUCED IT. Without this the board dates a spliced cell by its
       // neighbours' run, which is exactly the provenance lie the snapshot format exists to prevent.
@@ -92,7 +112,8 @@ export function layerScopedMatrix(base, scoped, scopedSnap) {
   merged.__layered = {
     from: stamp,
     cells: layered.sort(),
-    runs: [...prior, { from: stamp, cells: layered.sort(), ...(dropped.length ? { dropped: dropped.sort() } : {}) }],
+    runs: [...prior, { from: stamp, cells: layered.sort(), ...(dropped.length ? { dropped: dropped.sort() } : {}),
+      ...(keptBase.length ? { kept_base: keptBase.sort() } : {}) }],
   };
   return merged;
 }

@@ -8,9 +8,9 @@
 // rename that vanishes the moment before a self-terminating cloud box dies, and never a worse result
 // quietly replacing a better one just because it ran more recently.
 //
-// Two files come out of one call: the per-gateway CURRENT file (read by whatever renders the board
-// today) and a timestamped HISTORICAL copy (read by nothing today, kept so "what did this gateway look
-// like on that day" is answerable later). Both live in the same directory the caller hands in; where
+// Two files come out of one call: the per-gateway CURRENT file, which the promote guard compares the
+// next run against, and a timestamped HISTORICAL copy, which is what `site/gen-data.mjs` builds the
+// board from once it is in results/snapshots. Both live in the same directory the caller hands in; where
 // that directory sits relative to results/matrix vs results/snapshots is the caller's concern, not
 // this module's.
 
@@ -44,12 +44,16 @@ pub enum SnapshotError {
         source: io::Error,
     },
     Json(serde_json::Error),
-    /// The incoming snapshot serves strictly fewer cells than the one already on disk at the current
-    /// path. Refusing here is the whole point: a boot failure that served nothing must never overwrite
-    /// a prior run that served most of the grid just because it happened to run later.
+    /// The incoming snapshot does not serve every cell the one already on disk at the current path
+    /// serves, however many it gained elsewhere. Refusing here is the whole point: a boot failure that
+    /// served nothing must never overwrite a prior run that served most of the grid just because it
+    /// happened to run later.
     PromoteGuard {
         existing_served: usize,
         incoming_served: usize,
+        /// The cells that would have been lost, as `ingress>egress`. Empty when the two snapshots have
+        /// different shapes and only their counts could be compared.
+        lost: Vec<String>,
     },
     /// A value that becomes part of a path is not a safe filename component. Refused rather than
     /// sanitised: silently rewriting a name would publish one gateway's result under another's.
@@ -81,19 +85,29 @@ impl std::fmt::Display for SnapshotError {
                 write!(f, "snapshot io error at {}: {source}", path.display())
             }
             SnapshotError::Json(source) => write!(f, "snapshot json error: {source}"),
-            SnapshotError::PromoteGuard { existing_served, incoming_served } => write!(
-                f,
-                "refusing to overwrite a snapshot that served {existing_served} cells with one that served only {incoming_served}"
-            ),
+            SnapshotError::PromoteGuard {
+                existing_served,
+                incoming_served,
+                lost,
+            } => {
+                write!(
+                    f,
+                    "refusing to overwrite a snapshot that served {existing_served} cells with one that served {incoming_served}"
+                )?;
+                if !lost.is_empty() {
+                    write!(f, " and no longer serves {}", lost.join(", "))?;
+                }
+                Ok(())
+            }
             SnapshotError::UnsafeName { what, raw } => write!(
                 f,
                 "{what} {raw:?} is not a safe filename component, refusing to build a path from it"
             ),
             SnapshotError::UnresolvableHeader { detail } => write!(
                 f,
-                "a header this manifest declares could not be resolved ({detail}) - refusing to \
-                 measure with no headers, because every cell would fail to serve and the board would \
-                 report the GATEWAY as not serving when the harness dropped its headers"
+                "a header or model name this manifest declares could not be resolved ({detail}) - refusing \
+                 to measure without it, because every cell would fail to serve and the board would \
+                 report the GATEWAY as not serving when the fault is the harness's"
             ),
         }
     }
@@ -189,9 +203,12 @@ fn atomic_write(dir: &Path, target: &Path, bytes: &[u8]) -> Result<(), SnapshotE
         return Err(err);
     }
 
-    fs::rename(&tmp_path, target).map_err(|source| SnapshotError::Io {
-        path: target.to_path_buf(),
-        source,
+    fs::rename(&tmp_path, target).map_err(|source| {
+        let _ = fs::remove_file(&tmp_path);
+        SnapshotError::Io {
+            path: target.to_path_buf(),
+            source,
+        }
     })?;
 
     let dir_handle = fs::File::open(dir).map_err(|source| SnapshotError::Io {
@@ -207,14 +224,17 @@ fn atomic_write(dir: &Path, target: &Path, bytes: &[u8]) -> Result<(), SnapshotE
 }
 
 /// Read the existing current-file snapshot at `path`, if any. `Ok(None)` means there is nothing there
-/// yet (the ordinary first-run case); any other read or parse failure is reported, never swallowed,
-/// because a corrupt current file silently treated as "absent" would let the promote guard wave a
-/// worse result straight through.
+/// yet (the ordinary first-run case); any other read or parse failure is reported against the file it
+/// came from, never swallowed, because a corrupt current file silently treated as "absent" would let the
+/// promote guard wave a worse result straight through.
 fn read_existing(path: &Path) -> Result<Option<ResultSnapshot>, SnapshotError> {
     match fs::read(path) {
         Ok(bytes) => {
             let existing: ResultSnapshot =
-                serde_json::from_slice(&bytes).map_err(SnapshotError::Json)?;
+                serde_json::from_slice(&bytes).map_err(|e| SnapshotError::Io {
+                    path: path.to_path_buf(),
+                    source: e.into(),
+                })?;
             Ok(Some(existing))
         }
         Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -256,19 +276,23 @@ fn safe_component(raw: &str, what: &'static str) -> Result<String, SnapshotError
 /// timestamped historical copy (`result_<gateway>_<measured_at, ':' -> '-'>.json`), both by
 /// temp-then-rename-then-fsync (see `atomic_write`).
 ///
-/// If a current file already exists and `snapshot` served strictly fewer cells, this returns
+/// If a current file already exists and serves any cell `snapshot` does not, this returns
 /// `SnapshotError::PromoteGuard` and writes NEITHER file: a rewrite of the promote guard's own
 /// rejection into a historical copy would still be publishing the worse result, just under a
 /// different name.
+///
+/// A current file that cannot be read or parsed cannot be compared either, so nothing is promoted over
+/// it. The historical copy still lands - hours of measurement are not thrown away over a file from some
+/// earlier run - and the error names the file to repair.
 ///
 /// EACH FILE IS ATOMIC; THE PAIR IS NOT, and it cannot be without a two-phase commit this module has
 /// no reason to grow. So the ORDER is the guarantee instead: the historical copy lands first, the
 /// current file second. That makes the one observable in-between state - a box that dies between the
 /// two renames, which these self-terminating runs really do - "a historical copy with no current
 /// file", which is a run whose result is on disk and simply not promoted yet, and which the next run
-/// rewrites in full. The other order produced the opposite state: a promoted current file, read by
-/// the board, with no historical copy behind it, so the day's number existed with nothing to answer
-/// "what did this gateway look like then" and nothing anywhere recording that a copy was missing.
+/// rewrites in full. The other order produced the opposite state: a promoted current file with no
+/// historical copy behind it. The board is built from the historical copies, so it would never show that
+/// run, while the promote guard compared every later run against it, and nothing recorded the missing copy.
 ///
 /// A failure on the SECOND write is therefore reported with both files' fate implied by the error's
 /// path: the historical copy is already durable, the current file is not, and the caller sees an
@@ -279,7 +303,8 @@ pub fn write_snapshot(dir: &Path, snapshot: &ResultSnapshot) -> Result<Paths, Sn
         safe_component(&snapshot.gateway, "gateway")?
     ));
 
-    if let Some(existing) = read_existing(&current_path)? {
+    let existing = read_existing(&current_path);
+    if let Ok(Some(existing)) = &existing {
         let existing_keys = served_cell_keys(&existing.matrix);
         let incoming_keys = served_cell_keys(&snapshot.matrix);
 
@@ -299,6 +324,20 @@ pub fn write_snapshot(dir: &Path, snapshot: &ResultSnapshot) -> Result<Paths, Sn
             return Err(SnapshotError::PromoteGuard {
                 existing_served: existing_keys.len(),
                 incoming_served: incoming_keys.len(),
+                lost: if comparable {
+                    existing_keys
+                        .difference(&incoming_keys)
+                        .map(|(egress, ingress)| {
+                            if egress.is_empty() {
+                                ingress.clone()
+                            } else {
+                                format!("{ingress}>{egress}")
+                            }
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                },
             });
         }
     }
@@ -320,6 +359,22 @@ pub fn write_snapshot(dir: &Path, snapshot: &ResultSnapshot) -> Result<Paths, Sn
     // HISTORICAL FIRST, CURRENT SECOND. See this function's header: the pair is not atomic as a pair,
     // so the order chooses which half-written state a crash can leave behind.
     atomic_write(dir, &historical_path, &bytes)?;
+    // Only now does an unreadable current file stop the write: it is what the promotion would replace.
+    if let Err(e) = existing {
+        return Err(match e {
+            SnapshotError::Io { path, source } => SnapshotError::Io {
+                path,
+                source: io::Error::new(
+                    source.kind(),
+                    format!(
+                        "{source}; nothing was promoted over it, and this run's dated copy was kept at {}",
+                        historical_path.display()
+                    ),
+                ),
+            },
+            other => other,
+        });
+    }
     atomic_write(dir, &current_path, &bytes)?;
 
     Ok(Paths {
@@ -399,7 +454,7 @@ mod tests {
     }
 
     /// A cell that was probed and answered with a status string rather than `true`. The grid always
-    /// enumerates every cell (`run::run_grid`, the live walker), so this — not a missing row — is
+    /// enumerates every cell (`run::run_grid`, the live walker), so this - not a missing row - is
     /// what a lost capability actually looks like in a snapshot.
     fn unserved_cell(status: &str) -> Cell {
         Cell {
@@ -571,16 +626,14 @@ mod tests {
     //
     // Each file is written atomically, but two atomic writes are not one transaction: a box that dies
     // between them - which these self-terminating runs really do - leaves one of the two behind. With
-    // the current file written first, that state was "a promoted result the board reads, with no
-    // historical copy behind it", so the day's numbers existed with nothing able to answer "what did
-    // this gateway look like then" and nothing recording that a copy was missing. Historical first
-    // inverts it into the harmless half: a copy on disk, simply not promoted yet, which the next run
-    // rewrites in full.
+    // the current file written first, that state was a promoted result with no historical copy behind
+    // it: a run the board, which is built from those copies, never shows, while the promote guard holds
+    // every later run against it. Historical first inverts it into the harmless half: a copy on disk,
+    // simply not promoted yet, which the next run rewrites in full.
     //
     // Observed from the side the test can drive: make the HISTORICAL write fail (a directory sitting
     // at its path cannot be renamed over) and assert nothing was promoted. Under the old order the
-    // current file was already on disk by then - the board reading a result with no history behind it,
-    // and no error anywhere the board could see.
+    // current file was already on disk by then, with no copy behind it.
     #[test]
     fn a_result_is_never_promoted_before_its_historical_copy_is_durable() {
         let dir = unique_dir("pair-order");
@@ -596,6 +649,14 @@ mod tests {
         assert!(
             !dir.join("gw.json").exists(),
             "nothing may be promoted to the current file while its historical copy is missing"
+        );
+        // The rename is what failed, so the finished temp file was still there to leave behind.
+        assert!(
+            !fs::read_dir(&dir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .any(|e| e.file_name().to_string_lossy().contains("snapshot-tmp")),
+            "a failed rename must not leave its temp file in the results directory"
         );
 
         let _ = fs::remove_dir_all(&dir);
@@ -653,9 +714,11 @@ mod tests {
             SnapshotError::PromoteGuard {
                 existing_served,
                 incoming_served,
+                lost,
             } => {
                 assert_eq!(existing_served, 4);
                 assert_eq!(incoming_served, 1);
+                assert_eq!(lost, ["ingress1>eg", "ingress2>eg", "ingress3>eg"]);
             }
             other => panic!("expected PromoteGuard, got {other:?}"),
         }
@@ -703,12 +766,14 @@ mod tests {
             SnapshotError::PromoteGuard {
                 existing_served,
                 incoming_served,
+                lost,
             } => {
                 assert_eq!(existing_served, 4);
                 assert_eq!(
                     incoming_served, 1,
                     "only cells answering true count as served"
                 );
+                assert_eq!(lost.len(), 3, "{lost:?}");
             }
             other => panic!("expected PromoteGuard, got {other:?}"),
         }
@@ -806,10 +871,14 @@ mod tests {
         write_snapshot(&dir, &existing).unwrap();
         let result = write_snapshot(&dir, &incoming);
 
+        let err = result.expect_err(
+            "losing a previously-served cell (\"a\") must be refused even though a different cell \
+             (\"b\") was gained and the aggregate count is unchanged",
+        );
+        // The counts are equal (1 and 1), so the message has to name the cell or it explains nothing.
         assert!(
-            result.is_err(),
-            "losing a previously-served cell (\"a\") must be refused even though a different \
-             cell (\"b\") was gained and the aggregate count is unchanged"
+            err.to_string().contains("no longer serves a>eg"),
+            "the refusal must name what would be lost: {err}"
         );
 
         let current: ResultSnapshot =
@@ -819,6 +888,43 @@ mod tests {
             "the current file must still show cell \"a\" as served, not have been overwritten \
              by a run that lost it"
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // A CURRENT FILE NOBODY CAN READ IS NOT AN EMPTY ONE. Treating it as absent would let any run
+    // overwrite it; refusing the whole write threw away the finished run instead. So: the historical
+    // copy lands, the unreadable file is left as it is, and the error says which file that is.
+    #[test]
+    fn an_unparseable_current_file_blocks_the_promotion_and_not_the_historical_copy() {
+        let dir = unique_dir("corrupt-current");
+        let current = dir.join("gw.json");
+        fs::write(&current, "{ not a snapshot").unwrap();
+        let snap = snapshot_with_served_cells("gw", "2026-07-25T08:26:15Z", 1);
+
+        let err = write_snapshot(&dir, &snap).unwrap_err();
+
+        assert!(
+            matches!(&err, SnapshotError::Io { path, .. } if *path == current),
+            "the error must name the unreadable file, got {err:?}"
+        );
+        assert!(
+            err.to_string().contains("dated copy was kept at")
+                && err
+                    .to_string()
+                    .contains("result_gw_2026-07-25T08-26-15Z.json"),
+            "and say where the finished run is: {err}"
+        );
+        assert_eq!(
+            fs::read_to_string(&current).unwrap(),
+            "{ not a snapshot",
+            "nothing may be promoted over a file the guard could not compare against"
+        );
+        let historical: ResultSnapshot = serde_json::from_str(
+            &fs::read_to_string(dir.join("result_gw_2026-07-25T08-26-15Z.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(historical, snap, "the finished run is still on disk");
 
         let _ = fs::remove_dir_all(&dir);
     }

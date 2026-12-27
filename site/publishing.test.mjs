@@ -6,6 +6,8 @@ import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { parseHTML } from "linkedom/worker";
 import { metricRecord, compareMeasurements, projectMeasurements, measurementsCsv } from "./public-data.mjs";
+import { compactCsv } from "./retrieval.mjs";
+import { openapi } from "./api-contract.mjs";
 import { renderDashboard, htmlToMarkdown } from "./render.mjs";
 import { fileAssets } from "./serve.mjs";
 import { withExtraRun } from "./test-fixtures.mjs";
@@ -43,6 +45,21 @@ test("ratios require positive measured denominators and affirmative comparable e
   a.metrics.added_latency_p99_us.value = 0;
   assert.equal(compareMeasurements([a,b], { a: "a", b: "b" }).results.gateway_b_over_a, null);
 });
+test("a dirty harness, a failed rig qualification or a streaming metric never yields a ratio", () => {
+  const spoil = {
+    clean_harness_not_established: m => { m.test.harness_dirty = true; },
+    rig_qualification_not_established: m => { m.test.qualification.outcome = "fail"; },
+    stream_workload_equivalence_not_established: m => { m.metrics.added_latency_p99_us.section = "stream"; },
+  };
+  for (const [reason, apply] of Object.entries(spoil)) for (const sides of [["a", "b"], ["a"], ["b"]]) {
+    if (reason.startsWith("stream_") && !sides.includes("a")) continue;
+    const rows = [measured("a"), measured("b")];
+    for (const m of rows) if (sides.includes(m.gateway_id)) apply(m);
+    const c = compareMeasurements(rows, { a: "a", b: "b" });
+    assert.ok(c.comparability.reasons.includes(reason), `${reason} on ${sides}`);
+    assert.equal(c.comparability.status, "insufficient_evidence"); assert.equal(c.results.gateway_b_over_a, null);
+  }
+});
 test("scoped cells retain their own run evidence instead of borrowing the base run", () => {
   const base = { id: "old", snapshot: { rig: { engine: { commit: "old", dirty: false } } } };
   const scoped = { id: "new", sha256: "newhash", snapshot: { rig: { engine: { commit: "new", dirty: false } } } };
@@ -69,6 +86,108 @@ test("CSV escapes spreadsheet formulas and quotes, without replacing null with z
   const csv = measurementsCsv([m]);
   assert.match(csv, /"'=evil"/); assert.match(csv, /"added_latency_p99_us","","valid"/);
 });
+test("CSV keeps a negative reading a number and still guards text that starts with a minus", () => {
+  const m = measured("-evil");
+  m.metrics = { growth_rate_mib_per_min: { value: -0.25, state: "valid", definition: "slope", section: "memory" } };
+  for (const csv of [measurementsCsv([m]), compactCsv([m], [m], "dataset-x")]) {
+    assert.match(csv, /"growth_rate_mib_per_min","-0\.25","valid"/); assert.match(csv, /"'-evil"/);
+  }
+});
+
+const inMemory = files => ({ ASSETS: { fetch: async req => { const body = files[new URL(req.url).pathname]; return body === undefined ? new Response(null, { status: 404 }) : new Response(typeof body === "string" ? body : JSON.stringify(body)); } } });
+const ask = (env, path, headers = {}) => worker.fetch(new Request("https://onthebench.ai" + path, { headers }), env);
+test("tracking parameters do not break a shared page, while the API stays strict", async () => {
+  const run = { id: `run-a-${"1".repeat(64)}`, gateway_id: "a", gateway_family: "a", measured_at: "2026-08-01T00:00:00Z", evidence_available: true };
+  const env = inMemory({
+    "/_publication/template.html": readFileSync(new URL("./index.html", import.meta.url), "utf8"),
+    "/_publication/records.json": { gateways: [{ id: "a", name: "A" }, { id: "b", name: "B" }], metrics: ["added_latency_p99_us"], measurements: ["a", "b"].map(id => measured(id, { frontier: [] })) },
+    "/_publication/history/catalog.json": { catalog_id: "catalog-x", projector: "p", runs: [run] },
+    "/_publication/history/families/a/openai--openai.json": { measurements: [], definitions: {} },
+    "/_publication/history/placements/a/openai--openai.json": [],
+  });
+  for (const path of ["/gateways/compare/a-vs-b", "/gateways/a/history"]) for (const suffix of ["", ".md"]) {
+    const page = await ask(env, `${path}${suffix}?fbclid=abc&utm_source=x&ingress=openai`);
+    assert.equal(page.status, 200, path + suffix); assert.match(page.headers.get("Content-Type"), /text\/(html|markdown)/);
+    assert.equal((await ask(env, `${path}${suffix}?ingress=imaginary`)).status, 400, "a known filter is still validated");
+  }
+  for (const path of ["/api/v1/compare?a=a&b=b", "/api/v1/history?family=a", "/api/v1/summary?gateway=a"]) assert.equal((await ask(env, path + "&fbclid=abc")).status, 400, path);
+});
+test("a link to a retired tab name lands on Performance with everything it asked for", async () => {
+  const { default: app } = await import("./app.js");
+  const selection = (path, search) => { const { view, mode, sameDialect, xlateIn, xlateOut, bound, conc, sortCol } = app.decodeUrl(path, search); return { view, mode, sameDialect, xlateIn, xlateOut, bound, conc, sortCol }; };
+  for (const name of ["results", "peak", "matched", "passthrough", "translation"]) for (const query of ["", "?mode=same&d=anthropic&bound=10&conc=64", "?xin=openai&xout=gemini&sort=rps20"]) {
+    const old = `/gateways/${name}`, moved = await ask(inMemory({}), old + query);
+    assert.equal(moved.status, 308, old + query);
+    const to = new URL(moved.headers.get("Location"));
+    assert.equal(to.pathname + to.search, `/gateways/performance${query}`);
+    assert.deepEqual(selection(to.pathname, to.search), selection(old, query), "the page reads the new address as it read the old one");
+  }
+});
+test("rankings refuse a metric or bound the field never published", async () => {
+  const id = `field-${"a".repeat(64)}`, field = { gateways: [{ id: "a" }, { id: "b" }], measurements: [measured("a"), measured("b")] };
+  const env = inMemory({ "/_publication/history/fields.json": [{ field_id: id }], [`/_publication/history/fields/${id}.json`]: field });
+  const status = async query => (await ask(env, `/api/v1/fields/${id}/rankings${query}`)).status;
+  for (const query of ["", "?metric=added_latency_p99_us", "?metric=throughput_rps", "?metric=throughput_rps&bound=none"]) assert.equal(await status(query), 200, query);
+  for (const query of ["?metric=nonsense", "?metric=constructor", "?metric=throughput_rps&bound=20", "?bound="]) assert.equal(await status(query), 400, query);
+  // A field that has started but measured nothing yet has no metric to know.
+  const pending = await ask(inMemory({ "/_publication/history/fields.json": [{ field_id: id }], [`/_publication/history/fields/${id}.json`]: { ...field, measurements: [] } }), `/api/v1/fields/${id}/rankings`);
+  assert.equal(pending.status, 200); assert.deepEqual((await pending.json()).groups, []);
+});
+test("If-None-Match uses weak comparison", async () => {
+  const env = inMemory({ "/_publication/runs.json": [] }), etag = (await ask(env, "/api/v1/runs")).headers.get("ETag");
+  for (const tag of [etag, `W/${etag}`, `"other", W/${etag}`, "*"]) assert.equal((await ask(env, "/api/v1/runs", { "If-None-Match": tag })).status, 304, tag);
+  assert.equal((await ask(env, "/api/v1/runs", { "If-None-Match": 'W/"other"' })).status, 200);
+});
+test("one record over the response budget is a 413 on the run route too, never a null body", async () => {
+  const id = `run-a-${"1".repeat(64)}`, huge = { ...measured("a"), run_id: id, note: "x".repeat(1100000) };
+  const env = inMemory({ "/_publication/history/catalog.json": { catalog_id: "catalog-x", runs: [{ id }] }, [`/_publication/history/runs/${id}.json`]: { definitions: {}, measurements: [huge] } });
+  const response = await ask(env, `/api/v1/runs/${id}/measurements`);
+  assert.equal(response.status, 413); assert.equal((await response.json()).status, 413);
+});
+test("the live check notices the previous deployment even when its evidence is identical", async () => {
+  const { createServer } = await import("node:http");
+  const { spawn } = await import("node:child_process");
+  const summary = { dataset_id: "dataset-same", published_at: "2026-12-01T00:00:00.000Z", results: [{}] };
+  const server = createServer((req, res) => { const hit = req.url === "/api/v1/summary"; res.writeHead(hit ? 200 : 404, { Connection: "close" }); res.end(hit ? JSON.stringify(summary) : ""); });
+  await new Promise(done => server.listen(0, "127.0.0.1", done));
+  const checked = async published => {
+    const child = spawn(process.execPath, [new URL("./check-live.mjs", import.meta.url).pathname, `http://127.0.0.1:${server.address().port}`],
+      { env: { ...process.env, OTB_EXPECTED_DATASET_ID: "dataset-same", OTB_EXPECTED_PUBLISHED_AT: published } });
+    let output = ""; for (const stream of [child.stdout, child.stderr]) stream.on("data", d => { output += d; });
+    await new Promise(done => child.on("close", done));
+    return output;
+  };
+  try {
+    assert.match(await checked("2026-12-02T00:00:00.000Z"), /live published_at 2026-12-01T00:00:00\.000Z != deployed 2026-12-02T00:00:00\.000Z/);
+    assert.doesNotMatch(await checked(summary.published_at), /live published_at/);
+  } finally { server.close(); }
+  assert.match(readFileSync(new URL("./publish.mjs", import.meta.url), "utf8"), /OTB_EXPECTED_PUBLISHED_AT: publication\.published_at/);
+});
+test("the contract documents every error the worker answers with", () => {
+  const spec = openapi(), operation = path => spec.paths[path].get;
+  for (const status of [400, 404, 409, 410, 413, 500]) assert.ok(spec.components.schemas.Error.properties.status.enum.includes(status), String(status));
+  assert.equal(operation("/api/v1/history").parameters.find(p => p.name === "family").required, true);
+  assert.ok(operation("/api/v1/history").responses["409"]);
+  for (const path of ["/api/v1/runs/{id}/measurements", "/api/v1/runs/{id}/raw.json", "/api/v1/benchmarks/{id}", "/api/v1/fields/{id}", "/api/v1/fields/{id}/rankings"]) assert.ok(operation(path).responses["410"], path);
+  assert.ok(operation("/api/v1/runs/{id}/measurements").responses["413"]);
+  assert.ok(!operation("/api/v1/summary").responses["410"]);
+});
+
+test("a run's measurements and the evidence behind a review match the contract that documents them", async () => {
+  const { default: Ajv } = await import("ajv/dist/2020.js");
+  const spec = openapi(), ajv = new Ajv({ strict: false, allErrors: true }).addSchema({ $id: "otb", components: spec.components });
+  const matches = (path, value, label) => {
+    const check = ajv.compile({ $ref: "otb" + spec.paths[path].get.responses["200"].content["application/json"].schema.$ref });
+    assert.ok(check(value), `${label}: ${JSON.stringify(check.errors)?.slice(0, 1200)}`);
+  };
+  const id = `run-a-${"1".repeat(64)}`;
+  const env = inMemory({ "/_publication/history/catalog.json": { catalog_id: "catalog-x", runs: [{ id }] }, [`/_publication/history/runs/${id}.json`]: { definitions: {}, measurements: [] } });
+  matches("/api/v1/runs/{id}/measurements", await (await ask(env, `/api/v1/runs/${id}/measurements`)).json(), "run measurements");
+  // The build serves these files as they are.
+  const evidence = name => JSON.parse(readFileSync(new URL(`../results/${name}`, import.meta.url), "utf8"));
+  const files = Object.values(evidence("run-reviews.json")).map(review => `diagnostics/${review.evidence_file}`);
+  for (const file of [...files, "diagnostics/refresh-configuration/one-api-dashboard-probe-2026-11-08.json"]) matches("/api/v1/reviews/{name}.json", evidence(file), file);
+});
 
 const artifact = process.env.OTB_TEST_ARTIFACT;
 test("published HTTP interface works without JavaScript", { skip: !artifact }, async () => {
@@ -87,7 +206,7 @@ test("published HTTP interface works without JavaScript", { skip: !artifact }, a
   for (const [path, type] of [["/llms.txt","text/plain"],["/sitemap.xml","application/xml"],["/gateways/performance.md","text/markdown"],["/gateways/data.csv","text/csv"],["/openapi.json","application/json"]]) {
     const r = await call(path); assert.equal(r.status, 200); assert.ok(r.headers.get("Content-Type").includes(type));
   }
-  for (const path of ["/does-not-exist", "/api/v1/gateways/does-not-exist", "/_publication/records.json", "/%5fpublication/template.html"]) assert.equal((await call(path)).status, 404, path);
+  for (const path of ["/does-not-exist", "/api/v1/gateways/does-not-exist", "/_publication/records.json", "/%5fpublication/template.html", "/x/..%2f_publication/records.json", "/x/..%2f_publication/withdrawn-runs.json", "/..%2f_publication/template.html", "/x%2f..%2f_publication/records.json", "/%255fpublication/records.json", "//_publication/records.json", "/_pub%0alication/records.json"]) assert.equal((await call(path)).status, 404, path);
   for (const query of ["limit=0", "offset=-1", "gateway=", "ingress=imaginary", "limit=1&limit=2", "garbage=x"]) assert.equal((await call("/api/v1/measurements?" + query)).status, 400, query);
   const r = await call(`/api/v1/measurements?gateway=${first}&limit=1`);
   assert.equal(r.headers.get("Access-Control-Allow-Origin"), "*");
@@ -137,6 +256,10 @@ test("agent contract: bounded retrieval, schemas, freshness and provenance", { s
   const pub = await (await call("/api/v1/benchmarks/latest")).json(); validate("LatestCollection", pub);
   const first = pub.gateways[0].id, second = pub.gateways[1].id;
   for (const [path, schema] of [["/api/v1", "Discovery"], ["/api/v1/gateways", "Catalog"], [`/api/v1/gateways/${first}`, "GatewayEvidence"], ["/api/v1/methodology", "Methodology"], ["/api/v1/schema", "SchemaIndex"], ["/api/v1/measurements?limit=2", "MeasurementPage"], ["/api/v1/measurements?limit=2&compact=1", "MeasurementPage"], ["/api/v1/definitions", "Definitions"], ["/api/v1/runs?limit=2", "RunPage"], [`/api/v1/benchmarks/${pub.dataset_id}`, "BenchmarkResource"], [`/api/v1/benchmarks/${(pub.measurements.find(m => m.run_id)?.run_id || (await (await call("/api/v1/runs?limit=1")).json()).runs[0].id)}`, "BenchmarkResource"]]) validate(schema, await (await call(path)).json());
+  const [run] = (await (await call("/api/v1/runs?limit=1")).json()).runs;
+  validate("MeasurementPage", await (await call(`/api/v1/runs/${run.id}/measurements?limit=1`)).json());
+  const reviews = await (await call("/api/v1/run-reviews.json")).json(); validate("RunReviews", reviews);
+  for (const review of Object.values(reviews)) validate("ReviewEvidence", await (await call(new URL(review.evidence).pathname)).json());
   const body = await (await call("/api/v1/summary")).text();
   assert.ok(Buffer.byteLength(body) < 64 * 1024, "summary fits a small retrieval context");
   const summary = JSON.parse(body); validate("Summary", summary);
@@ -182,11 +305,11 @@ test("agent contract: bounded retrieval, schemas, freshness and provenance", { s
 
 test("OpenAPI generates a usable typed client with nullable metrics", async () => {
   const { default: openapiTS, astToString } = await import("openapi-typescript");
-  const { openapi } = await import("./api-contract.mjs");
   const { mkdtempSync, writeFileSync, rmSync, mkdirSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { execFileSync } = await import("node:child_process");
-  const base = process.env.OTB_BUILD_ROOT || (process.platform === "darwin" ? "/Users/matthew/Developer/tmp" : process.env.TMPDIR || "/tmp");
+  const base = process.env.OTB_BUILD_ROOT || tmpdir();
   mkdirSync(base, { recursive: true });
   const dir = mkdtempSync(join(base, "otb-typed-client-"));
   try {
@@ -225,6 +348,15 @@ test("byte-aware pagination preserves every record and UTF-8 boundaries", async 
   } while (seen.length < 100);
   assert.deepEqual(seen, rows.map(r => r.id));
   assert.equal(measurementPage([{ huge: "x".repeat(3000) }], { datasetId: "x", offset: 0, limit: 1, url }, 2400), null);
+  // A compact page is budgeted as it is sent: a definition shared by every record is paid for once.
+  const shared = Array.from({ length: 6 }, (_, i) => ({ id: i, test: { definitions: { k: "d".repeat(700) } }, metrics: { m: { value: i, definition: "d".repeat(700) } } }));
+  const compact = measurementPage(shared, { datasetId: "dataset-test", offset: 0, limit: 6, url, compact: true }, 2400);
+  assert.equal(compact.returned, 6);
+  assert.ok(Buffer.byteLength(JSON.stringify(compact) + "\n") <= 2400);
+  const distinct = shared.map((r, i) => ({ ...r, metrics: { m: { value: i, definition: String(i).repeat(700) } } }));
+  const partial = measurementPage(distinct, { datasetId: "dataset-test", offset: 0, limit: 6, url, compact: true }, 2400);
+  assert.ok(partial.returned > 0 && partial.returned < 6);
+  assert.ok(Buffer.byteLength(JSON.stringify(partial) + "\n") <= 2400);
 });
 
 test("thin HTML, semantic guide, compact exports and run discovery", { skip: !artifact }, async () => {
@@ -411,4 +543,19 @@ test("archived gateways page publishes policy, final runs, engine SHA, and reaso
   assert.match(md, /Helicone/);
   assert.match(md, /One-API/);
   assert.match(md, /TensorZero/);
+});
+test("the screenshot tool knows every tab of the site and what to wait for on each", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const modules = mkdtempSync(`${tmpdir()}/otb-shots-`);
+  try {
+    // A stand-in browser: reaching it means the tool accepted its own list of tabs.
+    mkdirSync(`${modules}/playwright`);
+    writeFileSync(`${modules}/playwright/index.js`, 'exports.chromium = { launch() { throw new Error("browser reached"); } };');
+    const tool = new URL("./screenshot-matrix.mjs", import.meta.url).pathname;
+    assert.match(spawnSync(process.execPath, [tool], { encoding: "utf8", env: { ...process.env, NODE_PATH: modules, OUT_DIR: `${modules}/out` } }).stderr, /browser reached/);
+    const source = readFileSync(tool, "utf8"), tabs = name => JSON.parse(source.match(new RegExp(`^const ${name} = (?:new Set\\()?(\\[[^\\]]*\\])`, "m"))[1]);
+    for (const view of tabs("VIEWS").filter(v => !tabs("TABLE_VIEWS").includes(v))) assert.ok(source.includes(`#view-${view}:not(.hidden)`), view);
+  } finally { rmSync(modules, { recursive: true, force: true }); }
 });

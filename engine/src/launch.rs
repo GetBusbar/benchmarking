@@ -571,18 +571,58 @@ fn signal_tree(signal: &str, pids: &[u32]) {
 }
 
 /// Collects a native gateway's `Child`, if there is one, so the OS releases its process table entry
-/// instead of leaving a zombie behind. `blocking`: `stop()` calls this only once the process is
-/// already confirmed dead (or the kill budget gave up), so a `wait` there reaps instantly rather than
-/// hanging; `spawn()`'s own backstop cleanup uses `try_wait` instead, since a stale child there might
-/// genuinely still be alive and must never block a fresh spawn.
-fn reap_native_child(slot: &mut Option<std::process::Child>, blocking: bool) {
+/// instead of leaving a zombie behind. `must_be_gone`: the caller has just stopped it, so a child that
+/// is somehow still running is killed before it is waited on. Without it (`spawn()`'s backstop) a child
+/// still running is left alone.
+fn reap_native_child(slot: &mut Option<std::process::Child>, must_be_gone: bool) {
     if let Some(mut child) = slot.take() {
-        if blocking {
+        // The stop judges by command line and port, and a child showing neither passes for stopped;
+        // a bare `wait` on it would never return.
+        if matches!(child.try_wait(), Ok(None)) && must_be_gone {
+            kill_descendants(child.id());
+            let _ = child.kill();
             let _ = child.wait();
-        } else {
-            let _ = child.try_wait();
         }
     }
+}
+
+/// The process a native `Invocation` describes. REMOVED BEFORE ADDED: on `Command` the last call for a
+/// name wins, and a name both unset and set (an inherited value replaced, or a thread count the
+/// harness pins) must end up set.
+fn native_command(inv: &Invocation) -> Command {
+    let mut cmd = Command::new(&inv.program);
+    cmd.args(&inv.args);
+    for name in &inv.env_unset {
+        cmd.env_remove(name);
+    }
+    cmd.envs(inv.env.iter().cloned());
+    cmd
+}
+
+/// The last lines a container printed. The tail only: a whole log would bury the reason it is being
+/// read for. Sixty lines rather than twenty because a gateway that boots, prints a banner and a page
+/// of startup warnings, and only then fails, pushed the actual error out of a shorter window: one
+/// entrant's capture was twenty lines of nginx warnings and no error at all.
+fn container_log_tail(name: &str) -> Option<String> {
+    let out = Command::new("docker")
+        .args(["logs", "--tail", "60", name])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    logged_text(&out)
+}
+
+/// What a `docker logs` call returned, both streams, because a container that died at startup usually
+/// says why on stderr. `None` when the call itself failed: its stderr is then docker's complaint that
+/// there is no such container, which must not replace what an earlier attempt really said.
+fn logged_text(out: &std::process::Output) -> Option<String> {
+    if !out.status.success() {
+        return None;
+    }
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    let text = text.trim().to_string();
+    (!text.is_empty()).then_some(text)
 }
 
 /// The real syscall layer: shells out via `std::process` exactly as the docker/taskset invocations
@@ -592,11 +632,11 @@ fn reap_native_child(slot: &mut Option<std::process::Child>, blocking: bool) {
 /// `native_child` holds the `Child` handle for a native (non-docker) spawn. A docker launch has
 /// nothing to hold here (`docker run -d` is already waited on synchronously in `spawn`, and `stop`
 /// goes through `docker rm -f`); a native gateway IS the child, spawned once and left running for the
-/// whole measurement, and only THIS PROCESS (its real parent) can ever reap it. `stop`'s `pkill -f`
-/// kills it, but a `pkill` from another process cannot collect the exit status: the kernel leaves a
-/// zombie entry until the actual parent calls `wait`. Discarding the `Child` instead of holding it
-/// would leave `stop()`'s `pkill` killing the process without ever reaping it, an unbounded number of
-/// zombies over an eight-hour run with retries on every flaky boot.
+/// whole measurement, and only THIS PROCESS (its real parent) can ever reap it. `stop` signals the
+/// pids it matched, and a signal does not collect the exit status: the kernel leaves a zombie entry
+/// until the actual parent calls `wait`. Discarding the `Child` instead of holding it would leave
+/// `stop()` killing the process without ever reaping it, an unbounded number of zombies over an
+/// eight-hour run with retries on every flaky boot.
 #[derive(Default)]
 pub struct RealLauncher {
     native_child: Option<std::process::Child>,
@@ -606,9 +646,8 @@ impl RealLauncher {
     /// Collect whatever native child this launcher already holds. Exists for `restart_to_rest`,
     /// which stops and restarts a gateway through the SAME `RealLauncher` for every cell rather than
     /// a fresh one per call, so the `Child` a previous restart spawned is still here to be waited on
-    /// before the next one replaces it. Callers must confirm the process is actually gone first (a
-    /// `supervise::stop_and_wait` that returned `Ok`) - as `stop()` does above - so the blocking
-    /// `wait()` here always reaps instantly rather than risking a hang on a live process.
+    /// before the next one replaces it. Callers stop the gateway first (`supervise::stop_and_wait`); a
+    /// child that stop did not see is killed here, never waited on alive.
     pub(crate) fn reap_previous_native_child(&mut self) {
         reap_native_child(&mut self.native_child, true);
     }
@@ -664,18 +703,11 @@ impl Launcher for RealLauncher {
             }
             return Ok(());
         }
-        let mut cmd = Command::new(&inv.program);
-        cmd.args(&inv.args).envs(inv.env.iter().cloned());
-        // REMOVED BEFORE ADDED, and before the process exists: an inherited variable the target
-        // rejects has to be gone, not overwritten.
-        for name in &inv.env_unset {
-            cmd.env_remove(name);
-        }
         // Reap whatever this launcher's own last native attempt left behind before replacing it. In
         // the normal retry loop `stop()` already did this, so this is normally a no-op; it exists as
         // a backstop for any caller that spawns again without an intervening `stop()`.
         reap_native_child(&mut self.native_child, false);
-        let child = cmd
+        let child = native_command(&inv)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -702,8 +734,6 @@ impl Launcher for RealLauncher {
                 spec.runtime.identity()
             );
         }
-        // `stop_and_wait` above already confirmed the process is no longer alive (or gave up trying),
-        // so a blocking `wait` here reaps a zombie rather than hanging on a live one.
         reap_native_child(&mut self.native_child, true);
     }
 
@@ -711,24 +741,11 @@ impl Launcher for RealLauncher {
         supervise::port_state(spec.port)
     }
 
-    /// Read back what the container printed. The tail only: a whole log would bury the reason it is
-    /// being read for. Sixty lines rather than twenty because a gateway that boots, prints a banner
-    /// and a page of startup warnings, and only then fails, pushed the actual error out of a shorter
-    /// window: one entrant's capture was twenty lines of nginx warnings and no error at all.
     fn diagnostics(&mut self, spec: &LaunchSpec) -> Option<String> {
         if !spec.runtime.is_docker() {
             return None;
         }
-        let out = Command::new("docker")
-            .args(["logs", "--tail", "60", &spec.runtime.identity()])
-            .stdin(Stdio::null())
-            .output()
-            .ok()?;
-        // A container that died at startup usually says why on stderr, so both streams are kept.
-        let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-        text.push_str(&String::from_utf8_lossy(&out.stderr));
-        let text = text.trim().to_string();
-        (!text.is_empty()).then_some(text)
+        container_log_tail(&spec.runtime.identity())
     }
 }
 
@@ -1147,15 +1164,7 @@ impl CompanionRunner for RealCompanionRunner {
     }
 
     fn diagnostics(&mut self, spec: &CompanionSpec) -> Option<String> {
-        let out = Command::new("docker")
-            .args(["logs", "--tail", "60", &spec.runtime.identity()])
-            .stdin(Stdio::null())
-            .output()
-            .ok()?;
-        let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-        text.push_str(&String::from_utf8_lossy(&out.stderr));
-        let text = text.trim().to_string();
-        (!text.is_empty()).then_some(text)
+        container_log_tail(&spec.runtime.identity())
     }
 
     fn stop(&mut self, spec: &CompanionSpec) -> Result<(), String> {
@@ -1164,7 +1173,7 @@ impl CompanionRunner for RealCompanionRunner {
                 .map_err(|e| e.to_string())
         } else {
             let out = Command::new("docker")
-                .args(["rm", "-f", &spec.runtime.identity()])
+                .args(supervise::remove_container_args(&spec.runtime.identity()))
                 .stdin(Stdio::null())
                 .output()
                 .map_err(|e| format!("failed to run docker rm -f: {e}"))?;
@@ -1181,8 +1190,8 @@ impl CompanionRunner for RealCompanionRunner {
 }
 
 /// Start all companions in declaration order, waiting for each companion's healthcheck before
-/// starting the next. If any validation, spawn, or healthcheck fails, every already-started
-/// companion is stopped in reverse order before returning the error.
+/// starting the next. If any spawn or healthcheck fails, that companion and every already-started
+/// one are stopped in reverse order before returning the error.
 pub fn start_companions_with<R: CompanionRunner>(
     runner: &mut R,
     specs: &[CompanionSpec],
@@ -1208,6 +1217,9 @@ pub fn start_companions_with<R: CompanionRunner>(
             }
         }
         if let Err(reason) = runner.spawn(spec) {
+            // `docker run` can create the container and then fail to start it, which leaves the
+            // name taken for every later run in this scope.
+            let _ = runner.stop(spec);
             let _ = stop_companions_with(runner, &started);
             return Err(CompanionError::SpawnFailed {
                 name: spec.name.clone(),
@@ -1296,7 +1308,8 @@ pub fn stop_companions(specs: &[CompanionSpec]) -> Vec<(String, String)> {
 
 /// RAII guard for started companion containers. Calling `stop_all()` explicitly returns any stop
 /// errors so the caller can fail the run loudly; dropping the guard without calling `stop_all()`
-/// still tears down all companions in reverse order on early returns or panics.
+/// still tears down all companions in reverse order on early returns. Not on a panic: the release
+/// profile aborts, so nothing is dropped, and `otb cleanup <run_scope>` is what removes them then.
 #[derive(Debug, Default)]
 pub struct CompanionGuard {
     specs: Vec<CompanionSpec>,
@@ -1339,20 +1352,28 @@ impl Drop for CompanionGuard {
     }
 }
 
+/// The `docker ps` filter for one run's containers. The scope is reduced exactly as the label's was
+/// (`Runtime::scoped_to_run`), so a run id with a character neither accepts still finds its own.
+fn run_label_filter(scope: &str) -> Option<String> {
+    crate::manifest::sanitize_run_scope(scope).map(|s| format!("label=otb.run={s}"))
+}
+
 /// Remove every container labelled `otb.run=<scope>`, stopping non-companion (gateway) containers
 /// first and `otb.role=companion` containers second. Used by `otb cleanup <scope>` and box-level
 /// signal traps so an abrupt SIGTERM/SIGINT never leaves orphaned gateway or companion containers.
 pub fn cleanup_run_containers(scope: &str) -> Result<Vec<String>, String> {
-    let scope = scope.trim();
-    if scope.is_empty() {
-        return Err("run scope must not be empty".to_string());
-    }
+    let filter = run_label_filter(scope).ok_or_else(|| {
+        format!(
+            "run scope {scope:?} has no character a container name accepts, so no container is \
+             labelled with it"
+        )
+    })?;
     let out = Command::new("docker")
         .args([
             "ps",
             "-a",
             "--filter",
-            &format!("label=otb.run={scope}"),
+            &filter,
             "--format",
             "{{.Names}}\t{{.Label \"otb.role\"}}",
         ])
@@ -1383,7 +1404,7 @@ pub fn cleanup_run_containers(scope: &str) -> Result<Vec<String>, String> {
     let mut errors = Vec::new();
     for name in gateways.into_iter().chain(companions) {
         match Command::new("docker")
-            .args(["rm", "-f", &name])
+            .args(supervise::remove_container_args(&name))
             .stdin(Stdio::null())
             .output()
         {
@@ -1497,6 +1518,82 @@ mod tests {
             "the zombie must be gone from the process table after reaping, ps state was {:?}",
             ps_state(pid)
         );
+    }
+
+    // THE STOP CAN MISS A LIVE CHILD: one whose command line does not match and which never bound the
+    // port reads as stopped, and a bare `wait` on it then never returned.
+    #[test]
+    fn reaping_a_child_the_stop_missed_kills_it_instead_of_waiting_forever() {
+        let child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .spawn()
+            .expect("spawn a real process");
+        let pid = child.id();
+        let mut slot = Some(child);
+        let started = Instant::now();
+        reap_native_child(&mut slot, true);
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "it waited the child out instead of ending it"
+        );
+        assert!(slot.is_none(), "the slot must be cleared once reaped");
+        assert!(ps_state(pid).is_empty(), "the child must be gone");
+    }
+
+    // ---- the environment and the log of a launch ---------------------------------------------------
+
+    // A NAME BOTH REMOVED AND SET ENDS UP SET. Removal used to run last, so an env file replacing an
+    // inherited PORT started the gateway with none, and one could strip the pinned thread counts.
+    #[test]
+    fn a_variable_both_removed_and_set_reaches_the_child_set() {
+        let mut spec = native_spec();
+        spec.kind = LaunchKind::Native {
+            binary: "/opt/gw/bin/gw-native".into(),
+            args: vec![],
+            env: vec![("PORT".into(), "8080".into())],
+            env_unset: vec!["PORT".into(), "INHERITED".into()],
+        };
+        let cmd = native_command(&build_invocation(&spec));
+        let vars: Vec<(String, Option<String>)> = cmd
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert!(
+            vars.contains(&("PORT".to_string(), Some("8080".to_string()))),
+            "{vars:?}"
+        );
+        assert!(
+            vars.contains(&("INHERITED".to_string(), None)),
+            "a name only removed stays removed: {vars:?}"
+        );
+    }
+
+    // DOCKER'S OWN COMPLAINT IS NOT THE GATEWAY'S LOG. Returned as text, "No such container" replaced
+    // the config error an earlier attempt had printed.
+    #[test]
+    fn a_failed_docker_logs_call_yields_no_diagnostics() {
+        let sh = |script: &str| {
+            Command::new("/bin/sh")
+                .args(["-c", script])
+                .output()
+                .expect("run a real shell")
+        };
+        assert_eq!(
+            logged_text(&sh("echo 'No such container: gw' >&2; exit 1")),
+            None
+        );
+        assert_eq!(
+            logged_text(&sh("echo booting; echo 'bad config' >&2")),
+            Some("booting\nbad config".to_string()),
+            "both streams of a log that was read"
+        );
+        assert_eq!(logged_text(&sh("true")), None, "an empty log says nothing");
     }
 
     // ---- commands run in the gateway's own directory -----------------------------------------------
@@ -1639,6 +1736,40 @@ mod tests {
             .args
             .windows(2)
             .any(|w| w == ["--label".to_string(), "otb.gateway=gw-bench".to_string()]));
+    }
+
+    // THE CLEANUP FILTER AND THE LABEL ARE ONE STRING. Containers are labelled with the reduced run id;
+    // filtering on the raw one matched nothing and reported success with everything still running.
+    #[test]
+    fn cleanup_filters_on_the_label_the_containers_were_given() {
+        for run_id in [
+            "20260729-101500-4242",
+            "nightly/8x6",
+            "pr#37",
+            " run-7 ",
+            "-x-",
+        ] {
+            let mut spec = docker_spec();
+            spec.runtime = spec.runtime.scoped_to_run(run_id);
+            let args = build_invocation(&spec).args;
+            let label = args
+                .iter()
+                .find(|a| a.starts_with("otb.run="))
+                .expect("a scoped container carries its run label");
+            assert_eq!(
+                run_label_filter(run_id),
+                Some(format!("label={label}")),
+                "{run_id:?}"
+            );
+        }
+        // An id that reduces to nothing labels nothing, and is refused before docker is asked.
+        for run_id in ["", "  ", "///", "--"] {
+            let err = cleanup_run_containers(run_id).expect_err("it names no run");
+            assert!(
+                err.contains("no container is labelled"),
+                "{run_id:?}: {err}"
+            );
+        }
     }
 
     #[test]
@@ -2319,6 +2450,38 @@ mod tests {
             }
         );
         assert_eq!(runner.events, vec!["spawn:db:0-3", "health:db", "stop:db"]);
+    }
+
+    // A FAILED `docker run` CAN LEAVE ITS CONTAINER BEHIND, created but never started, holding the name.
+    #[test]
+    fn a_companion_that_fails_to_spawn_is_removed_along_with_the_earlier_ones() {
+        let mut runner = FakeCompanionRunner {
+            spawn_fail_on: Some("cache".into()),
+            ..Default::default()
+        };
+        let specs = vec![
+            companion("db", "gw-db-bench", Some(5432), "0-3"),
+            companion("cache", "gw-cache-bench", Some(6379), "0-3"),
+        ];
+        let err = start_companions_with(&mut runner, &specs, |_| {})
+            .expect_err("a refused spawn must fail");
+        assert_eq!(
+            err,
+            CompanionError::SpawnFailed {
+                name: "cache".into(),
+                reason: "daemon refused".into(),
+            }
+        );
+        assert_eq!(
+            runner.events,
+            vec![
+                "spawn:db:0-3",
+                "health:db",
+                "spawn:cache:0-3",
+                "stop:cache",
+                "stop:db"
+            ]
+        );
     }
 
     #[test]

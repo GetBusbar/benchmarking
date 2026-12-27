@@ -105,6 +105,9 @@ def main():
     if not command:p.error('Supply a publication command after --')
     source=args.source.resolve();publication=args.publication.resolve()
     batches=[(source,args.measured_files)]+[(extra.resolve(),[listing]) for extra,listing in args.additional_source]
+    # Under --watch a run may not have written its list yet; one shot has nothing to wait for.
+    missing=[str(listing) for _,listings in batches for listing in listings if not listing.exists()]
+    if missing and not args.watch:p.error('Completion list not found: '+', '.join(missing))
     args.state.parent.mkdir(parents=True,exist_ok=True)
     done=set(json.loads(args.state.read_text())) if args.state.exists() else set()
     while True:

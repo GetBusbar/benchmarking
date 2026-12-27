@@ -4,10 +4,6 @@ Status: built as an OPTION (`run-field.py --placement per-cell`); the default fi
 per gateway. Not yet validated by the A/B run below, so a per-cell field is not mixed with
 per-gateway fields in one comparison.
 
-**Not covered yet:** `lib/per_cell.py` and `lib/merge_cells.py` still expand and require the 36
-provider pairs, so a per-cell field leaves out the AG-UI and UI Message Stream rows. The default
-per-gateway field walks all 48.
-
 ## Why
 
 A gateway box walks its cells in sequence, so every cell after the first inherits whatever the
@@ -36,10 +32,10 @@ stay about the same; elapsed time drops.
 ## Design
 
 1. Units. The orchestrator expands each gateway's manifest into units:
-   - one unit per supported cell (`matrix` = 1), with `OTB_CELLS=<ingress>><egress>`;
-   - one unit per gateway for all unsupported/untestable cells together (they are only probed, so they
-     cost seconds).
-2. Scheduling. `run-field.py --per-cell` packs units onto at most `quota_vcpus / 16` concurrent boxes
+   - one unit per probed cell (declared `1` in `definition.json` or `inbound.json`, or undeclared), with
+     `OTB_CELLS=<ingress>><egress>`;
+   - unsupported and untestable cells are never probed, so they ride on the gateway's first unit.
+2. Scheduling. `run-field.py --placement per-cell` packs units onto at most `quota_vcpus / 16` concurrent boxes
    (16 for ap-south-1 today), longest-expected cells first (expected time from the previous field's
    per-cell timings). Raising the regional vCPU quota is what turns this into a speed-up.
 3. Box job. Unchanged `bench_gateway`, except it passes `OTB_CELLS` and names its snapshot
@@ -48,7 +44,8 @@ stay about the same; elapsed time drops.
    addition: when every snapshot of a gateway in the active field is scoped and together they cover
    its whole grid, assemble them into the base instead of requiring one full run. The assembled row
    keeps each cell's own run stamp (`__run`), so provenance stays per cell.
-5. Failure. A failed unit fails the field (fail-fast, as now). A rerun repeats only the failed units.
+5. Failure. A failed unit fails the field (fail-fast, as now). A `--qualify-retries` attempt in another
+   region keeps every batch already measured and buys only the rest; a new invocation starts over.
 
 ## Validation before adoption
 
@@ -58,9 +55,9 @@ explained by the removed carry-over.
 
 ## Cost
 
-About (supported cells x per-cell time) + (boxes x ~10 min boot, image pull, qualification). For 192
-supported cells that is roughly 30 extra box-hours of overhead (~$15 at $0.48/hour), traded for a
-field that finishes in under an hour once the quota allows ~190 boxes at once.
+About (supported cells x per-cell time) + (boxes x ~10 min boot, image pull, qualification). For the
+208 cells declared `1` today that is roughly 35 extra box-hours of overhead (~$17 at $0.48/hour), traded
+for a field that finishes in under an hour once the quota allows ~210 boxes at once.
 
 ## As built
 
@@ -78,19 +75,31 @@ python3 run-field.py --placement per-cell --state-dir <dir> --rig-dir <rig> busb
 - Units (`lib/per_cell.py`): one per probed cell. Declared-`0` and `untestable` cells are never probed
   by the engine, so they ride on the gateway's first box (`OTB_CELLS` lists them beside its measured
   cell) and come back as the engine itself wrote them.
-- Batches: concurrent boxes = (Service Quotas L-1216C47A - running on-demand vCPUs - margin) / 16,
+- Batches: concurrent boxes = (Service Quotas L-1216C47A - running on-demand Standard-family vCPUs - margin) / 16,
   re-read before every batch. Gateways are packed first-fit-decreasing, a gateway larger than a batch
   is cut into batch-sized chunks. A batch is one `run-on-ec2.sh` invocation (arguments
   `<gw>@<cells>`); its first failed box job aborts it, and a failed batch aborts the field.
+- A kept box is not such a failure. When ssh to a box is lost, or its finished snapshot cannot be pulled, the
+  box is left running, because it may hold the only copy; it ends itself. Its batch goes on, and exits 77
+  when kept boxes are its only failures. The `KEPT RUNNING` lines name each one and the `harvest` command.
 - Each box still qualifies against the instrument-matched calibration; `box.json` beside its snapshot
   records instance id, region, attempt and cells. Pieces land in `results/cells/<run>/<gw>/<cell>/`
   (or `results/candidates/...`), never `results/snapshots/`; `harvest` honours the box's `cell` tag.
-- `--qualify-band-pct X` additionally fails a box whose recorded drift is below -X% (`lib/box_band.py`).
+- A gateway joins `results/box-qualify/measured-files-<run>.txt` and history as soon as it is merged, so a
+  later abort keeps it. Each attempt has its own list.
+- Every box fetches one commit, resolved once per run (`BENCH_COMMIT` overrides it). Each batch has its own
+  key pair, `gateway-bench-<run>-b<n>`; to `harvest` its boxes by hand set `BENCH_KEY_NAME` to that and
+  `BENCH_STATE_DIR` to `<state-dir>/<region>`.
+- `--cells` is for candidate checks and is refused without `--candidate-image`, because the merge into
+  `results/snapshots/` requires the full grid. To re-measure one published cell use `OTB_CELLS` with
+  `run-on-ec2.sh`.
+- `--qualify-band-pct X` additionally fails a box whose recorded drift is below -X% or above a fixed
+  +30% (`lib/box_band.py`). X is at most 8, the floor `site/publish-results.py` applies.
   The engine's own 20% band is part of the instrument and is unchanged.
 
 ### Merge (`lib/merge_cells.py`)
 
-One snapshot per gateway in `results/snapshots/`, a full 36-cell grid, so the site reads it as a full
+One snapshot per gateway in `results/snapshots/`, a full 48-cell (8x6) grid, so the site reads it as a full
 run (the base), with no site change.
 
 | Field | Rule |

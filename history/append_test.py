@@ -86,8 +86,9 @@ def snapshot(gw="bifrost", measured_at="2026-07-27T04:01:53Z"):
         "arch": "arm64",
         "matrix": {
             "gateway": gw, "measured_at": measured_at, "matrix_version": 1, "served": True,
-            "cells": {"openai": {"served": True}, "broken": None},
-            "upstreams": {"openai": {"served": True, "cells": {"openai": CELL}}},
+            "cells": {},
+            "upstreams": {"openai": {"served": True, "cells": {"openai": CELL, "cohere": {"served": False},
+                                                               "broken": None}}},
         },
     }
 
@@ -109,6 +110,15 @@ check("...and its memory, with a null kept as a null (never a 0)",
       f"row={row!r}")
 check("...and the matrix-level fields that live under snapshot['matrix']",
       (row.get("matrix_version"), row.get("served")) == (1, True), f"row={row!r}")
+
+check("the row carries every cell's served verdict, keyed ingress>egress",
+      row.get("cells") == {"openai>openai": True, "cohere>openai": False, "broken>openai": None}, f"row={row!r}")
+v1 = snapshot()
+del v1["matrix"]["upstreams"]
+v1["matrix"]["cells"] = {"openai": {"served": True}, "broken": None}
+proc, rows = run_append({"result_bifrost_2026-07-27T04-01-53Z.json": v1})
+check("a v1 result keeps its ingress-only keys",
+      json.loads(rows["bifrost"][0]).get("cells") == {"openai": True, "broken": None}, f"rows={rows!r}")
 
 # A row that cannot be recorded is a LOST row in an append-only history: it must fail the run.
 unnamed = snapshot()

@@ -208,8 +208,11 @@ fn unique_dir(name: &str) -> PathBuf {
 }
 
 /// The smallest manifest `otb run` will accept, written as the real thing: this is also a check that
-/// the on-disk manifest shape the binary parses has not drifted from what the engine expects.
+/// the on-disk manifest shape the binary parses has not drifted from what the engine expects. It
+/// renders one config file, so the config a run publishes has something to carry.
 fn write_manifest(dir: &Path) -> PathBuf {
+    std::fs::write(dir.join("gateway.toml.tmpl"), "listen = {GW_PORT}\n")
+        .expect("write the config template");
     let path = dir.join("definition.json");
     let body = r#"{
       "name": "e2e",
@@ -224,6 +227,7 @@ fn write_manifest(dir: &Path) -> PathBuf {
       "headers": [],
       "runtime": { "kind": "native", "proc_match": "e2e-fixture" },
       "egress": ["openai"],
+      "config_files": [{ "template": "gateway.toml.tmpl", "output": "gateway.toml" }],
       "config": []
     }"#;
     std::fs::write(&path, body).expect("write the manifest");
@@ -232,6 +236,17 @@ fn write_manifest(dir: &Path) -> PathBuf {
 
 /// Drive the real binary over a narrow grid and return the parsed snapshot.
 fn run_engine(results: &Path, manifest: &Path, addr: SocketAddr) -> serde_json::Value {
+    run_engine_over(results, manifest, addr, "openai", "openai>openai")
+}
+
+/// The same, over the dialects and cells given.
+fn run_engine_over(
+    results: &Path,
+    manifest: &Path,
+    addr: SocketAddr,
+    dialects: &str,
+    cells: &str,
+) -> serde_json::Value {
     let output = Command::new(otb())
         .args([
             "run",
@@ -243,9 +258,10 @@ fn run_engine(results: &Path, manifest: &Path, addr: SocketAddr) -> serde_json::
         // The gateway's address normally comes from its declared port. The fixture binds an
         // ephemeral one, so it is overridden here - which is what the override exists for.
         .env("OTB_GATEWAY_ADDR", addr.to_string())
-        // Keep the run small enough to be a test: one dialect, and a search range of a couple of
-        // rungs. Without these the default is 36 cells x a peak search over [4, 512].
-        .env("OTB_DIALECTS", "openai")
+        // Keep the run small enough to be a test: a cell or two, and a search range of a couple of
+        // rungs. Without these the default is the whole grid x a sweep over the host's full range.
+        .env("OTB_DIALECTS", dialects)
+        .env("OTB_CELLS", cells)
         .env("OTB_MIN_CONC", "1")
         .env("OTB_MAX_CONC", "2")
         .env("BENCH_ARCH", "e2e")
@@ -305,8 +321,7 @@ fn a_real_run_writes_a_snapshot_with_the_cell_it_measured() {
 /// THE REACHABILITY GATE.
 ///
 /// Each assertion below names one module and the artifact field that proves the engine actually
-/// called it during a real run. The four currently marked MISSING are the orphaned modules; as each
-/// is wired in, move its line into the required block and this test starts holding it there.
+/// called it during a real run.
 ///
 /// The point is that a module falling out of the call graph becomes a RED TEST rather than a silent
 /// hole that 258 passing unit tests cannot see.
@@ -592,15 +607,6 @@ fn every_module_the_artifact_needs_is_reachable_from_a_real_run() {
         );
     }
 
-    // --- NOT YET WIRED: these are the holes this test exists to make visible ----------------------
-    //
-    // Each of these modules is complete and unit-tested and has ZERO callers. The assertions are
-    // written as the artifact field they must fill, and are checked negatively FOR NOW so that this
-    // test tells the truth about the engine as it stands today rather than pretending.
-    //
-    // When you wire a module, flip its assertion to the positive form on the right and delete it
-    // from this block. If you wire it and forget, the negative assertion fails and tells you.
-
     // --- rss.rs: WIRED -----------------------------------------------------------------------------
     //
     // site/gen-data.mjs takes memory SOLELY from this per-cell window - "No fallback, and NO
@@ -625,26 +631,28 @@ fn every_module_the_artifact_needs_is_reachable_from_a_real_run() {
         );
     }
 
-    // record.rs config artifact: suite::flush builds the snapshot with ..Default::default(), so the
-    // config every gw_config() exists to publish never lands. record.rs calls this "the whole point
-    // (kills the class of bug where a chart is read against a config that was since overwritten)".
-    assert!(
-        snap["config"]["files"]
-            .as_object()
-            .is_none_or(|m| m.is_empty()),
-        "the published config is now populated: assert it is non-empty instead"
+    // --- the config artifact: WIRED ----------------------------------------------------------------
+    //
+    // The config the gateway ran from travels in the same artifact as the numbers, as RENDERED: the
+    // declared port, not the template's placeholder.
+    assert_eq!(
+        snap["config"]["files"],
+        serde_json::json!({ "gateway.toml": "listen = 1\n" }),
+        "the rendered config must be published beside the numbers it produced"
     );
 
-    // The build string names the ENGINE's version, not the gateway's. gw_version() exists in all 13
-    // manifests to fill this, and nothing calls it: the board's reproducibility claim currently
-    // identifies the wrong artifact.
+    // --- the build string: WIRED, on both levels ---------------------------------------------------
+    //
+    // This manifest declares no launch, so the harness did not start what it measured and cannot name
+    // its build. The engine's own version is the documented fallback for exactly that case.
     assert!(
         snap["build"]
             .as_str()
-            .is_some_and(|b| b.starts_with("otb-engine")),
-        "build still names the engine rather than the gateway under test: {:?}",
+            .is_some_and(|b| b.starts_with("otb-engine ")),
+        "a gateway the harness did not launch has no build to name: {:?}",
         snap["build"]
     );
+    assert_eq!(snap["matrix"]["build"], snap["build"]);
 
     stop.store(true, Ordering::Relaxed);
     let _ = std::fs::remove_dir_all(&results);
@@ -780,28 +788,41 @@ fn a_manifest_that_fails_the_config_standard_is_refused_before_anything_is_measu
     let _ = std::fs::remove_dir_all(&results);
 }
 
-/// The upstream flags are asserted, not measured. `suite.rs` hardcodes `configurable: true,
-/// served: true` on every egress row, and `record.rs` names defaulting-to-true as claiming a
-/// capability by omission. Held here so that wiring the launcher's typed failure into the record
-/// has a test waiting for it.
+/// An upstream row's flags are OBSERVED: `served` is whether any cell of the column was served, and
+/// `configurable` is what the manifest declares. A column that served nothing says so.
 #[test]
-fn the_upstream_row_currently_asserts_health_it_never_measured() {
+fn an_upstream_row_is_served_only_when_one_of_its_cells_was() {
     let stop = Arc::new(AtomicBool::new(false));
     let addr = serve(Arc::clone(&stop));
     let results = unique_dir("upstream");
     let manifest = write_manifest(&results);
 
-    let snap = run_engine(&results, &manifest, addr);
-    let up = &snap["matrix"]["upstreams"]["openai"];
+    // The fixture takes the openai dialect's bearer credential and refuses everything else, so the
+    // anthropic cell is walked and not served. The manifest does not declare that upstream either.
+    let snap = run_engine_over(
+        &results,
+        &manifest,
+        addr,
+        "openai,anthropic",
+        "openai>openai,anthropic>anthropic",
+    );
+    let up = |egress: &str| snap["matrix"]["upstreams"][egress].clone();
 
-    // True here only because the fixture really did serve. The defect is that it would be true
-    // regardless: nothing sets it from an observation.
-    assert_eq!(up["served"], true);
-    assert_eq!(up["configurable"], true);
+    let served = up("openai");
+    assert_eq!(served["cells"]["openai"]["served"], true, "{served:#}");
+    assert_eq!(served["served"], true, "{served:#}");
+    assert_eq!(served["configurable"], true, "{served:#}");
     assert!(
-        up["serve_error"].as_str().is_none_or(|s| s.is_empty()),
+        served["serve_error"].as_str().is_none_or(|s| s.is_empty()),
         "a healthy row carries no serve_error"
     );
+
+    let refused = up("anthropic");
+    let cell = &refused["cells"]["anthropic"];
+    assert!(!cell.is_null(), "the cell was walked: {refused:#}");
+    assert_ne!(cell["served"], true, "{refused:#}");
+    assert_eq!(refused["served"], false, "{refused:#}");
+    assert_eq!(refused["configurable"], false, "{refused:#}");
 
     stop.store(true, Ordering::Relaxed);
     let _ = std::fs::remove_dir_all(&results);

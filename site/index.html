@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>On the Bench · AI tool benchmarks</title>
-<meta name="description" content="On the Bench: reproducible AI tool benchmarks. Current category: self-hostable AI gateways, measured on the same box, same mock, same load, same CPU pin.">
+<meta name="description" content="On the Bench: reproducible AI tool benchmarks. Current category: self-hostable AI gateways, measured on the same machine type, same mock, same load, same CPU pin.">
 <link rel="canonical" href="https://onthebench.ai/">
 <meta property="og:title" content="On the Bench: AI tool benchmarks">
-<meta property="og:description" content="Reproducible benchmarks for self-hostable AI gateways: same box, same mock upstream, same load, same CPU pin for every gateway; every number regenerates from committed JSON.">
+<meta property="og:description" content="Reproducible benchmarks for self-hostable AI gateways: same machine type, same mock upstream, same load, same CPU pin for every gateway; every number regenerates from committed JSON.">
 <meta property="og:url" content="https://onthebench.ai/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="On the Bench">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="On the Bench: AI tool benchmarks">
-<meta name="twitter:description" content="Reproducible benchmarks for self-hostable AI gateways: same box, same mock, same load, same CPU pin; every number regenerates from committed JSON.">
+<meta name="twitter:description" content="Reproducible benchmarks for self-hostable AI gateways: same machine type, same mock, same load, same CPU pin; every number regenerates from committed JSON.">
 <!-- Root-absolute asset URLs: the SPA fallback serves this shell for deep paths
      like /gateways/matrix, where relative hrefs would resolve under the route. -->
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -88,7 +88,7 @@
       <h2 class="hero-word">Reproducible, honest benchmarks for the AI tooling you actually run.</h2>
     </div>
     <div class="home-pitch">
-      <p>Every entrant is measured the same way, on neutral hardware: same box, same mock upstream, same load, same CPU pin.</p>
+      <p>Every entrant is measured the same way, on neutral hardware: same machine type, same mock upstream, same load, same CPU pin.</p>
       <p>Every number regenerates from committed JSON. Fully open source, re-runnable by anyone.</p>
     </div>
     <p class="home-neutrality">Built and operated by the Busbar team, who are also one of the entrants. Same harness for everyone. A failure is our bug until proven the gateway's.</p>
@@ -204,7 +204,7 @@
     <h2>Protocol support matrix (8x6)</h2>
     <ul class="matrix-legend" aria-label="cell legend">
       <li><span class="lg lg-pass"></span>pass</li>
-      <li><span class="lg lg-none"></span>not configured (no result: not configured, not declared, or untestable)</li>
+      <li><span class="lg lg-none"></span>no result (not configured, not declared, not measured, untestable, or not verified)</li>
       <li><span class="lg lg-failed"></span>fail</li>
     </ul>
     <p class="matrix-legend-note muted">Hover or open a cell for the engine’s exact verdict and evidence. A passing probe does not establish complete semantic equivalence.</p>
@@ -223,7 +223,7 @@
       <p>The short version: one gateway per machine so nobody inherits anyone else's mess. Fixed cores so the load generator can never steal from the thing being measured. A local fake provider so we are timing the gateway and not the internet. Default configuration, because a benchmark of how well we tuned every product on the board is not a benchmark of the products. And when we are not sure a number is real, we do not print it.</p>
 
       <h3>One gateway, one machine</h3>
-      <p>Each gateway is measured alone. It gets a fresh AWS <code>m7g.4xlarge</code>, sixteen real Graviton3 cores and 64&nbsp;GB of memory on Ubuntu 24.04, launched for that gateway and terminated when its run finishes. Nothing another gateway built, pulled, cached or left behind in page cache is ever on the box. The field can also be run on an Intel instance of the same size, and every result records which architecture produced it, because a number from one architecture is not a number from the other.</p>
+      <p>Each gateway is measured alone. It gets a fresh AWS <code>m7g.4xlarge</code>, sixteen real Graviton3 cores and 64&nbsp;GB of memory on Ubuntu 24.04, launched for that gateway and terminated when its run finishes. A run can also split one gateway's protocol combinations over several identical fresh machines, each of them used for that gateway only. Nothing another gateway built, pulled, cached or left behind in page cache is ever on the box. The field can also be run on an Intel instance of the same size, and every result records which architecture produced it, because a number from one architecture is not a number from the other.</p>
       <p>Running the field on one shared machine would be cheaper and faster. It would also be worthless. A field of gateways taking turns on the same host shares a page cache, a disk, a network interface and a thermal budget, and the gateway that happened to run third would carry the residue of the two before it. A dedicated box per gateway is the cost of the comparison meaning anything.</p>
 
       <h3>Three groups of cores, which is the whole basis of the comparison</h3>
@@ -247,7 +247,7 @@
       <p>The same configuration serves the whole run. It is not quietly retuned between one part of the matrix and another. Every upstream a gateway will be asked to reach is wired into that one config up front, and the rendered bytes are identical for every column. What changes between columns is the request, not the gateway: the client asks for a different model or sends a different provider header, exactly as a user would. That is a harder standard than it sounds, because a gateway has to serve every dialect we probe from a single deployment rather than being reconfigured into a specialist for each cell. Where a gateway genuinely cannot do that, we do not rewrite its config to help it. The cells it cannot reach are simply not claimed.</p>
 
       <h3>The same instrument, every time</h3>
-      <p>The measuring apparatus is two programs: the engine, which drives a run and generates the load itself as one binary, and the mock upstream. Both are prebuilt binaries fetched from a pinned release rather than compiled on the box, so every machine in the field runs byte-identical instruments and no box's compiler, toolchain version or build flags leak into anyone's numbers. If that download fails, the run fails. It does not fall back to building from the local tree, because a locally built instrument would produce numbers that look like they came from the pinned one.</p>
+      <p>The measuring apparatus is two programs: the engine, which drives a run and generates the load itself as one binary, and the mock upstream. Both are built once, before the run, and the same two files are copied to every machine, so the whole field runs byte-identical instruments and no box's compiler, toolchain version or build flags leak into anyone's numbers. Each machine compares its copies with their recorded checksums before using them. If the copy or that check fails, the run fails. It does not fall back to building its own, because a locally built instrument would produce numbers that look like they came from the pinned one.</p>
       <p>Instruments change between runs. Use the harness commit, dirty-tree flag, mock digest and load-generator digest recorded in each run. Older evidence may omit some fields. Missing provenance is not proof that two instruments were identical; the comparison API explains which conditions were established.</p>
 
       <h3>One run, and every view is a slice of it</h3>
@@ -268,10 +268,10 @@
 
       <h3>Where this can still be wrong</h3>
       <p>The uncomfortable part first: the same gateway, same version, same config, same instance type can produce materially different numbers on two different boxes. A cloud instance is a slice of shared physical hardware, and a neighbour on that host can take cycles our core pinning cannot see or prevent. We measure isolation inside our own box. We cannot measure who else is on the machine underneath it.</p>
-      <p>So every box measures its own floor before it is trusted. Before the gateway is even built, the load generator hits the mock directly with no gateway in the path and records the p99 of that direct hit. That number describes the hardware, not the entrant. It is compared against a rolling baseline built from that same gateway's recent qualified runs, using the qualification band recorded in that run, and after the gateway boots a second and stronger check replays that gateway's own last peak cell against its recorded throughput. Both verdicts are written into the result file, so the state of the box that produced a number travels with the number.</p>
-      <p>The band is deliberately one-sided, and the reasoning is the interesting part. Contention only ever adds latency and removes throughput. Nothing about sharing a host makes a box faster than its own clean hardware, so a box cannot randomly beat its own baseline. A floor that comes in faster than history predicts is not a fault, it is the box showing its true uncontended speed, and it suggests the earlier baseline run was the noisy one. Only the slow side is treated as a problem.</p>
+      <p>So every box is checked before it is trusted. Before the gateway is even installed, the load generator calls the mock directly, with no gateway in between, in three short runs, and we take the median of the three request rates. That number describes the hardware, not the entrant. It is compared with a reference rate measured earlier with the same two programs on the same type of machine, and the reference does not depend on which gateway the box is for. A box more than 8% slower than the reference is thrown away and no gateway is measured on it. The rate, the reference and the verdict are written into the result file, so the state of the box that produced a number travels with the number.</p>
+      <p>The two sides of the limit are deliberately uneven. Sharing a host only ever adds latency and removes throughput, so a slow box is the likely problem and the limit there is tight. A box a little faster than the reference is simply a clean box. One that is more than 30% faster is refused too, because at that distance it is probably not the same measurement any more. So is a box whose three runs disagree with each other by more than 15%.</p>
       <p>Qualification thresholds are versioned evidence, not universal constants. Consult test.qualification in the measurement record for the actual band and verdict; missing qualification evidence remains unknown.</p>
-      <p>A concrete case makes the risk clearer than the mechanism. One box measured a gateway's peak throughput at eighty six percent below that gateway's own recent baseline, a sevenfold miss, while the rig's floor on that same box had drifted only about five percent, small enough to pass for ordinary noise on its own. Nothing about the gateway had changed. That pairing, a large collapse sitting on top of a barely moved floor, is the signature this check exists to catch, and it is why the box's own qualifying measurement is recorded rather than discarded.</p>
+      <p>A concrete case makes the risk clearer than the mechanism. One box measured a gateway's peak throughput at eighty six percent below that gateway's own recent baseline, a sevenfold miss, while the direct check on that same box was only about five percent off, small enough to pass for ordinary noise. Nothing about the gateway had changed. A box like that passes the check above. Passing means the box was not plainly slow when it started, not that it stayed clean, and that is why the box's own measurement is recorded with the result rather than discarded.</p>
       <p>Beyond the hardware, the honest limits are these. The upstream is a mock, so nothing here describes behaviour against a slow or failing real provider. The gateway gets four cores, so nothing here describes scaling on a much larger machine. The configuration is a competent default rather than an expert tuning, so a determined operator can very likely beat these numbers.</p>
 
       <h3>Which door we knock on, and which model we ask for</h3>
@@ -330,9 +330,9 @@
 <p class="footer-credit">On the Bench · Built and operated by the Busbar team, also a benchmark entrant.</p>
 <nav aria-label="Project resources"><a id="repo-link" href="https://github.com/GetBusbar/benchmarking">Source &amp; reproduction</a> · <a href="/gateways/method">Methodology</a> · <a href="/gateways/license">Dataset license</a> · <a href="https://github.com/GetBusbar/benchmarking/issues/new?template=config-correction.yml">Feedback &amp; corrections</a></nav>
 <details><summary>Test environment &amp; freshness</summary><p id="hw-stamp" class="muted"></p></details>
-<details><summary>Reproduce these measurements</summary><p>Each published number links to its committed evidence. Run the harness using a configured AWS CLI:</p><pre><code>git clone https://github.com/GetBusbar/benchmarking
+<details><summary>Reproduce these measurements</summary><p>Each published number links to its committed evidence. To measure one gateway yourself you need AWS credentials and an unpacked copy of the measuring programs from <code>rig/frozen/</code>; the <a href="https://github.com/GetBusbar/benchmarking#running-benchmarks">README</a> explains both.</p><pre><code>git clone https://github.com/GetBusbar/benchmarking
 cd benchmarking
-./run-on-ec2.sh</code></pre><p>The script launches a fresh Graviton box, runs the suite, retrieves results and terminates the box. Gateway configurations are best-effort attempts; corrections are welcome.</p></details>
+BENCH_RIG_DIR=/path/to/verified-rig ./run-on-ec2.sh busbar</code></pre><p>The script launches one fresh Graviton box in your AWS account for the gateway you name, runs the suite, retrieves the results and terminates the box. Without a name it launches one box per gateway, for every gateway. Gateway configurations are best-effort attempts; corrections are welcome.</p></details>
 </div></footer>
 
 <div id="compare-bar" class="compare-bar hidden"></div>

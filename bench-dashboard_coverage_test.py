@@ -125,6 +125,33 @@ with tempfile.TemporaryDirectory() as td:
     check("local_state: a later INCOMPLETE overrides (the last word wins)",
           bd.local_state(p)["terminal"], "INCOMPLETE")
 
+# Every line run-on-ec2.sh ends a job on without printing DONE or INCOMPLETE.
+with tempfile.TemporaryDirectory() as td:
+    p = os.path.join(td, "fanout-x.log")
+    for _line in ("[10:00:00] [x] REFUSING: commit 0123456789ab contains no gateways/x - not launching a box for it",
+                  "[10:00:00] [x] run-instances FAILED: InsufficientInstanceCapacity",
+                  "[10:00:00] [x] could not write /r/box.json - terminating i-0a",
+                  "[10:00:00] [x] wait running FAILED",
+                  "TimeoutError: AWS console could not authenticate the SSH key within 120 seconds; refusing connection",
+                  "[10:00:00] [x] ssh never came up",
+                  "[10:00:00] [x] PROVISION FAILED (deps did not install; see above) - tearing down this box",
+                  "[10:00:00] [x] FETCH FAILED (rc=1) - harness incomplete; refusing to measure a partial tree",
+                  "[10:00:00] [x] RIG COPY FAILED: the rig on the box did not pass its checksums or could not be set up",
+                  "[10:00:00] [x] CANDIDATE: archive upload failed",
+                  "[10:00:00] [x] SKIPPED - 3 boxes in a row failed box qualification; NOT publishing x this run"):
+        with open(p, "w") as f:
+            f.write("[09:59:00] [x] launched i-0a\n" + _line + "\n")
+        _row = bd.row_for("x", p, 12 * 3600)
+        check(f"row_for: '{_line[:44]}...' ends the job as bad", (_row["done"], _row["bad"]), (False, True))
+    with open(p, "w") as f:
+        f.write("[10:00:00] [x] ip=1.2.3.4 - authenticating\n[10:05:00] [x] running x now\n"
+                "[10:05:59] [x] INCOMPLETE (the run crashed, measured nothing, or failed to pull)\n"
+                "[10:06:00] [x] box FAILED qualification on attempt 1/3 - terminated it, "
+                "launching a replacement box\n")
+    st = bd.local_state(p)
+    check("local_state: a replacement box is a live job with no ip or measuring stamp yet",
+          (st["terminal"], st["ip"], st["measuring"]), (None, None, None))
+
 check("local_state: an unreadable log is an empty state, not a crash",
       bd.local_state("/nonexistent/nowhere.log"), {})
 
@@ -136,7 +163,8 @@ with tempfile.TemporaryDirectory() as td:
     with open(os.path.join(td, "gateways", "realgw", "definition.json"), "w") as f:
         f.write("{}")
     os.makedirs(os.path.join(td, "results"))
-    for name in ["fanout-realgw.log", "fanout-validate-realgw.log", "fanout-field-abc123.log", "unrelated.txt"]:
+    for name in ["fanout-realgw.log", "fanout-realgw--openai--cohere.log", "fanout-validate-realgw.log",
+                 "fanout-field-abc123.log", "unrelated.txt"]:
         with open(os.path.join(td, "results", name), "w") as f:
             f.write("x")
     old = bd.HERE
@@ -146,8 +174,8 @@ with tempfile.TemporaryDirectory() as td:
     finally:
         bd.HERE = old
     check("fanout_logs: a real gateway's log is discovered", "realgw" in logs, True)
-    check("fanout_logs: orchestration logs never become phantom gateway rows",
-          sorted(logs), ["realgw"])
+    check("fanout_logs: a per-cell box has its own row, and orchestration logs never become one",
+          sorted(logs), ["realgw", "realgw--openai--cohere"])
 
 # ── declared_served: an empty matrix is UNDECLARED, not "declares zero" ──────────────────────────
 with tempfile.TemporaryDirectory() as td:
@@ -201,6 +229,14 @@ with tempfile.TemporaryDirectory() as td:
           row["eta"] not in ("-", "~"), True)
     check("row_for: served shows measured-vs-declared", row["served"], "0/8")
 
+    # A box that runs two cells is measured against those two, not the gateway's declared 8.
+    p5 = os.path.join(td, "unit.log")
+    with open(p5, "w") as f:
+        f.write("[10:00:00] [gw] launched i-0a for cells openai>openai,openai>cohere\n"
+                "[10:00:10] [gw] ip=1.2.3.4 - authenticating\n[10:00:30] [gw] running gw\n")
+    row = bd.row_for("gw--openai--openai", p5, 10 * 3600 + 10 * 60)
+    check("row_for: a per-cell box counts against its own cells", row["served"], "0/2")
+
     # No progress signal at all: the honest '~', never a number.
     bd.remote_tail = lambda ip: ""
     row = bd.row_for("gw", p4, 10 * 3600 + 10 * 60)
@@ -221,6 +257,25 @@ try:
         with contextlib.redirect_stdout(io.StringIO()):
             _rc = bd.main()
         check(f"main: exit {_want} when the board ends {'INCOMPLETE' if _bad else 'DONE'}", _rc, _want)
+
+    # --watch must see a job whose log appeared after it started.
+    _polls = iter([{"a": "/a"}, {"a": "/a", "b": "/b"}])
+    bd.fanout_logs = lambda: next(_polls)
+    _seen = []
+    bd.row_for = lambda gw, path, now_s: _seen.append(gw) or dict(
+        gw=gw, phase="-", cells="-", served="-", elapsed="-", eta="-", done="b" in _seen, bad=False)
+    _naps = iter(range(5))
+    _sleep, _clear = bd.time.sleep, bd.os.system
+    bd.time.sleep, bd.os.system = (lambda _s: next(_naps)), (lambda _c: 0)
+    sys.argv = ["bench-dashboard.py", "--watch"]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            bd.main()
+    except StopIteration:
+        pass  # out of polls or naps; only which logs were read matters here
+    finally:
+        bd.time.sleep, bd.os.system = _sleep, _clear
+    check("main --watch: a log that appears later is picked up", "b" in _seen, True)
 finally:
     bd.fanout_logs, bd.row_for, sys.argv = _saved
 

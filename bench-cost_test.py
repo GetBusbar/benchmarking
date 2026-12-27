@@ -8,7 +8,9 @@
 # snapshot is skipped rather than sinking the report.
 #
 #   python3 bench-cost_test.py
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -93,6 +95,21 @@ with tempfile.TemporaryDirectory() as td:
                       f)
         check("an attested-identical commit is the same engine",
               sorted(bc.newest_snapshots(engine="aaa")), ["alpha", "bravo", "charlie"])
+
+        # One cell that cost 100s: halving it over the full 8x6 grid saves 48 * 50s = 40.0m.
+        name, body = snap("delta", "2026-07-30T00-00-00Z", "ddd4444")
+        body["matrix"] = {"upstreams": {"openai": {"cells": {"openai": {"timings_s": {"memory": 100}}}}}}
+        with open(os.path.join(d, name), "w") as f:
+            json.dump(body, f)
+        out, old_argv = io.StringIO(), sys.argv
+        sys.argv = ["bench-cost.py", "--engine", "ddd4444"]
+        try:
+            with contextlib.redirect_stdout(out):
+                bc.main()
+        finally:
+            sys.argv = old_argv
+        check("the projection covers the full 48-cell grid",
+              "a 48-cell gateway would save 40.0m by halving it" in out.getvalue(), True)
     finally:
         audit_mod.HERE = old_here
         os.chdir(old_cwd)

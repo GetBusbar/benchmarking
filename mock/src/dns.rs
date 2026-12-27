@@ -29,6 +29,12 @@ use tokio::net::{TcpListener, UdpSocket};
 /// connection is not a query per request against a resolver that caches.
 const TTL_S: u32 = 60;
 
+/// How long a TCP client gets to send one whole message. Short in tests, which wait it out.
+#[cfg(not(test))]
+const TCP_READ_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const TCP_READ_TIMEOUT: Duration = Duration::from_secs(1);
+
 const TYPE_A: u16 = 1;
 const CLASS_IN: u16 = 1;
 
@@ -145,18 +151,19 @@ async fn serve_tcp(listener: TcpListener, ip: Ipv4Addr) {
             continue;
         };
         tokio::spawn(async move {
-            // Length-prefixed messages until the peer closes or goes quiet.
+            // Length-prefixed messages until the peer closes or goes quiet, inside a message as much
+            // as between two.
             loop {
-                let mut len = [0u8; 2];
-                let read =
-                    tokio::time::timeout(Duration::from_secs(10), stream.read_exact(&mut len));
-                if !matches!(read.await, Ok(Ok(_))) {
+                let read = tokio::time::timeout(TCP_READ_TIMEOUT, async {
+                    let mut len = [0u8; 2];
+                    stream.read_exact(&mut len).await?;
+                    let mut msg = vec![0u8; usize::from(u16::from_be_bytes(len))];
+                    stream.read_exact(&mut msg).await?;
+                    Ok::<_, std::io::Error>(msg)
+                });
+                let Ok(Ok(msg)) = read.await else {
                     return;
-                }
-                let mut msg = vec![0u8; usize::from(u16::from_be_bytes(len))];
-                if stream.read_exact(&mut msg).await.is_err() {
-                    return;
-                }
+                };
                 let Some(reply) = answer(&msg, ip) else {
                     return;
                 };
@@ -292,5 +299,21 @@ mod tests {
         tcp.read_exact(&mut r).await.expect("msg");
         assert_eq!(ancount(&r), 1);
         assert_eq!(&r[r.len() - 4..], &[127, 0, 0, 1]);
+    }
+
+    // Only the length was read under a bound, so a client that sent one and then stalled held this
+    // task and its descriptor for the rest of the run.
+    #[tokio::test]
+    async fn a_tcp_client_that_stalls_inside_a_message_is_hung_up_on() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(serve_tcp(listener, Ipv4Addr::LOCALHOST));
+        let mut c = tokio::net::TcpStream::connect(addr).await.expect("tcp");
+        c.write_all(&[0, 40, 1, 2, 3])
+            .await
+            .expect("a length and part of its message");
+        let mut b = [0u8; 8];
+        let closed = tokio::time::timeout(TCP_READ_TIMEOUT * 10, c.read(&mut b)).await;
+        assert!(matches!(closed, Ok(Ok(0))), "got {closed:?}");
     }
 }

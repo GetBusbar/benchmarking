@@ -167,7 +167,7 @@ const MODE_TIPS = {
   custom: "Any ingress→egress cell for every gateway",
 };
 
-/* Language chip colours: kept in sync with LANG_COLORS in charts.py. */
+/* Language chip colours. */
 const LANG_COLORS = {
   Rust: "#c4602d",
   Go: "#00a0c6",
@@ -384,8 +384,6 @@ function naText(j, flag, errKey) {
   return { text, note };
 }
 
-/* laneVal: if the suite file exists but the served flag is false, surface a
-   compact label (full note in .note); if the file is absent, "not measured". */
 /* laneServed(j, flag): did this lane actually serve? Only `true` is served. `false` and every STATUS
    TOKEN the producer can put there (StreamServed's "not_measured" / "not_probed" / "untestable") are
    not, and each keeps its own wording through naText - reading "anything that is not literally false"
@@ -396,14 +394,6 @@ function laneServed(j, flag) {
   if (!j) return false;
   const v = j[flag];
   return v == null ? true : v === true;
-}
-function lane(g, suite, flag, errKey, pick) {
-  const j = g[suite];
-  if (!laneServed(j, flag)) {
-    const na = naText(j, flag, errKey);
-    return { v: null, text: na.text, note: na.note, na: true };
-  }
-  return pick(j);
 }
 
 /* ---- THE data-honesty reader (Design E §2.3) --------------------------------
@@ -460,7 +450,8 @@ function noteText(tok) { return (tok && METRIC_NOTES[tok]) || tok || ""; }
    layout would - hiding that would hide the reader's best clue that the reference is the soft number. */
 function headroomText(frac, ceiling) {
   const pct = frac >= 0.1 ? (frac * 100).toFixed(0) : (frac * 100).toFixed(1);
-  const of = Number.isFinite(ceiling) ? ` (${fmtInt(ceiling)})` : "";
+  // Only the streaming family carries a ceiling, and it is the mock's frame rate.
+  const of = Number.isFinite(ceiling) ? ` (${fmtInt(ceiling)} frames/s)` : "";
   return `${pct}% of this rig's own ceiling${of} at the same concurrency`;
 }
 /* The SHORT on-cell form of a measured zero's meaning, rendered under the number in the table so the
@@ -511,7 +502,8 @@ function rankMovements(rows, baselineRows, col, desc, tiebreak) {
     if (was === null) { out.set(g.key, { state: "no_baseline" }); continue; }
     const is = value(g);
     const a = before.indexOf(g.key) + 1, b = after.indexOf(g.key) + 1;
-    const pct = was === 0 ? (is === 0 ? 0 : null) : (is - was) / Math.abs(was) * 100;
+    // An ordinal column's `v` is a composite sort key: it has a place, and no value to take a percentage of.
+    const pct = col.ordinal ? undefined : was === 0 ? (is === 0 ? 0 : null) : (is - was) / Math.abs(was) * 100;
     const change = a - b;
     out.set(g.key, { state: change > 0 ? "up" : change < 0 ? "down" : "flat", change, before: a, after: b, change_percent: pct,
       baseline_measured_at: base.measured_at || null });
@@ -531,7 +523,8 @@ function rankMoveMarkup(move, baseline) {
     title = `No ${label} reading for this column, so no movement is shown.`;
   } else {
     const pct = move.change_percent == null ? "no percentage baseline" : fmtPct(move.change_percent);
-    title = `Position ${move.before} → ${move.after}; value change ${pct} ${since(move.baseline_measured_at)}` +
+    const value = move.change_percent === undefined ? "" : `; value change ${pct}`;
+    title = `Position ${move.before} → ${move.after}${value} ${since(move.baseline_measured_at)}` +
 "." + ` Compared with the ${label}; the engine changed between the runs.`;
     if (move.change > 0) text = `+${move.change}`;
     else if (move.change < 0) text = `\u2212${-move.change}`;
@@ -574,8 +567,14 @@ function metric(env, fmt = fmtInt) {
     // the full detail on the tooltip.
     const detail = env && env.detail;
     const okFail = detail && /the gateway leg.*?(\d+) ok, (\d+) fail/.exec(detail);
-    if (okFail && Number(okFail[1]) === 0 && Number(okFail[2]) > 0)
+    if (okFail && Number(okFail[1]) === 0 && Number(okFail[2]) > 0) {
+      // NOT RED WHEN EVERY REQUEST RAN OUT OF OUR TIME LIMIT: none was refused, and the engine cannot tell
+      // which side ran out, so the cell says only what was observed.
+      const over = /\((\d+) of them exceeded a bound of OURS/.exec(detail);
+      if (over && over[1] === okFail[2])
+        return { v: null, text: `no answer · 0/${fmtInt(Number(okFail[2]))}`, na: true, why: "no answer within our time limit", note: detail, env };
       return { v: null, text: `failed · 0/${fmtInt(Number(okFail[2]))}`, na: true, failed: true, note: detail, env };
+    }
     if (detail && /no stream frame arrived from the gateway/.test(detail))
       return { v: null, text: "failed · 0 frames", na: true, failed: true, note: detail, env };
     /* "n/a" MEANS NOT APPLICABLE - the gateway does not serve this pairing - AND NOTHING ELSE.
@@ -596,6 +595,7 @@ function metric(env, fmt = fmtInt) {
     const text = rigSide ? "unconfirmed"
       : reason === "not_measured" ? "not measured"
       : reason === "harness_error" ? "rig fault"
+      : reason === "search_exhausted" || reason === "rig_limited" ? STATUS_LABEL[reason]
       : "n/a";
     return { v: null, text, na: true, rigSide, note: detail || noteText(reason), env: env || null };
   }
@@ -695,9 +695,11 @@ function boundLabel(ms) { return ms == null ? "no bound" : `${ms} ms`; }
    the bound in a way that implies the gateway was held to a target it was not. */
 function boundClause(ms) {
   return ms == null
-    ? "under no latency bound at all, having failed no request it accepted"
+    ? "under no latency bound at all, in a reading with no failed requests"
     : `while 99% of requests finished under ${ms} ms`;
 }
+// The engine's rule for one concurrency (frontier.rs `aggregate_by_concurrency`). A single window may have failed one.
+const WINDOW_RULE = "Each concurrency is read as the median of its windows, and counts only when that median has no failed requests.";
 // The column header for a reading at `ms`. Names the bound it is showing, always: the retired board's
 // captions claimed "p99 < 1 s" while the engine enforced 20 ms - a bar 96% of rungs pass against 57% for
 // the real one - so readers reasoned about a test that never ran.
@@ -762,7 +764,7 @@ function fmtTail(us) { return us < 1000 ? `${fmtInt(us)} µs` : `${fmt1(us / 100
 // frontier existed carries, so an empty array is the normal shape of an old record and not an error.
 function frontierOf(rec) { return rec && Array.isArray(rec.frontier) ? rec.frontier : []; }
 /* frontierAt(frontier, boundMs): the reading taken at one bound. Mirrors seal.mjs's accessor of the same
-   name (and charts.py's `_frontier_at`), so the table, the drawer, the compare panel and the charts all
+   name, so the table, the drawer, the compare panel and the charts all
    read the SAME reading for the same bound and cannot disagree about which column they are showing.
    `null` selects the unbounded reading; it is a bound value, never "unset". */
 function frontierAt(frontier, boundMs) {
@@ -774,12 +776,22 @@ function frontierAt(frontier, boundMs) {
 const NO_FRONTIER_NOTE = "no frontier in this record: it was measured before the throughput frontier " +
   "existed, or this cell has not been re-measured. There is no throughput to show - which is not the same " +
   "as a throughput of zero.";
-/* readingSentence(rd, v): the whole reading, in words, with its own evidence attached. Both halves of the
+/* sweepStop(g, rec): the engine's own words when the RIG ended this record's sweep early, else "". The engine
+   keys them on the boundary it never got to look for, so they are read from the matrix cell's absences. An
+   archived record has no matrix beside it and carries them itself. */
+function sweepStop(g, rec) {
+  const p = cellPath(rec);
+  const cell = g ? matrixCell(g, p.egress, p.ingress) : rec;
+  const hit = Object.entries((cell && cell.absences) || {})
+    .find(([k, a]) => k.endsWith(".first_disqualified_conc") && a && a.detail);
+  return hit ? hit[1].detail : "";
+}
+/* readingSentence(rd, v, stop): the whole reading, in words, with its own evidence attached. Both halves of the
    proof travel because the engine publishes both (frontier.rs: `concurrency` is where the winning rate was
    observed, `first_disqualified_conc` is the lowest concurrency above it that stopped qualifying).
    `p99_us` IS THE OBSERVED TAIL, NEVER THE BOUND. 4 ms under a 100 ms bound and 99 ms under it are very
    different findings, and a tooltip that echoed the bound back would restate the question as the answer. */
-function readingSentence(rd, v) {
+function readingSentence(rd, v, stop = "") {
   /* fmtRate, not fmtInt: this sentence explains the cell beside it, and rounding here put
      "0 req/s" one hover away from a cell reading 0.25 - the same false statement the engine and the
      cell renderer were both changed to stop making. */
@@ -788,21 +800,24 @@ function readingSentence(rd, v) {
   if (rd.p99_us != null) bits.push(`The tail it actually produced there was ${fmtTail(rd.p99_us)}${
     Number.isFinite(rd.samples) ? ` (p99 · n=${fmtInt(rd.samples)} completed requests)` : ""}.`);
   if (rd.lower_bound === true)
-    // A FLOOR, NOT A CEILING. The sweep ran out of ladder while this rung was still qualifying, so the
-    // rate is real and maximality is not established. The retired search published null for this state,
-    // discarding a measured rate for failing to prove something the reader never asked it to prove.
-    bits.push("The sweep ran out of ladder with this concurrency still qualifying, so this is a FLOOR (≥), " +
-      "not a maximum: the gateway carries at least this much and we did not look higher.");
-  else if (rd.first_disqualified_conc != null)
-    bits.push(`The next concurrency probed above it (${fmtInt(rd.first_disqualified_conc)}) stopped qualifying, which is what establishes this as the boundary.`);
+    // A FLOOR, NOT A CEILING: the rate is real and maximality is not established. The sweep either ran out of
+    // ladder with this rung still qualifying, or the RIG stopped it; a measured boundary beside a floor can
+    // only be the second, because a sweep that reached the top of its ladder has nothing above to fail.
+    bits.push(stop ? `This is a FLOOR (≥), not a maximum: ${stop}.`
+      : rd.first_disqualified_conc != null
+        ? "The rig stopped the sweep before the end of its ladder, so this is a FLOOR (≥), not a maximum."
+        : "The sweep ran out of ladder with this concurrency still qualifying, so this is a FLOOR (≥), " +
+          "not a maximum: the gateway carries at least this much and we did not look higher.");
+  if (rd.first_disqualified_conc != null)
+    bits.push(`The lowest higher concurrency that stopped qualifying was ${fmtInt(rd.first_disqualified_conc)}.`);
   return bits.join(" ");
 }
-/* frontierCell(rec, boundMs): the {v, text, na, note} cell shape every table column and popup uses, for
-   one record at one bound. The RATE is read through metric() like every other published number, so an
+/* frontierCell(rec, boundMs, g): the {v, text, na, note} cell shape every table column and popup uses, for
+   one record at one bound. `g` is the gateway the record belongs to, for the reason a sweep was cut short. The RATE is read through metric() like every other published number, so an
    absent reading surfaces the engine's own reason (frontier.rs `absence_for` distinguishes "nothing served
    cleanly anywhere" from "nothing held THIS bound") instead of a flattened hole.
    A `lower_bound` reading renders "≥ 19,000": the floor is in the glyph, not only in the tooltip. */
-function frontierCell(rec, boundMs) {
+function frontierCell(rec, boundMs, g = null) {
   const f = frontierOf(rec);
   if (!f.length) return { v: null, text: "no frontier", na: true, note: NO_FRONTIER_NOTE };
   const rd = frontierAt(f, boundMs);
@@ -814,7 +829,7 @@ function frontierCell(rec, boundMs) {
   /* An uncertified bound is unavailable, never numeric zero. Preserve its recorded reason. */
   if (mcode(rd.rps) == null) return { ...c, v: null, na: true, text: "n/a", why: "no tested concurrency met this bound", reading: rd };
   const floor = rd.lower_bound === true;
-  return { ...c, text: floor ? `≥ ${c.text}` : c.text, note: readingSentence(rd, c.v), reading: rd, floor };
+  return { ...c, text: floor ? `≥ ${c.text}` : c.text, note: readingSentence(rd, c.v, floor ? sweepStop(g, rec) : ""), reading: rd, floor };
 }
 /* frontierHeld(frontier): THE SHAPE, AS ONE NUMBER — what FRACTION of its full rate the cell still carried
    at the tightest tail-latency bound it holds at all.
@@ -1038,24 +1053,25 @@ function definitionsFold(prefixes, data = (typeof state !== "undefined" ? state.
 
 /* ---- provenance-driven captions (Design E §3.2) -----------------------------
    EVERY caption/label that names where a datum came from is rendered FROM the cell's `source.sweep`
-   stamp through this ONE table — no caption string literal may hard-code a source token ("6x6",
-   "matrix", "sweep", "suite"); the lint in check-consistency (C3) enforces that. A label cannot claim
-   "6×6" unless the datum's stamp is a 6x6-* sweep. Keyed by source.sweep; receives the cell's path. */
+   stamp through this ONE table: no caption string literal may hard-code a source token ("6x6",
+   "matrix", "sweep", "suite"); the lint in check-consistency (C3) enforces that. Keyed by source.sweep;
+   receives the cell's path. The keys are data tokens kept from the first 6x6 grid; the labels name no size,
+   because a run now records 8 ingress rows by 6 upstream columns and older ones 6 by 6. */
 const SWEEP_CAPTION = {
-  "6x6-diagonal":        (p) => `${laneDialect(p && p.dialect)} passthrough — 6×6 diagonal cell`,
-  "6x6-translation":     (p) => `${laneDialect(p && p.ingress)} in → ${laneDialect(p && p.egress)} out — 6×6 translation cell`,
+  "6x6-diagonal":        (p) => `${laneDialect(p && p.dialect)} passthrough - matrix diagonal cell`,
+  "6x6-translation":     (p) => `${laneDialect(p && p.ingress)} in → ${laneDialect(p && p.egress)} out - matrix translation cell`,
   // The LEGACY single memory window: one fixed-duration load on the gateway's throughput-peak cell. It
   // still renders (older bundles carry it) and its caption still says peak cell, because that IS what that
   // record is - the honest label is how a reader tells it apart from the per-cell windows below.
-  "6x6-memory-window":   ()  => `post-6×6 memory window (identical fixed load on the peak cell, fresh cold-restarted process)`,
+  "6x6-memory-window":   ()  => `post-matrix memory window (identical fixed load on the peak cell, fresh cold-restarted process)`,
   // The PER-CELL memory windows: one cold-started process per cell, the same fixed-length load on every
   // cell, steadiness judged over the trailing window at the end. The cell is the workload, so the caption names it exactly like every other lane's does.
-  "6x6-memory-diagonal": (p) => `${laneDialect(p && p.dialect)} passthrough — 6×6 memory window (cold start, fixed-length load)`,
-  "6x6-memory-translation": (p) => `${laneDialect(p && p.ingress)} in → ${laneDialect(p && p.egress)} out — 6×6 memory window (cold start, fixed-length load)`,
-  "6x6-stream-diagonal": (p) => `${laneDialect(p && p.dialect)} SSE stream — 6×6 diagonal cell`,
-  "6x6-stream-translation": (p) => `${laneDialect(p && p.ingress)} in → ${laneDialect(p && p.egress)} out SSE stream — 6×6 translation cell`,
-  "perf-suite":          (p) => `${laneDialect(p && p.dialect)} passthrough — perf suite (no 6×6 cell for this gateway yet)`,
-  "xlate-suite":         (p) => `${laneDialect(p && p.ingress)} in → ${laneDialect(p && p.egress)} out — translation suite (no 6×6 cell for this gateway yet)`,
+  "6x6-memory-diagonal": (p) => `${laneDialect(p && p.dialect)} passthrough - matrix memory window (cold start, fixed-length load)`,
+  "6x6-memory-translation": (p) => `${laneDialect(p && p.ingress)} in → ${laneDialect(p && p.egress)} out - matrix memory window (cold start, fixed-length load)`,
+  "6x6-stream-diagonal": (p) => `${laneDialect(p && p.dialect)} SSE stream - matrix diagonal cell`,
+  "6x6-stream-translation": (p) => `${laneDialect(p && p.ingress)} in → ${laneDialect(p && p.egress)} out SSE stream - matrix translation cell`,
+  "perf-suite":          (p) => `${laneDialect(p && p.dialect)} passthrough - perf suite (no matrix cell for this gateway yet)`,
+  "xlate-suite":         (p) => `${laneDialect(p && p.ingress)} in → ${laneDialect(p && p.egress)} out - translation suite (no matrix cell for this gateway yet)`,
   "stream-suite":        (p) => `${laneDialect(p && p.dialect)} SSE stream — stream suite (legacy)`,
 };
 // caption(cell): the provenance label for a projected cell, rendered from its own source.sweep stamp.
@@ -1068,7 +1084,7 @@ function caption(cell) {
 }
 
 /* canonicalPerf: THE single passthrough perf record every surface reads (table, drawer,
-   compare; charts.py reads the same best_cell from data.json). gen-data emits g.best_cell
+   compare, charts). gen-data emits g.best_cell
    from the matrix per-cell sweep, or synthesizes it from the perf suite when no swept
    diagonal exists (source:"perf-fallback"). Only a legacy bundle with no best_cell at all
    falls back to the raw perf suite object (whose field names match). */
@@ -1102,11 +1118,13 @@ function memLoadCellLabel(lc) {
    engine may use other values. Every window label therefore RENDERS from the
    data — hard-coding "60 s" published the default as a fact even when the run used another duration.
    memWindows(m) reads one record; boardMemWindows() reads the board's records for the column headers /
-   captions (which are not per-row), falling back to the 60 s default only when nothing states otherwise. */
-const MEM_WINDOW_DEFAULT = 60;
+   captions (which are not per-row), falling back to the engine's constants only when nothing states otherwise:
+   60 s at rest, and the trailing 30 s of the recovery watch (MEMORY_RECOVERY_MEDIAN_S). */
+const MEM_IDLE_DEFAULT = 60;
+const MEM_RECOVERY_DEFAULT = 30;
 function memWindows(m) {
-  const idle = m && Number.isFinite(Number(m.idle_window_s)) ? Number(m.idle_window_s) : MEM_WINDOW_DEFAULT;
-  const rec = m && Number.isFinite(Number(m.recovery_window_s)) ? Number(m.recovery_window_s) : MEM_WINDOW_DEFAULT;
+  const idle = m && Number.isFinite(Number(m.idle_window_s)) ? Number(m.idle_window_s) : MEM_IDLE_DEFAULT;
+  const rec = m && Number.isFinite(Number(m.recovery_window_s)) ? Number(m.recovery_window_s) : MEM_RECOVERY_DEFAULT;
   // The STEADINESS window (how long the RSS had to hold still before the plateau was believed) rides in
   // the load recipe, not beside the other two. Null when the record predates it: a caption then states
   // the settling time without claiming a confirmation length it does not know.
@@ -1116,7 +1134,7 @@ function memWindows(m) {
 }
 function boardMemWindows(data = (typeof state !== "undefined" ? state.data : null)) {
   // PER-CELL FIRST. The windows ride on the per-cell records; reading only the legacy per-gateway record
-  // here would silently fall back to the 60 s DEFAULT on every per-cell bundle, republishing a hard-coded
+  // here would silently fall back to the DEFAULTS on every per-cell bundle, republishing a hard-coded
   // duration as a fact about a run that may not have used it. Legacy bundles still answer through
   // g.memory_read.
   const gws = (data && data.gateways) || [];
@@ -1202,6 +1220,11 @@ function hasPerCellMemory(data = (typeof state !== "undefined" ? state.data : nu
   PER_CELL_MEM_CACHE.set(data, yes);
   return yes;
 }
+/* hasLegacyMemory(data): does any row carry the LEGACY single window? A board with neither shape has no
+   memory measurement, and must not describe the legacy method as its own. */
+function hasLegacyMemory(data = (typeof state !== "undefined" ? state.data : null)) {
+  return !hasPerCellMemory(data) && ((data && data.gateways) || []).some((g) => canonicalMemory(g));
+}
 /* hasCost(data): does ANY gateway on this board carry a measured cost-per-request?
    The cost columns follow the per-cell-memory precedent above and appear only when the board can
    answer them. This is not hiding an absence: every OTHER column shows "not measured" per row,
@@ -1251,6 +1274,7 @@ function hasCost(data = (typeof state !== "undefined" ? state.data : null)) {
    instance type, same image, same mock - so the spread between the luckiest and unluckiest box is a
    direct measurement of what the rig cannot tell apart. Two gateways closer than that did not
    demonstrate a difference; they demonstrated which box they happened to land on.
+   A gateway measured on many boxes carries one drift per box in `box_drifts` instead, and all of them count.
 
    DERIVED, NOT PICKED. A hard-coded "1%" or "2%" would be a rule nobody measured deciding which
    published comparisons count - and this project's whole position is that no undeclared rule may
@@ -1263,9 +1287,10 @@ const RESOLUTION_CACHE = new WeakMap();
 function rigResolutionPct(data = (typeof state !== "undefined" ? state.data : null)) {
   if (!data || typeof data !== "object") return null;
   if (RESOLUTION_CACHE.has(data)) return RESOLUTION_CACHE.get(data);
-  const drifts = (data.gateways || [])
-    .map((g) => g && g.rig && g.rig.box_qualify && g.rig.box_qualify.drift_pct)
-    .filter((v) => typeof v === "number" && Number.isFinite(v));
+  const drifts = (data.gateways || []).flatMap((g) => {
+    const own = g && g.rig && g.rig.box_qualify && g.rig.box_qualify.drift_pct;
+    return own != null ? [own] : (g && g.box_drifts) || [];
+  }).filter((v) => typeof v === "number" && Number.isFinite(v));
   const out = drifts.length >= 2 ? Math.max(...drifts) - Math.min(...drifts) : null;
   RESOLUTION_CACHE.set(data, out);
   return out;
@@ -1287,29 +1312,30 @@ function rigResolutionPct(data = (typeof state !== "undefined" ? state.data : nu
    formatter. A chart per metric would be nine near-copies drifting apart. */
 const PRICED_BOUND_PHRASE = DEFAULT_BOUND_MS == null ? "the unbounded peak" : `the ${DEFAULT_BOUND_MS} ms tail bound`;
 const CHART_METRICS = [
-  { id: "rps", label: "Throughput", unit: "req/s", log: false, desc: true,
+  { id: "rps", rateAt: (st) => selectedBound(st), label: "Throughput", unit: "req/s", log: false, desc: true,
     note: "Maximum clean requests/sec the chosen cell carried under the selected tail-latency bound (or with no latency bound when unbounded). Higher is better.",
-    get: (g, st) => { const r = frontierAt(frontierOf(chooserCellPerf(g, st)), selectedBound(st)); return r ? mval(r.rps) : null; } },
-  { id: "cpu", label: "CPU per request", unit: "µs", log: false, desc: false,
+    get: (g, st) => { const r = frontierAt(frontierOf(chooserCellPerf(g, st)), selectedBound(st)); return r ? mcode(r.rps) : null; } },
+  { id: "cpu", key: "cpu_us_per_request", label: "CPU per request", unit: "µs", log: false, desc: false,
     note: "Microseconds of gateway CPU per completed request, measured at one concurrency held identical for every gateway. Lower is better.",
     get: (g, st) => mval((chooserCellPerf(g, st) || {}).cpu_us_per_request) },
-  { id: "rpsdollar", label: "Requests per $/hr", unit: "req/s per $/hr", log: false, desc: true,
+  { id: "rpsdollar", rateAt: () => DEFAULT_BOUND_MS, label: "Requests per $/hr", unit: "req/s per $/hr", log: false, desc: true,
     // PRICED AT ONE FIXED BOUND, NOT THE SELECTED ONE. gen-data costLanes() computes both dollar lanes once,
     // from the frontier reading at DEFAULT_BOUND_MS (the record's `priced_at_bound_ms`); they do not follow
     // the bound selector, so the note must not say they do.
     note: `Requests per second per dollar of hourly instance cost, priced at ${PRICED_BOUND_PHRASE} whatever bound is selected. Higher is better.`,
-    get: (g, st) => mval((chooserCellPerf(g, st) || {}).rps_per_dollar) },
-  { id: "permillion", label: "Cost per million requests", unit: "USD", log: false, desc: false,
+    // mcode, here and on the throughput chart: a rate no rung met the bound with is absent, not a 0 to draw.
+    get: (g, st) => mcode((chooserCellPerf(g, st) || {}).rps_per_dollar) },
+  { id: "permillion", rateAt: () => DEFAULT_BOUND_MS, label: "Cost per million requests", unit: "USD", log: false, desc: false,
     note: `Instance cost to serve a million requests, priced at ${PRICED_BOUND_PHRASE} whatever bound is selected. Lower is better.`,
     // NOT mval: mval ranks a below_resolution absence as 0, which on a lower-is-better DOLLAR axis is
     // "free", the cheapest bar on the chart. A cost with no resolvable rate is undefined, never $0.
     get: (g, st) => mcode((chooserCellPerf(g, st) || {}).cost_per_million_usd) },
-  { id: "lat", label: "Added latency (p99)", unit: "µs", log: false, desc: false,
+  { id: "lat", key: "added_latency_p99_us", label: "Added latency (p99)", unit: "µs", log: false, desc: false,
     note: "Gateway p99 minus direct-to-mock p99 at concurrency 1. Lower is better.",
     get: (g, st) => mval((chooserCellPerf(g, st) || {}).added_latency_p99_us) },
-  { id: "rss", label: "Peak memory", unit: "MiB", log: false, desc: false,
+  { id: "rss", key: "peak_rss_mib", label: "Peak memory", unit: "MiB", log: false, desc: false,
     note: "Highest resident memory observed while the fixed load ran on the chosen cell. Lower is better.",
-    get: (g, st) => mval((memoryFor(g, st) || {}).peak_rss_mib) },
+    get: (g, st) => mval((memoryFor(g, memoryTabState(st)) || {}).peak_rss_mib) },
 ];
 
 /* LOG SCALE IS NOT A PREFERENCE ON SOME OF THESE, IT IS THE ONLY HONEST AXIS.
@@ -1317,6 +1343,39 @@ const CHART_METRICS = [
    gateways collapse into a single pixel beside the slowest one, which renders the comparison the chart
    exists to make unreadable. Metrics whose spread is bounded (throughput, memory) stay linear, because
    a log axis there would flatten differences that are real and readable. */
+/* memoryTabState(st): `st` with the mode memory is read in on Charts. Same and Custom name a cell memory has too,
+   so they stand; "peak" names none, and the MEMORY tab's own last choice (the memo) is used instead. */
+function memoryTabState(st) {
+  return st.mode === "peak" && st.modeMemo ? { ...st, mode: st.modeMemo.memory } : st;
+}
+/* chartAbsence(chart, g, st): why `g` has no bar, in a few words. The full detail is on the tables. */
+function chartAbsence(chart, g, st) {
+  const mem = chart.id === "rss", at = mem ? memoryTabState(st) : st;
+  const rec = mem ? memoryFor(g, at) : chooserCellPerf(g, at);
+  if (!rec) {
+    const c = absentCell(g, mem ? "memory" : "perf", null, at);
+    if (c.text !== "n/a") return c.text;
+    // Min and Max rank steady-state readings: windows without one are not the same as no window.
+    const ranked = mem && ["min", "max"].includes(memoryMode(at));
+    return ranked && memoryCells(g).length ? "no steady-state reading" : "no measured cell";
+  }
+  // The throughput and dollar charts all read a frontier rate, so the reason is that rate's.
+  const env = chart.rateAt ? (frontierAt(frontierOf(rec), chart.rateAt(st)) || {}).rps : rec[chart.key];
+  // Only a rate gets here with below_resolution, the older engine's spelling of an unmet bound: elsewhere it draws as 0.
+  if (env && (env.reason === "bound_not_met" || env.reason === "below_resolution")) return STATUS_LABEL.bound_not_met;
+  if (!isEnvelope(env) || mval(env) != null) return "no value recorded";
+  const { text } = metric(env);
+  return text === "n/a" ? STATUS_LABEL[env.reason] || "no value recorded" : text;
+}
+// The gateways with no bar, grouped by why.
+function chartMissingText(metric, missing, st) {
+  const byWhy = new Map();
+  for (const g of missing) {
+    const why = chartAbsence(metric, g, st);
+    byWhy.set(why, [...(byWhy.get(why) || []), g.display || g.key]);
+  }
+  return `Not shown (no value on the chosen cell): ${[...byWhy].map(([why, names]) => `${names.join(", ")} (${why})`).join("; ")}.`;
+}
 function chartRows(metric, gateways, st) {
   const rows = [];
   for (const g of gateways || []) {
@@ -1384,7 +1443,8 @@ function peakFrontierRps(cell) {
    observe): asserting a tie needs a figure, and we do not invent one. */
 function tiedRuns(rows, col, st, pct) {
   const out = new Set();
-  if (pct == null || !col || col.render || typeof col.get !== "function") return out;
+  // A composite sort key is an ordering, not a value whose spread the rig's resolution describes.
+  if (pct == null || !col || col.ordinal || typeof col.get !== "function") return out;
   for (let i = 1; i < rows.length; i++) {
     const a = col.get(rows[i - 1], st), b = col.get(rows[i], st);
     if (a && b && indistinguishable(a.v, b.v, pct)) out.add(rows[i].key);
@@ -1475,8 +1535,8 @@ function idleAcrossCells(g) {
 }
 /* neverPlateaued(g): this gateway's RSS never went steady on ANY cell it serves. That is the strongest
    statement the memory metric makes - the published number for such a gateway would describe when we
-   stopped, not the gateway - so it is flagged at GATEWAY level (next to the name, in every mode) rather
-   than being something a reader has to find by selecting the right cell. False when there is no per-cell
+   stopped, not the gateway - so it is judged at GATEWAY level (neverPlateauedPill) rather than being
+   something a reader has to find by selecting the right cell. False when there is no per-cell
    data to judge: absence of measurement is not a verdict. */
 function neverPlateaued(g) {
   // TRI-STATE, because the producer is deliberately tri-state. `plateaued: null` is a WITHHELD verdict,
@@ -1642,13 +1702,6 @@ function servesXlatePair(g, ingress, egress) {
   const cell = up && up.cells && up.cells[ingress];
   return !!(cell && cell.served === true);
 }
-/* Column reader for the Translation tab: the pinned-pair cell's metric, n/a when the pair is served
-   but unmeasured (perf sweep did not land). */
-function xlateCell(g, key, fmt) {
-  const perf = xlateMatrixCell(g, state.xlateIn, state.xlateOut);
-  // The cell's metric is a sealed envelope; metric() reads it (n/a when suppressed/absent). No gate here.
-  return perf ? metric(perf[key], fmt) : { v: null, text: "n/a", na: true };
-}
 
 /* ---- unified cell chooser (Performance + Streaming) --------------------------
    The board runs the 6x6 matrix ONCE; Performance and Streaming are PICKS of that one run. The chooser
@@ -1812,7 +1865,7 @@ function cellPath(rec) {
    this delta can and does come out POSITIVE on req/s and that is not an anomaly. Every label it feeds says
    "its own cell" rather than "peak" for exactly that reason.
    Returns "" for the reference cell itself, or when either reference number is missing. Honest by construction:
-   mval() returns null for an absent envelope, so a hole never enters the delta.
+   an absent envelope reads null (mcode for the rate, so an unmet bound is not a 0), so a hole never enters the delta.
    THE THROUGHPUT HALF IS COMPARED AT ONE NAMED BOUND, and the caller states which. It used to compare
    `rps_sustained_20ms`, one collapsed reading against another; comparing two frontier readings taken at
    DIFFERENT bounds would be a percentage between two different questions, so both sides read the same bound
@@ -1826,13 +1879,13 @@ function deltaToPeak(cellPerf, best, boundMs = selectedBound()) {
   if (cLat != null && bLat != null && bLat > 0)
     bits.push(`${fmtPct((cLat / bLat - 1) * 100)} latency`);
   const cRd = frontierAt(frontierOf(cellPerf), boundMs), bRd = frontierAt(frontierOf(best), boundMs);
-  const cRps = cRd ? mval(cRd.rps) : null, bRps = bRd ? mval(bRd.rps) : null;
+  const cRps = cRd ? mcode(cRd.rps) : null, bRps = bRd ? mcode(bRd.rps) : null;
   if (cRps != null && bRps != null && bRps > 0)
     bits.push(`${fmtPct((cRps / bRps - 1) * 100)} req/s at ${boundLabel(boundMs)}`);
   return bits.join(", ");
 }
 
-/* neverPlateauedPill(g): the gateway-level plateau verdict, rendered next to the name on the memory tab.
+/* neverPlateauedPill(g): the gateway-level plateau verdict. No view renders it while SHOW_GROWTH_VERDICT is off.
    Quantified where it can be: the worst growth rate across the gateway's cells says HOW fast, so the flag
    is a measurement rather than an accusation. Empty for every gateway that settled somewhere, and empty
    when there is no per-cell data to judge. */
@@ -1915,7 +1968,7 @@ const LANE_RECORD = {
 };
 // The header tooltip per lane (what the column means on THIS tab).
 const LANE_TESTED_TITLE = {
-  memory: () => (hasPerCellMemory()
+  memory: () => (!hasLegacyMemory()
     ? "The cell this row's memory numbers were measured on. Min/Max: the cell with this gateway's own lowest/highest steady-state RSS, with the number of cells it was chosen from beside it. Same/Custom: the chosen cell, identical on every row."
     : "The peak cell this gateway's memory window actually ran on (its highest-throughput served cell). The fixed load recipe is identical for every gateway; only the cell differs."),
 };
@@ -2045,13 +2098,13 @@ function frontierChooserCell(g, st = state, boundMs = selectedBound(st)) {
              note: `Observed at c=${fmtInt(conc)}, the same rung every row on this table reports. `
                  // sealRungs publishes p99_us null when no clean window carried a finite tail; fmtTail(null)
                  // would print "0 µs", a tail nobody observed.
-                 + (r.p99_us == null ? "No clean window at this rung reported a tail percentile."
-                     : `The median tail across those clean windows was ${fmtTail(r.p99_us)}.`)
+                 + (r.p99_us == null ? "No window without a failed request reported a tail percentile."
+                     : `The tail there was ${fmtTail(r.p99_us)}.`)
                  + (r.clean_windows < r.windows
-                     ? ` ${r.clean_windows} of ${r.windows} windows at this rung carried no failures; the rate is their median.`
-                     : ` Median of ${r.windows} windows.`) };
+                     ? ` These are medians of the ${r.clean_windows} of ${r.windows} windows at this rung that failed no request.`
+                     : ` These are medians of the ${r.windows} windows at this rung, none of which failed a request.`) };
   }
-  const cell = frontierCell(p, boundMs);
+  const cell = frontierCell(p, boundMs, g);
   const rd = cell.reading;
   if (cell.na || !rd || rd.concurrency == null) return cell;
   return withHistoryTrend({ ...cell, text: `${cell.text} @ ${fmtInt(rd.concurrency)} conc` }, g, p, "throughput_rps", boundMs);
@@ -2062,7 +2115,7 @@ function frontierChooserCell(g, st = state, boundMs = selectedBound(st)) {
 function frontierBoundCell(g, boundMs, st = state) {
   const p = chooserCellPerf(g, st);
   if (!p) return absentCell(g, "perf", null, st);
-  return withHistoryTrend(frontierCell(p, boundMs), g, p, "throughput_rps", boundMs);
+  return withHistoryTrend(frontierCell(p, boundMs, g), g, p, "throughput_rps", boundMs);
 }
 /* frontierFullRate(frontier): the UNBOUNDED reading's rate, i.e. the denominator that "full rate" means.
    Named, and read through the same accessor as every other rate, so the share stated in the shape column and
@@ -2094,6 +2147,13 @@ function frontierShapeCell(g, st = state) {
         note: "No share of full rate can be stated: this cell has no unbounded reading for the bounded ones to " +
           "be a share of. The curve beside this is what was measured." };
     }
+    // A bound that was never read is not a bound nothing met: show the engine's reason, and rank nowhere.
+    const unread = f.find((r) => r.bound_ms != null && mval(r.rps) == null);
+    if (unread) {
+      const c = metric(unread.rps, fmtRate);
+      return { v: null, text: c.text, na: false, frontier: f,
+        note: `No share of full rate can be stated: ${boundLabel(unread.bound_ms)} has no reading (${c.note}).` };
+    }
     /* HELD NOTHING, ANYWHERE - and that is still a curve, and it is the most damning shape on the board:
        plano carried nothing under ANY declared bound and 19 req/s unbounded. The sparkline still draws (five
        ticks on the floor and one point at the right, which reads as "it cannot meet any bound we publish");
@@ -2112,8 +2172,9 @@ function frontierShapeCell(g, st = state) {
         `${boundLabel(loosest)}, the loosest bound on the board. The curve beside this is the whole finding — ` +
         `a tick on the floor at every bound it could not hold.` };
   }
+  const stopped = sweepStop(g, p) || frontierAt(f, null).first_disqualified_conc != null;
   const floorNote = h.lowerBound
-    ? " The unbounded reading is itself a floor (the sweep ran out of ladder), so the real full rate may be higher and this share correspondingly lower."
+    ? ` The unbounded reading is itself a floor (${stopped ? "the rig stopped the sweep early" : "the sweep ran out of ladder"}), so the real full rate may be higher and this share correspondingly lower.`
     : "";
   const originIndex = FRONTIER_BOUNDS_MS.indexOf(h.boundMs);
   /* THE BOUND IS PART OF THE NUMBER, so it is part of the text - on EVERY row, including the 1 ms rows. A
@@ -2199,9 +2260,9 @@ const COLUMN_SETS = {
       title: () => selectedConc() != null
         ? `The requests/sec the chosen cell carried at c=${fmtInt(selectedConc())}: the median of that rung's windows that failed no request, whatever its tail. ` +
           `The bound selector does not apply while a rung is pinned. A gateway that never drove this rung reads n/a, never an interpolated value.`
-        : `The most requests/sec the chosen cell carried ${boundClause(selectedBound())} and it failed no request it accepted, with the concurrency it was observed at. ` +
+        : `The most requests/sec the chosen cell carried ${boundClause(selectedBound())}, with the concurrency it was observed at. ${WINDOW_RULE} ` +
         `One of ${BOUND_CHOICES.length} readings of the same concurrency sweep published on every cell — switch the bound above to re-rank the board. ` +
-        `A "≥" is a floor: the sweep ran out of ladder while that concurrency was still qualifying. Hover a cell for the tail it actually produced and the concurrency that stopped qualifying above it.`,
+        `A "≥" is a floor: the sweep ran out of ladder, or the rig stopped it, while that concurrency was still qualifying. Hover a cell for the tail it actually produced and the concurrency that stopped qualifying above it.`,
       get: (g, st = state) => frontierChooserCell(g, st) },
     /* THE SHAPE, beside the number. A row of six figures does not communicate a slope; this does, and the
        share of full rate makes it sortable and readable aloud. See frontierSpark on the shared y scale. */
@@ -2209,11 +2270,11 @@ const COLUMN_SETS = {
        ("i dont know what 1.3x or whatever means"), then named a gain factor - and the owner still could not
        read it: "its just not clear what this means, even I know and i cant figure it out". A ratio needed a
        legend; a share of a rate the reader can see in the columns to the left does not. */
-    { id: "shape", label: "Rate held at its tightest bound", desc: true,
+    { id: "shape", label: "Rate held at its tightest bound", desc: true, ordinal: true,
       title: () => `The whole frontier as one line: throughput at ${BOUND_CHOICES.map(boundLabel).join(", ")}, left to right, on a scale shared by every row. ` +
         `Flat means the gateway holds its rate even under a tight tail; a line climbing from the floor means it needs a loose tail to go fast. ` +
         `Log scale, so equal slopes are equal ratios — which is what the shape means — and the slowest gateway on the board is still visible. ` +
-        `The dotted rule marks the bound the ranked column is reading; an open dot marks a reading that is a floor rather than a ceiling; a tick on the baseline means the gateway served but no concurrency held that tail (a measured nothing, not a missing measurement). ` +
+        `The dotted rule marks ${selectedConc() != null ? "the selected tail-latency bound" : "the bound the ranked column is reading"}; an open dot marks a reading that is a floor rather than a ceiling; a tick on the baseline means the gateway served but no concurrency held that tail (a measured nothing, not a missing measurement). ` +
         `"N% of its full rate at B" is what the cell still carried at B, the tightest published bound it holds any rate at, as a share of its rate with no latency bound at all. Sorting groups the column by that bound first, because 99% at 1 ms and 99% at 50 ms are opposite findings.`,
       get: (g, st = state) => frontierShapeCell(g, st),
       render: (g, st = state) => frontierShapeTd(g, st) },
@@ -2239,7 +2300,7 @@ const COLUMN_SETS = {
          bound it did not use) is served by the group + sub-header pair rather than by repetition. */
       // The observed tail rides UNDER the number (frontierBoundCell) because "4 ms under a 100 ms bound" and
       // "99 ms under it" are different findings and a column of rates alone cannot tell them apart.
-      title: `The most requests/sec the chosen cell carried ${boundClause(b)} and it failed no request it accepted. ` +
+      title: `The most requests/sec the chosen cell carried ${boundClause(b)}. ${WINDOW_RULE} ` +
         `Under each number is the tail it actually produced there, which is never the bound. "≥" marks a floor.`,
       get: (g, st = state) => frontierBoundCell(g, b, st),
       render: (g, st = state) => {
@@ -2248,18 +2309,13 @@ const COLUMN_SETS = {
         if (c.na) return `<td class="na${sel}" title="${esc(c.note || "")}">${esc(c.text)}${
           c.why ? `<span class="zero-why">${esc(c.why)}</span>` : ""}</td>`;
         const rd = c.reading;
-        /* THE SUB-LINE UNDER THE NUMBER carries whichever of the two things this cell has to say. For a real
-           reading it is the tail the gateway ACTUALLY produced (4 ms under a 100 ms bound is not the same
-           finding as 99 ms). For a measured nothing it is WHY - "no rung held this tail" - because five
-           bare cells in a row would read as five missing measurements on exactly the gateways where the
-           measurement is the most damning thing on the board. */
-        const sub = c.why
-          ? `<span class="reading-none">${esc(c.why)}</span>`
-          : (rd && rd.p99_us != null ? `<span class="reading-tail">tail ${esc(fmtTail(rd.p99_us))}</span>` : "");
-        return `<td class="reading${c.why ? " reading-zero" : ""}${sel}" title="${esc(c.note)}">${esc(c.text)}${sub}</td>`;
+        // UNDER THE NUMBER: the tail the gateway ACTUALLY produced (4 ms under a 100 ms bound is not the same
+        // finding as 99 ms). A bound nothing met is `na` and says why in the branch above.
+        const sub = rd && rd.p99_us != null ? `<span class="reading-tail">tail ${esc(fmtTail(rd.p99_us))}</span>` : "";
+        return `<td class="reading${sel}" title="${esc(c.note)}">${esc(c.text)}${sub}</td>`;
       },
     })),
-    { id: "shape", label: "Rate held at its tightest bound", desc: true,
+    { id: "shape", label: "Rate held at its tightest bound", desc: true, ordinal: true,
       title: "The six readings as one line, on a scale shared by every row, and beside it what the cell still carried at the tightest bound it holds any rate at, as a share of its full rate with no latency bound at all. 99% at 1 ms is the good shape (it gives up almost nothing at the tightest tail we publish); 99% at 50 ms is a gateway that holds no rate at all under 50 ms. Sorting groups by that bound first for exactly that reason.",
       get: (g, st = state) => frontierShapeCell(g, st),
       render: (g, st = state) => frontierShapeTd(g, st) },
@@ -2308,8 +2364,8 @@ const COLUMN_SETS = {
        labelled only "median" a reader comparing them concludes one is wrong. The tooltip always said this;
        the ROW did not, and a disclosure you must hover to find does not stop a reader trusting the wrong
        number. The legacy single-window shape has one cell, makes no such claim, and keeps the plain label. */
-    { id: "memidle", label: () => (hasPerCellMemory() ? "Idle RSS (MiB, all cells)" : "Idle RSS (MiB)"), desc: false,
-      title: () => (hasPerCellMemory()
+    { id: "memidle", label: () => (!hasLegacyMemory() ? "Idle RSS (MiB, all cells)" : "Idle RSS (MiB)"), desc: false,
+      title: () => (!hasLegacyMemory()
         ? "Cold idle process RSS, before the first request is served. Sampled once per cell with no cell-specific work involved, so this is the median across those cold samples (hover for the spread) and it is valid in every mode. Lower is better."
         : `Cold idle process RSS: median over a ${memWindowLabel(boardMemWindows().idle)} window on a fresh cold-restarted process, before any load. Lower is better.`),
       get: (g, st = state) => {
@@ -2325,8 +2381,8 @@ const COLUMN_SETS = {
         return { v: i.median, text: fmt1(i.median), na: false,
           note: `median of ${fmtInt(i.n)} cold samples, one per served cell; spread ${fmt1(i.min)} to ${fmt1(i.max)} MiB` };
       } },
-    { id: "mempeak", label: () => (hasPerCellMemory() ? "Steady-state RSS (MiB)" : "Peak RSS (MiB)"), desc: false,
-      title: () => (hasPerCellMemory()
+    { id: "mempeak", label: () => (!hasLegacyMemory() ? "Steady-state RSS (MiB)" : "Peak RSS (MiB)"), desc: false,
+      title: () => (!hasLegacyMemory()
         ? "The engine's steady_state_rss_mib for the chosen cell: the median RSS over the second half of a fixed-length load that runs for the same duration on every gateway and cell. The engine records it whether or not the window passed its separate end-of-load plateau test; the Growth column and the curve show whether RSS was still moving. n/a where the engine recorded no reading. Lower is better."
         : "Max process RSS observed while the identical fixed load runs on this gateway's peak cell. Same load recipe for every gateway. Lower is better."),
       get: (g, st = state) => (hasPerCellMemory(stateData(st))
@@ -2388,7 +2444,7 @@ const COLUMN_SETS = {
       title: () => `Median process RSS over the final ${memWindowLabel(boardMemWindows().recovery)} of the recovery watch after the fixed load stops — does the gateway release memory? Lower is better.`,
       get: (g, st = state) => memCell(g, "recovered_rss_mib", fmt1, st) },
     { id: "memcurve", label: "RSS curve", desc: false, sortable: false,
-      title: () => (hasPerCellMemory()
+      title: () => (!hasLegacyMemory()
         ? "RSS across one process lifecycle on the chosen cell: cold idle → fixed-length load → recovery."
         : `RSS across the memory window on one process lifecycle: ${memWindowLabel(boardMemWindows().idle)} cold idle → fixed load on the peak cell → recovery (reported over its final ${memWindowLabel(boardMemWindows().recovery)})`),
       // ALL-OR-NOTHING, like every other memory column: a record whose every envelope is empty must
@@ -2469,7 +2525,9 @@ function rowComparator(col, desc, tiebreak) {
     const byTie = () => {
       if (!tiebreak || tiebreak.id === col.id) return byName;
       const ta = tiebreak.get(a).v, tb = tiebreak.get(b).v;
-      if (ta === null || tb === null || typeof ta === "string" || typeof tb === "string") return byName;
+      if (typeof ta === "string" || typeof tb === "string") return byName;
+      // A missing tiebreak goes last. Falling back to the name for that pair alone would not be transitive.
+      if (ta === null || tb === null) return ta === tb ? byName : ta === null ? 1 : -1;
       return ta === tb ? byName : ta - tb;
     };
     if (va === null && vb === null) {
@@ -2523,7 +2581,7 @@ const LANES = [
         // A stable key per reading, mirroring the engine's absence keys (frontier.10ms.rps): the tests and
         // any future per-metric lookup need to name a row, and its bound is the only thing that identifies it.
         k: `frontier.${b == null ? "unbounded" : `${b}ms`}`,
-        label: boundColLabel(b), best: "max", cell: (rec) => frontierCell(rec, b),
+        label: boundColLabel(b), best: "max", cell: (rec, st, g) => frontierCell(rec, b, g),
       })),
     ],
     // The curve itself, under the numbers: the same sparkline the table shows, at the same shared scale, so
@@ -2564,8 +2622,8 @@ const LANES = [
       // kernel's accounting), and a reader could not see the pair the guard was comparing. Showing both
       // makes that disclosure legible instead of build-log-only.
       { k: "peak_rss_hwm_mib", label: "Peak RSS high-water (MiB)", best: "min", fmt: fmt1 },
-      // Recovery: RSS 60 s after the load ends. Lower = released more of the peak (best: min). Absent on
-      // pre-recovery bundles → the drawer/compare read n/a, exactly like any other lane field it lacks.
+      // Recovery: median RSS over the end of the recovery watch. Lower = released more of the peak (best: min).
+      // Absent on pre-recovery bundles: the drawer/compare read n/a, exactly like any other lane field it lacks.
       { k: "recovered_rss_mib", label: () => `Recovered, final ${memWindowLabel(boardMemWindows().recovery)} (MiB)`, best: "min", fmt: fmt1 },
     ],
   },
@@ -2601,7 +2659,7 @@ const LANES = [
          BOUND - so the row is labelled with that bound and moves with the selector, and the whole curve is
          drawn underneath (extra) for anyone who wants the shape. */
       { k: "frontier.selected", label: () => boundColLabel(selectedBound()), best: "max",
-        cell: (rec) => frontierCell(rec, selectedBound()) },
+        cell: (rec, st, g) => frontierCell(rec, selectedBound(), g) },
     ],
     extra: (j) => frontierBlock(j),
     cmpExtra: (j) => frontierBlock(j, { compact: true }),
@@ -2714,8 +2772,8 @@ function newState() {
     // The pinned concurrency rung (?conc=), or null for the frontier reading at the selected bound.
     conc: null,
     // The mode each chooser family was last left on, so crossing tabs restores the reader's own
-    // choice rather than the coercion the other family forced. Never encoded into the URL: a link
-    // carries ONE mode, for the view it names.
+    // choice rather than the coercion the other family forced. Encoded only on Charts, the one view that
+    // reads both families (?mem=).
     modeMemo: { perf: "peak", memory: "same" },
     chartMetric: "rps",
     needStream: false,
@@ -2789,19 +2847,27 @@ function encodeUrl(st) {
   if (CHOOSER_VIEWS.has(st.view)) {
     const mode = st.view === "memory" ? memoryMode(st) : st.mode;
     if (mode !== defaultMode(st.view)) p.set("mode", mode);
-    if (mode === "same") {
+    // Charts also reads the Memory tab's choice (memoryTabState), so its address has to name that cell too.
+    const mem = st.view === "charts" && mode === "peak" ? memoryMode(memoryTabState(st)) : null;
+    if (mem && mem !== defaultMode("memory")) p.set("mem", mem);
+    if (mode === "same" || mem === "same") {
       // Memory's Same default is the widest-coverage dialect, derived from the run rather than named, so
-      // the pristine memory URL stays clean when the dialect IS that default.
-      const isDefault = st.view === "memory" && st.sameDialect === widestDialect(st.data);
+      // the pristine memory and charts URLs stay clean when the dialect IS that default.
+      const widest = widestDialect(st.data);
+      const isDefault = (st.view === "memory" || (st.view === "charts" && mode === "peak"))
+        && (widest ? st.sameDialect === widest : !st.sameDialectPinned && st.sameDialect === "openai");
       if (!isDefault) p.set("d", st.sameDialect);
-    } else if (mode === "custom") { p.set("in", st.xlateIn); p.set("out", st.xlateOut); }
+    } else if (mode === "custom" || mem === "custom") { p.set("in", st.xlateIn); p.set("out", st.xlateOut); }
   }
-  const cat = CATEGORIES[st.category] ? st.category : DEFAULT_CATEGORY;
+  const cat = ownValue(CATEGORIES, st.category) ? st.category : DEFAULT_CATEGORY;
   const path = st.view && st.view !== DEFAULT_VIEW ? `/${cat}/${st.view}` : `/${cat}`;
   const qs = p.toString();
   return qs ? `${path}?${qs}` : path;
 }
 
+/* ownValue(table, token): a lookup by a token from the URL. A plain `table[token]` also finds what every object
+   inherits, so /gateways/constructor would resolve to a function instead of being an unknown view. */
+function ownValue(table, token) { return Object.hasOwn(table, String(token)) ? table[token] : undefined; }
 /* Parse a path + query (+ optional legacy #hash) back into state.
    The bare root (and any unknown first segment) is the HOME landing page; a
    known category segment enters that category, with unknown views falling back
@@ -2811,11 +2877,11 @@ function encodeUrl(st) {
 function decodeUrl(pathname, search, hash) {
   const st = newState();
   const segs = String(pathname || "/").split("/").filter(Boolean);
-  // Resolve a raw view token to a real view, honoring legacy aliases (results->passthrough,
-  // charts->method) so old shared/deep links keep landing on a live tab.
-  const resolveView = (v) => (VIEWS.includes(v) ? v : VIEW_ALIASES[v] || null);
+  // Resolve a raw view token to a real view, honoring legacy aliases (results->performance and the
+  // rest of VIEW_ALIASES) so old shared/deep links keep landing on a live tab.
+  const resolveView = (v) => (VIEWS.includes(v) ? v : ownValue(VIEW_ALIASES, v) || null);
   let i = 0;
-  if (segs[i] && CATEGORIES[segs[i]]) {
+  if (ownValue(CATEGORIES, segs[i])) {
     st.category = segs[i++];
     if (segs[i] && resolveView(segs[i])) st.view = resolveView(segs[i]);
   } else {
@@ -2844,7 +2910,7 @@ function decodeUrl(pathname, search, hash) {
   // Accept any real, sortable column id from any tab; renderTable snaps it back to the tab's
   // default if it does not belong to the resolved view. A retired throughput sort id (?sort=rps20 /
   // ?sort=rpsmax, in every Performance link ever shared) maps onto the column that carries that ranking now.
-  const rawSort = SORT_ALIASES[p.get("sort")] || p.get("sort");
+  const rawSort = ownValue(SORT_ALIASES, p.get("sort")) || p.get("sort");
   if (rawSort && ALL_COLUMN_IDS.has(rawSort) && rawSort !== "sel") {
     st.sortCol = rawSort;
     st.sortDesc = p.get("dir") !== "asc";
@@ -2864,7 +2930,7 @@ function decodeUrl(pathname, search, hash) {
   // pinned pair, exactly the cell the old Matched tab showed.
   const rawConc = Number(p.get("conc"));
   // Any positive finite concurrency is accepted here: the data is not loaded when the URL is decoded, so
-  // it cannot be checked against concChoices(). A rung a gateway never drove renders as n/a for that row
+  // sanitizeState() checks it against concChoices() once it is. A rung a gateway never drove renders as n/a for that row
   // (frontierChooserCell), never as an interpolated or substituted reading.
   st.conc = Number.isFinite(rawConc) && rawConc > 0 ? rawConc : null;
   const mode = p.get("mode");
@@ -2881,6 +2947,7 @@ function decodeUrl(pathname, search, hash) {
      selecting on throughput and reporting memory is the defect per-cell measurement exists to remove. It
      lands on the memory default (Same) instead. (And ?mode=min on a perf tab lands on Peak rather than reading nothing.) */
   st.mode = resolveMode(st.mode, st.view);
+  if (st.view === "charts" && MEM_CHOOSER_MODES.has(p.get("mem"))) st.modeMemo.memory = p.get("mem");
   return st;
 }
 
@@ -2954,7 +3021,8 @@ function fmtTick(v) {
   // domain, so a sweep of ~0.25 req/s rungs draws gridlines at 0, 0.1 and 0.2 - and Math.round
   // labelled all three "0", a chart whose entire vertical scale reads zero for a gateway that was
   // measurably serving. Two significant figures separates 0.25 from 0.04 without inventing digits.
-  if (v > 0 && v < 1) return String(+v.toPrecision(2));
+  // The same up to 10, where a 0.5 or 2.5 step would otherwise label two gridlines alike.
+  if (v > 0 && v < 10) return String(+v.toPrecision(2));
   return String(Math.round(v));
 }
 
@@ -3237,21 +3305,23 @@ function initThemeToggle() {
 /* Per-tab caption: states in one line exactly which path this tab's numbers are, so a reader never
    has to guess what the ranking compares. No em dashes (house style). */
 // Short, one-idea-per-line captions (rendered on their own lines). Keep each line terse and concrete.
-// Per-mode caption for the cell-chooser tabs: says in one line exactly which cell(s) of the ONE 6x6 run
+// Per-mode caption for the cell-chooser tabs: says in one line exactly which cell(s) of the ONE matrix run
 // the table is showing, so a reader never has to guess what the numbers compare.
-// The streaming numbers may be matrix-sourced (projected from the 6x6 diagonal cell) OR stream-fallback
-// (a standalone stream suite, not the matrix). The caption must NOT hard-claim "the one 6x6 run" for
+// The streaming numbers may be matrix-sourced (projected from the diagonal cell) OR stream-fallback
+// (a standalone stream suite, not the matrix). The caption must NOT hard-claim "the one matrix run" for
 // streaming when the data is actually fallback (finding 12). Summarize the actual provenance across the
-// gateways so the lead line is honest: "the one 6x6 run" only when streaming really came from the matrix.
+// gateways so the lead line is honest: "the one matrix run" only when streaming really came from the matrix.
 function streamingProvenance(data) {
   const kinds = (data && data.gateways || []).map((g) => g.streaming && g.streaming.source && g.streaming.source.kind).filter(Boolean);
-  if (!kinds.length) return { all: null };
+  // `g.streaming` is only the headline cell: another cell of the matrix may have streamed where that one did not.
+  if (!kinds.length) return { all: (data && data.gateways || []).some((g) => Object.values((g.matrix && g.matrix.upstreams) || {})
+    .some((up) => Object.values((up && up.cells) || {}).some((c) => c && c.stream && c.stream.stream_served === true))) ? "matrix" : null };
   const allMatrix = kinds.every((k) => k === "matrix");
   const allFallback = kinds.every((k) => k !== "matrix");
   return { all: allMatrix ? "matrix" : allFallback ? "fallback" : "mixed" };
 }
-// The lead line for a chooser caption. For latency+throughput it is always the 6x6 matrix. For streaming
-// it depends on provenance: matrix → "the one 6x6 run"; fallback → the standalone stream suite (honest);
+// The lead line for a chooser caption. For latency+throughput it is always the matrix. For streaming
+// it depends on provenance: matrix → "the one matrix run"; fallback → the standalone stream suite (honest);
 // mixed → say so rather than over-claim.
 /* laneAgeSummary(data, lane): the age of the NEWEST record this lane actually shows across the board,
    from g.lane_measured_at (audit #8). "" when no gateway stamps that lane. */
@@ -3266,24 +3336,25 @@ function laneAgeSummary(data, lane, now = Date.now()) {
 function chooserLead(view, data) {
   // The frontier tab shows no latency column (its readings ARE the latency-bounded throughput), so its lead
   // must not promise one - the cell chooser it describes is the same one, though.
-  if (view === "frontier") return "Per-cell throughput from the one 6x6 run; the cell chooser picks which cell every row reads.";
+  if (view === "frontier") return "Per-cell throughput from the one matrix run; the cell chooser picks which cell every row reads.";
   if (view !== "streaming") {
-    // best_cell can be a perf-suite FALLBACK (no 6x6 cell for that gateway yet); claiming "the one 6x6 run"
+    // best_cell can be a perf-suite FALLBACK (no matrix cell for that gateway yet); claiming "the one matrix run"
     // for every row would contradict that row's own pill tooltip.
     const kinds = ((data && data.gateways) || []).map((g) => g.best_cell && g.best_cell.source && g.best_cell.source.kind).filter(Boolean);
     if (kinds.some((k) => k !== "matrix"))
-      return "Per-cell latency + throughput from the 6x6 run, except rows starred * (a standalone perf-suite fallback; per-row provenance on the Tested-on pill).";
-    return "Per-cell latency + throughput from the one 6x6 run.";
+      return "Per-cell latency + throughput from the matrix run, except rows starred * (a standalone perf-suite fallback; per-row provenance on the Tested-on pill).";
+    return "Per-cell latency + throughput from the one matrix run.";
   }
   const prov = streamingProvenance(data).all;
-  if (prov === "matrix") return "Per-cell streaming from the one 6x6 run.";
-  if (prov === "mixed") return "Streaming: some gateways from the 6x6 run, some from the standalone stream suite (per-row provenance in the drawer).";
-  // fallback (or no data yet): the streaming figures come from the standalone stream suite, not the matrix.
+  if (prov === "matrix") return "Per-cell streaming from the one matrix run.";
+  if (prov === "mixed") return "Streaming: some gateways from the matrix run, some from the standalone stream suite (per-row provenance in the drawer).";
+  if (prov == null) return "No streaming measurements on this board yet.";
+  // fallback: the streaming figures come from the standalone stream suite, not the matrix.
   // Age this tab by the STREAM SUITE's own stamp: the row badge ages the matrix, which this tab does not
   // show, so quoting the matrix age here would overstate the freshness of every number on it.
   // laneAgeSummary contributes ", measured 23 hours ago", so the clause it attaches to must not already
   // end in "measured", or the two collide into "measured, measured 23 hours ago".
-  return `Streaming from the standalone stream suite, not the 6x6 matrix${laneAgeSummary(data, "stream")}; each row's pill names the passthrough it ran on.`;
+  return `Streaming from the standalone stream suite, not the matrix${laneAgeSummary(data, "stream")}; each row's pill names the passthrough it ran on.`;
 }
 /* A TAB'S PROSE, SPLIT BY WHERE IT BELONGS ON THE PAGE: `{ lead, notes }`.
    THE OWNER'S INSTRUCTION, VERBATIM: "1-2 sentence english, definitions go below data table like
@@ -3330,6 +3401,7 @@ function chooserCaption(view, st, data) {
 function memoryCaption(data = state.data, st = state) {
   const w = boardMemWindows(data);
   const I = memWindowLabel(w.idle), R = memWindowLabel(w.recovery);
+  if (!hasPerCellMemory(data) && !hasLegacyMemory(data)) return { lead: ["No memory measurements on this board yet."], notes: [] };
   if (!hasPerCellMemory(data)) {
     return {
       lead: [`An identical fixed load on each gateway's PEAK cell, measured on a fresh cold-restarted process (${I} idle → load → recovery, reported over its final ${R}).`],
@@ -3393,9 +3465,9 @@ function frontierCaption(st = state, data = state.data) {
       `Read across a row, not down a column: a flat row holds its rate even under a tight tail, and a row that climbs needs a loose tail to go fast.`,
     ],
     notes: [
-      `Each reading is the most requests/sec that cell carried while 99% of requests finished under that bound and it failed no request it accepted. Published as a single number, a flat row and a climbing row look comparable, and they are not the same machine.`,
-      `The ${boundLabel(sel)} column is the one the Performance tab ranks and is marked here; every other column is published on every cell too, so nothing is chosen for you. "≥" marks a reading whose sweep ran out of ladder while still qualifying: a floor, not a maximum. "tail" under a number is the tail that reading actually produced, never the bound.`,
-      `A "0 · no tested concurrency met this bound" is a MEASUREMENT: the gateway served cleanly and no concurrency it was offered kept 99% of requests under that bound. It is not missing data - a cell with no measurement at all reads "no frontier" instead - and the difference matters most on the slowest rows, where five of the six columns can be that finding.`,
+      `Each reading is the most requests/sec that cell carried while 99% of requests finished under that bound. ${WINDOW_RULE} Published as a single number, a flat row and a climbing row look comparable, and they are not the same machine.`,
+      `The ${boundLabel(sel)} column is ${selectedConc(st) != null ? "the tail-latency bound you selected" : "the one the Performance tab ranks"} and is marked here; every other column is published on every cell too, so nothing is chosen for you. "≥" marks a reading whose sweep ran out of ladder, or was stopped early by the rig, while still qualifying: a floor, not a maximum. "tail" under a number is the tail that reading actually produced, never the bound.`,
+      `An "n/a · no tested concurrency met this bound" is a MEASUREMENT: the gateway served cleanly and no concurrency it was offered kept 99% of requests under that bound. It is not missing data - a cell with no measurement at all reads "no frontier" instead - and the difference matters most on the slowest rows, where five of the six columns can be that finding.`,
       HELD_REFERENCE,
       chooserLead("frontier", data),
     ] };
@@ -3606,8 +3678,8 @@ function renderTable() {
   // tabs, or a cross-tab sort id arrived from a shared URL).
   if (TABLE_VIEWS.has(state.view) && !cols.some((c) => c.id === state.sortCol && c.sortable !== false)) {
     // The Frontier tab's default sort is the SELECTED bound's column (as decodeUrl and encodeUrl both say),
-    // not VIEW_SORT's fixed f10: snapping to f10 ranked by 10 ms while another bound was highlighted, and
-    // encodeUrl then emitted ?sort=f10 as a non-default sort.
+    // not VIEW_SORT's fixed fnone: snapping to fnone would rank with no bound while another bound was
+    // highlighted, and encodeUrl would then emit ?sort=fnone as a non-default sort.
     state.sortCol = view === "frontier" ? boundColId(selectedBound(state)) : (VIEW_SORT[view] || cols[cols.length - 1].id);
     const dc = cols.find((c) => c.id === state.sortCol);
     state.sortDesc = dc ? dc.desc !== false : true;
@@ -3642,7 +3714,8 @@ function renderTable() {
      being shown a ranking of. */
   const tiedWithPrev = tiedRuns(rows, col, state, rigResolutionPct(state.data));
   const baseline = data.rank_baseline || null;
-  const moves = baseline ? rankMovements(rows, baseline.gateways, col, state.sortDesc, tiebreak) : new Map();
+  // Over the whole board, not the filtered rows: a search must not change what place a gateway holds.
+  const moves = baseline ? rankMovements(data.gateways, baseline.gateways, col, state.sortDesc, tiebreak) : new Map();
   const rankNote = document.getElementById("rank-baseline-note");
   if (rankNote) {
     rankNote.hidden = !baseline;
@@ -3769,7 +3842,8 @@ function initFilterControls() {
     renderTable();
     syncUrl(true);
   });
-  const onSame = () => { state.sameDialect = same.value; renderTable(); syncUrl(true); };
+  // A pick is pinned exactly as a ?d= is, so the memory tab's data-derived default never replaces it.
+  const onSame = () => { state.sameDialect = same.value; state.sameDialectPinned = true; renderTable(); syncUrl(true); };
   const onCustom = () => { state.xlateIn = cin.value; state.xlateOut = cout.value; renderTable(); syncUrl(true); };
   if (same) same.addEventListener("change", onSame);
   if (cin) cin.addEventListener("change", onCustom);
@@ -3809,12 +3883,17 @@ function renderBoundChooser() {
   const seg = document.getElementById("bound-seg");
   if (!seg) return;
   const sel = selectedBound(state);
+  // Only the Performance tab reads the pinned concurrency, and its Req/s column then ignores the bound.
+  const pin = state.view === "performance" ? selectedConc(state) : null;
   seg.innerHTML = BOUND_CHOICES.map((b) =>
     `<button type="button" class="seg-btn${(b == null ? sel == null : b === sel) ? " active" : ""}" ` +
     `data-bound="${b == null ? "none" : b}" role="tab" aria-selected="${(b == null ? sel == null : b === sel) ? "true" : "false"}" ` +
-    `title="${esc(`Rank the board on the req/s each gateway's chosen cell carried ${boundClause(b)}`)}">${esc(boundLabel(b))}</button>`).join("");
+    `title="${esc(pin != null ? "Does not change the Req/s column while a concurrency is chosen. Set Concurrency to Best to rank at a bound."
+      : `Rank the board on the req/s each gateway's chosen cell carried ${boundClause(b)}`)}">${esc(boundLabel(b))}</button>`).join("");
   const note = document.getElementById("bound-note");
-  if (note) note.textContent = `showing the req/s each gateway's chosen cell carried ${boundClause(sel)}`;
+  if (note) note.textContent = pin != null
+    ? `does not apply here: the req/s shown are what each gateway's chosen cell carried at ${fmtInt(pin)} concurrent requests, whatever the latency`
+    : `showing the req/s each gateway's chosen cell carried ${boundClause(sel)}`;
 }
 /* THE CONCURRENCY CONTROL. "Best" is the default and the first option, because each gateway's own peak
    is the honest headline for a single gateway - and because a control that opens on a pinned rung would
@@ -4415,17 +4494,18 @@ function drawerHtml(g, st = state) {
       // Each metric is a sealed envelope; metric() reads it (a suppressed metric is absent, reads nothing
       // here since we filter na). The operating concurrency travels INSIDE the envelope (env.concurrency).
       // A MEASURED FAILURE stays a row (red, with its counts) rather than vanishing with the
-      // genuinely-absent metrics, and a measured zero carries its short reason - the drawer must
+      // genuinely-absent metrics, as does a bound no tested concurrency met (`c.why`), and a measured zero
+      // carries its short reason - the drawer must
       // tell the same story the table does, or the two surfaces disagree about the same envelope.
       // `m.cell` is a metric whose value is a reading PLUS its evidence (the frontier), so the record does
       // not carry a plain envelope under `m.k` and the cell renderer is the metric's own. Everything else is
       // an envelope read through metric(), exactly as before.
-      h += `<dl>` + l.metrics.map((m) => ({ m, c: m.cell ? m.cell(j, st) : metric(j[m.k], m.fmt) })).filter((x) => !x.c.na || x.c.failed).map(({ m, c }) => {
+      h += `<dl>` + l.metrics.map((m) => ({ m, c: m.cell ? m.cell(j, st, g) : metric(j[m.k], m.fmt) })).filter((x) => !x.c.na || x.c.failed || x.c.why).map(({ m, c }) => {
         if (c.failed)
           return `<div><dt>${esc(txt(m.label))}</dt><dd class="failtext" title="${esc(c.note || "")}">${esc(c.text)}</dd></div>`;
         const conc = c.env && c.env.concurrency;
         const cc = conc != null && c.v > 0 ? ` (@ c=${fmtInt(conc)})` : "";
-        const zeroWhy = c.v === 0 && c.env && ZERO_WHY[c.env.note];
+        const zeroWhy = c.why || (c.v === 0 && c.env && ZERO_WHY[c.env.note]);
         // The recorded sample count behind a percentile (engine v1.1), when the record carries one.
         const n = m.k ? samplesNote(j, m.k) : "";
         const title = [c.note, n].filter(Boolean).join(" · ");
@@ -4465,7 +4545,7 @@ function drawerHtml(g, st = state) {
   // then bisects to the peak": nothing searches for a shape any more - every rung probed is a rung
   // considered, and the six published readings are maxima over subsets of these same points.
   h += `<section class="drawer-lane"><h4>The concurrency sweep</h4>` +
-    `<p class="lane-note muted">One sweep per cell, and every published throughput reading is a maximum over some subset of these same rungs: every point is a real probe, nothing decides when to stop looking. The marked dot is the reading at the bound the board is currently showing (${esc(boundLabel(selectedBound(st)))}), at the concurrency it was observed at.</p>` +
+    `<p class="lane-note muted">One sweep per cell, and every published throughput reading is a maximum over some subset of these same rungs: every point is a real probe, nothing decides when to stop looking. The marked dot is the reading at the selected tail-latency bound (${esc(boundLabel(selectedBound(st)))}), at the concurrency it was observed at.</p>` +
     `<div id="drawer-sweeps" class="sweeps"></div></section>`;
 
   /* OOTB config artifact: the exact as-shipped default config this gateway ran from (pointed at the
@@ -4486,18 +4566,18 @@ function drawerHtml(g, st = state) {
   }
   h += `</section>`;
   // ── Download results ──────────────────────────────────────────────────────────────────────────
-  // The downloadable per-gateway artifact IS the matrix result: its full 6x6 cell matrix (with the
+  // The downloadable per-gateway artifact IS the matrix result: its full cell matrix (with the
   // per-cell perf + streaming), the one memory read, the OOTB config, and the build/version stamp —
   // the gateway's COMPLETE record from data.json. Client-side blob, no server (see openDrawer's
   // [data-results-download] handler). Styled like the config Copy button.
   h += `<section class="drawer-lane"><h4>Results</h4>` +
-    `<p class="lane-note muted">The gateway's complete record — the full 6×6 matrix (per-cell perf + streaming), the memory read, the OOTB config, and the build stamp.</p>` +
+    `<p class="lane-note muted">The gateway's complete record - the full protocol matrix (per-cell perf + streaming), the memory read, the OOTB config, and the build stamp.</p>` +
     `<button type="button" class="results-download" data-results-download title="Download this gateway's full results as JSON">Download results (JSON)</button>` +
     `</section>`;
   return h;
 }
 
-/* The per-gateway results artifact: the gateway's COMPLETE record from data.json (matrix 6x6 cells +
+/* The per-gateway results artifact: the gateway's COMPLETE record from data.json (matrix cells +
    memory + OOTB config + build/version). Returned as pretty JSON for the client-side download. */
 function gatewayResultsJson(g) {
   return JSON.stringify(g, null, 2);
@@ -4686,12 +4766,12 @@ function compareBodyHtml(gws, st = state) {
       // absent rank as nothing; below-resolution ranks as 0).
       // `m.cell` is a metric that is a reading plus its own evidence (a frontier reading), whose renderer
       // travels with the metric; everything else is a plain envelope on the record.
-      const cells = recs.map((j) => (laneServed(j, l.flag) ? (m.cell ? m.cell(j, st) : metric(j[m.k], m.fmt)) : null));
+      const cells = recs.map((j, i) => (laneServed(j, l.flag) ? (m.cell ? m.cell(j, st, gws[i]) : metric(j[m.k], m.fmt)) : null));
       const bi = bestIndex(cells.map((c) => (c ? c.v : null)), m.best);   // a Set: every tied best
       h += `<tr><td class="metric">${esc(txt(m.label))}</td>` + cells.map((c, i) => {
         if (!c || c.na) {
           if (c && c.failed) return `<td class="na failcell" title="${esc(c.note || "")}">${esc(c.text)}</td>`;
-          if (c) return `<td class="na" title="${esc(c.note || "")}">${esc(c.text)}</td>`;
+          if (c) return `<td class="na" title="${esc(c.note || "")}">${esc(c.text)}${c.why ? `<span class="zero-why">${esc(c.why)}</span>` : ""}</td>`;
           const na = cmpAbsence(l, gws[i], recs[i], m.k, st);
           return `<td class="na" title="${esc(na.note)}">${esc(na.text)}</td>`;
         }
@@ -4717,7 +4797,7 @@ function compareBodyHtml(gws, st = state) {
     }
   }
   h += `</tbody></table></div>`;
-  h += `<p class="fineprint">Best value per row is highlighted, decided by the measurement (lower latency and memory, higher throughput). The sweep below each gateway is the one concurrency sweep its cell was measured on - every published throughput reading is a maximum over some subset of these same rungs - and the marked dot is the reading at the bound the board is currently showing, at the concurrency it was observed at.</p>`;
+  h += `<p class="fineprint">Best value per row is highlighted, decided by the measurement (lower latency and memory, higher throughput). The sweep below each gateway is the one concurrency sweep its cell was measured on - every published throughput reading is a maximum over some subset of these same rungs - and the marked dot is the reading at the selected tail-latency bound, at the concurrency it was observed at.</p>`;
   h += `<div id="cmp-sweeps" class="sweeps"></div>`;
   return h;
 }
@@ -4793,7 +4873,7 @@ function matrixCellTip(cell) {
 function cellPerfTip(cell, ingress, egress, best, boundMs = selectedBound()) {
   const p = cell && cell.served === true ? cell.perf : null;
   const rd = p ? frontierAt(frontierOf(p), boundMs) : null;
-  const rps = rd ? mval(rd.rps) : null;
+  const rps = rd ? mcode(rd.rps) : null;
   const lat = p ? mval(p.added_latency_p99_us) : null;
   // A record with no reading AT ALL at this bound has nothing to say about throughput here. It used to test
   // `isEnvelope(p.rps_sustained_20ms)`, i.e. "does this record carry the field"; the equivalent question now
@@ -4809,7 +4889,7 @@ function cellPerfTip(cell, ingress, egress, best, boundMs = selectedBound()) {
     return lat != null ? `+${fmtInt(lat)} µs p99 added (no reading at ${boundLabel(boundMs)}: ${why})` : "";
   }
   const bpRd = frontierAt(frontierOf(best), boundMs);
-  const bp = cellPath(best), bRps = bpRd ? mval(bpRd.rps) : null;
+  const bp = cellPath(best), bRps = bpRd ? mcode(bpRd.rps) : null;
   // The bound is NAMED, and the "≥" travels: a floor stated as a ceiling is the one thing this popup must
   // never do (the sweep ran out of ladder; the rate is real and maximality is not established).
   let s = `${rd.lower_bound === true ? "≥ " : ""}${fmtRate(rps)} req/s ${boundClause(boundMs)}`;
@@ -4842,6 +4922,7 @@ function cellPopFull(g, ingress, egress) {
   const pushRow = (lbl, c) => {
     if (!c.na) rows.push(`<div><span>${lbl}</span><b>${esc(c.text)}</b></div>`);
     else if (c.failed) rows.push(`<div><span>${lbl}</span><b class="failtext" title="${esc(c.note || "")}">${esc(c.text)}</b></div>`);
+    else if (c.why) rows.push(`<div><span>${lbl}</span><b class="muted" title="${esc(c.note || "")}">${esc(`${c.text} (${c.why})`)}</b></div>`);
   };
   const perfRow = (key, fmt, lbl) => pushRow(lbl, chooserPerfCell(g, key, fmt, st));
   perfRow("added_latency_p50_us", fmtAdded, "Added latency p50");
@@ -4858,7 +4939,7 @@ function cellPopFull(g, ingress, egress) {
   {
     const lbl = esc(boundColLabel(selectedBound(state)));
     const c = frontierChooserCell(g, st, selectedBound(state));
-    if (!c.na) pushRow(lbl, c);
+    if (!c.na || c.failed || c.why) pushRow(lbl, c);
     else rows.push(`<div><span>${lbl}</span><b class="muted" title="${esc(c.note || "")}">${esc(c.text)}</b></div>`);
   }
   const streamRow = (key, fmt, lbl) => pushRow(lbl, chooserStreamCell(g, key, fmt, st));
@@ -5004,8 +5085,8 @@ function renderMatrix() {
             // colour-only: it rides as the accessible name, and the cell is focusable so the popup opens
             // from the keyboard too (focus/blur below mirror mouseenter/mouseleave).
             const aria = `${MATRIX_LABELS[c] || c} in, ${MATRIX_LABELS[e] || e} upstream: ${label}`;
-            // "not declared" shares the grey notconf class with "not configured" (cellState); the extra
-            // class only lets the two engine states look different, as the legend promises.
+            // "not declared" shares the grey notconf colour with "not configured" (cellState); the extra class
+            // only names the state. The words are in the accessible name and the popup.
             const decl = label === "not declared" ? " notdecl" : "";
             return `<td><span class="cell ${cls}${decl}${diag}" tabindex="0" role="img" aria-label="${esc(aria)}" data-gw="${esc(g.key)}" data-egress="${esc(e)}" data-cell="${esc(c)}"></span></td>`;
           }).join("")
@@ -5081,7 +5162,7 @@ function renderMatrix() {
 function chartBasis(metric, st = state) {
   let cell;
   if (metric.id === "rss") {
-    const mm = memoryMode(st);
+    const mm = memoryMode(memoryTabState(st));
     cell = mm === "min" ? "each gateway's cell with its lowest steady-state RSS"
       : mm === "max" ? "each gateway's cell with its highest steady-state RSS"
       : mm === "same" ? `the ${MATRIX_LABELS[st.sameDialect] || st.sameDialect}→${MATRIX_LABELS[st.sameDialect] || st.sameDialect} cell on every gateway`
@@ -5095,7 +5176,9 @@ function chartBasis(metric, st = state) {
   const bound = metric.id === "rps"
     ? (sb == null ? " with no tail-latency bound" : ` at the ${boundLabel(sb)} tail-latency bound`)
     : "";
-  return `Read on ${cell}${bound}, as last chosen on the table tabs.`;
+  // Peak memory follows a Same or Custom of the other charts even when the Memory tab was changed after it.
+  const shared = metric.id === "rss" && (st.mode === "same" || st.mode === "custom");
+  return `Read on ${cell}${bound}, ${shared ? "the cell the other charts also read" : "as last chosen on the table tabs"}.`;
 }
 function renderCharts() {
   const panel = document.getElementById("chart-panel");
@@ -5128,8 +5211,11 @@ function renderCharts() {
   const missing = roster.filter((g) => !rows.some((r) => r.key === g.key));
 
   if (!rows.length) {
-    panel.innerHTML = `<p class="muted">No gateway on this board carries ${esc(metric.label)} yet.</p>`;
-    note.textContent = "";
+    const why = missing.length ? `No gateway shown has a value for ${metric.label} on the chosen cell.`
+      : (state.data.gateways || []).length ? "No gateway matches the current search or filters."
+      : `No gateway on this board carries ${metric.label} yet.`;
+    panel.innerHTML = `<p class="muted">${esc(why)}</p>`;
+    note.innerHTML = missing.length ? `${esc(chartBasis(metric, state))}<br>${esc(chartMissingText(metric, missing, state))}` : "";
     return;
   }
   const alt = rankedBarsAlt(rows, metric);
@@ -5150,7 +5236,7 @@ function renderCharts() {
       : "") +
     (metric.log ? " Drawn on a log scale: this metric spans orders of magnitude, and a linear axis would collapse most of the field into the width of a line." : "") +
     (missing.length
-      ? `<br>Not shown (no value on the chosen cell): ${missing.map((g) => esc(g.display || g.key)).join(", ")}.`
+      ? `<br>${esc(chartMissingText(metric, missing, state))}`
       : "");
 }
 
@@ -5270,8 +5356,10 @@ function drawRankedBars(canvas, rows, metric, theme = {}, range = "full") {
 
 /* A decade label in the metric's own units: "100 µs" reads, "0.0001 s" does not. */
 function fmtChartTick(v, unit) {
-  if (unit === "µs") return v >= 1e6 ? `${v / 1e6} s` : v >= 1000 ? `${v / 1000} ms` : `${v} µs`;
-  if (unit === "USD") return v >= 1 ? `$${v}` : `$${v.toFixed(String(v).length)}`;
+  // Ticks are sums of steps (0.1 + 0.2), so the binary rounding error is dropped before printing.
+  const clean = (x) => +x.toPrecision(12);
+  if (unit === "µs") return v >= 1e6 ? `${clean(v / 1e6)} s` : v >= 1000 ? `${clean(v / 1000)} ms` : `${clean(v)} µs`;
+  if (unit === "USD") return `$${clean(v)}`;
   return fmtTick(v);
 }
 function fmtChartValue(v, unit) {
@@ -5670,8 +5758,15 @@ function renderArchived() {
   const fmtUs = (v) => (typeof v === "number" && Number.isFinite(v)
     ? (v >= 1000 ? `${(v / 1000).toFixed(1)} ms` : `${Math.round(v)} µs`)
     : "n/a");
-  const fmtRps = (v) => (typeof v === "number" && Number.isFinite(v) ? fmtInt(Math.round(v)) : "n/a");
   const fmtRss = (v) => (typeof v === "number" && Number.isFinite(v) ? `${v.toFixed(1)} MiB` : "n/a");
+  // One table cell holding `[label, cell]` readings: each keeps the text, the reason and the tooltip the board gives it.
+  const readingsTd = (readings) => {
+    const cells = readings.map(([, c]) => c);
+    const texts = [...new Set(cells.map((c) => c.text))];
+    const said = (key) => [...new Set(readings.filter(([, c]) => c[key]).map(([label, c]) => `${label ? `${label}: ` : ""}${c[key]}`))].join(" · ");
+    return `<td class="nw${cells.every((c) => c.na) ? " na" : ""}" title="${esc(said("note"))}">${esc(texts.length === 1 && cells[0].na ? texts[0] : cells.map((c) => c.text).join(" / "))}${
+      said("why") ? ` <span class="zero-why">${esc(said("why"))}</span>` : ""}</td>`;
+  };
   tbody.innerHTML = rows.map((g) => {
     const c = LANG_COLORS[g.lang] || LANG_COLORS.Other;
     const name = gwLink(g);
@@ -5681,28 +5776,27 @@ function renderArchived() {
       ? `<a href="${esc(BENCH_REPO)}/tree/${esc(g.engine_commit)}/engine" target="_blank" rel="noopener" title="${esc(g.engine_commit)}"><code>${esc(engShort)}</code></a>`
       : `<span class="muted">n/a</span>`;
     const oo = g.openai_to_openai || {};
-    const latTxt = (oo.added_latency_p50_us != null || oo.added_latency_p99_us != null)
-      ? `${fmtUs(oo.added_latency_p50_us)} / ${fmtUs(oo.added_latency_p99_us)}`
-      : "n/a";
-    const rps10 = fmtRps(oo.rps_10ms);
-    const rpsMax = fmtRps(oo.rps_unbounded);
-    const rpsTxt = (oo.rps_10ms != null || oo.rps_unbounded != null) ? `${rps10} / ${rpsMax}` : "n/a";
+    const withdrawnNote = g.withdrawn ? `Final run withdrawn: ${g.withdrawn.reason || "no reason recorded"}` : "";
+    const read = (c) => (withdrawnNote ? { v: null, text: "n/a", na: true, note: withdrawnNote } : c());
+    const p99 = read(() => metric(oo.added_latency_p99_us, fmtUs));
+    // A cell with no performance block at all has one reason, and the latency already carries it.
+    const rate = (ms) => read(() => (p99.na && !frontierOf(oo).length ? p99 : frontierCell(oo, ms)));
     const pairsTxt = typeof g.served_pairs === "number" ? `${g.served_pairs}/36` : "n/a";
     const evidenceLinks = [
       g.run_id ? `<a href="/gateways/runs/${encodeURIComponent(g.run_id)}">Run evidence</a>` : "",
-      `<a href="/gateways/${encodeURIComponent(g.key)}/history">History</a>`,
-    ].filter(Boolean).join(" · ");
+      g.has_history === false ? "" : `<a href="/gateways/${encodeURIComponent(g.key)}/history">History</a>`,
+    ].filter(Boolean).join(" · ") || "n/a";
     return `<tr data-archived-gw="${esc(g.key)}">
       <td class="name">${name}</td>
       <td><span class="lang-chip" style="background:${c}">${esc(g.lang || "Other")}</span></td>
       <td class="build"><span title="${esc(g.build || g.version || "")}">${esc(g.version || "n/a")}</span></td>
       <td class="lastrun">${measuredDate ? `<time datetime="${esc(g.measured_at)}" title="${esc(g.measured_at)}">${esc(measuredDate)}</time>` : `<span class="muted">n/a</span>`}</td>
       <td class="nw">${engHtml}</td>
-      <td class="nw">${esc(latTxt)}</td>
-      <td class="nw">${esc(rpsTxt)}</td>
-      <td class="nw">${esc(fmtRss(oo.steady_state_rss_mib))}</td>
+      ${readingsTd([["p50", read(() => metric(oo.added_latency_p50_us, fmtUs))], ["p99", p99]])}
+      ${readingsTd([["≤10 ms", rate(10)], ["max", rate(null)]])}
+      ${readingsTd([["", read(() => metric(oo.steady_state_rss_mib, fmtRss))]])}
       <td class="nw">${esc(pairsTxt)}</td>
-      <td class="archived-reason">${esc(g.reason || "")}</td>
+      <td class="archived-reason">${esc(g.reason || "")}${withdrawnNote ? ` <strong>${esc(withdrawnNote)}</strong>` : ""}</td>
       <td class="nw">${evidenceLinks}</td>
     </tr>`;
   }).join("");
@@ -5810,12 +5904,12 @@ function showView(view) {
      URL named. */
   const leaving = modeFamily(state.view);
   state.view = view;
-  // Memory's data-derived Same default is seeded on ARRIVAL at memory, not once globally at boot, so
-  // the other tabs keep the dialect default they declare (see seedMemorySameDialect).
-  seedMemorySameDialect();
   const nx = modeOnArrival(leaving, view, state.mode, state.modeMemo);
   state.mode = nx.mode;
   state.modeMemo = nx.memo;
+  // Memory's data-derived Same default is seeded on ARRIVAL at memory, not once globally at boot, so
+  // the other tabs keep the dialect default they declare (see seedMemorySameDialect).
+  seedMemorySameDialect();
   // Home is the root above the category nav: the header's category row, tab bar
   // and category tagline belong to the category view only, so a body class hides
   // them (style.css) while the home hero carries the brand treatment instead.
@@ -5839,8 +5933,10 @@ function showView(view) {
   // class of claim - a surface implying a bound it did not use - that the frontier exists to end.
   const bound = document.getElementById("bound-chooser");
   if (bound) bound.classList.toggle("hidden", !BOUND_VIEWS.has(view));
-  // Switching between table tabs changes columns/caption/filtering, so re-render the table.
+  // Switching between table tabs changes columns/caption/filtering, so re-render the table. The charts read
+  // the cell, bound and search chosen on those tabs, so arriving at Charts redraws them too.
   if (TABLE_VIEWS.has(view) && state.data) { renderFilters(); renderTable(); }
+  if (view === "charts" && state.data) renderCharts();
   updateTitle();
 }
 function initTabs() {
@@ -5853,6 +5949,11 @@ function initTabs() {
 
 /* ---- boot ------------------------------------------------------------------- */
 function applyState(st) {
+  // The remembered modes come from a Charts address, so Back and a reload of it draw the same cells. No other
+  // address names the Memory tab's choice, so there a Min or Max stays remembered. Same and Custom do not: the
+  // dialects they name are replaced below.
+  const chosen = state.view === "memory" ? state.mode : state.modeMemo.memory;
+  const keep = st.view !== "charts" && (chosen === "min" || chosen === "max");
   Object.assign(state, {
     category: st.category, view: st.view, q: st.q, sortCol: st.sortCol, sortDesc: st.sortDesc,
     needStream: st.needStream, needXlate: st.needXlate,
@@ -5860,7 +5961,7 @@ function applyState(st) {
     // default in place (newState), never undefined - selectedBound() would coerce it back anyway, but a
     // state field that means "unbounded" when absent is exactly the confusion this board is removing.
     bound: st.bound === null || FRONTIER_BOUNDS_MS.includes(st.bound) ? st.bound : DEFAULT_BOUND_MS,
-    mode: st.mode, sameDialect: st.sameDialect, sameDialectPinned: st.sameDialectPinned,
+    mode: st.mode, modeMemo: keep ? { ...st.modeMemo, memory: chosen } : st.modeMemo, sameDialect: st.sameDialect, sameDialectPinned: st.sameDialectPinned,
     xlateIn: st.xlateIn, xlateOut: st.xlateOut,
     cmp: st.cmp, cmpOpen: st.cmpOpen, drawer: st.drawer,
     // THE PINNED RUNG IS SHAREABLE STATE TOO. decodeUrl parses ?conc= and encodeUrl writes it; leaving it
@@ -5881,14 +5982,15 @@ function applyState(st) {
    whose own default is the declared one, which is exactly why syncUrl only omits ?d= on memory - had
    its dialect silently rewritten from the data before it rendered a single row. The seed now happens on
    arrival at memory (and at boot when memory IS the arrival tab), so a tab gets the default it declares
-   rather than another tab's. */
+   rather than another tab's. Leaving memory puts the declared default back, except on Charts in Own cell,
+   whose memory chart draws the cell the Memory tab shows. */
 function seedMemorySameDialect() {
-  if (state.view !== "memory" || state.sameDialectPinned || !state.data) return;
-  const w = widestDialect(state.data);
-  if (w) state.sameDialect = w;
+  if (state.sameDialectPinned || !state.data) return;
+  const readsMemory = state.view === "memory" || (state.view === "charts" && state.mode === "peak");
+  state.sameDialect = (readsMemory && widestDialect(state.data)) || newState().sameDialect;
 }
 
-/* Drop selections that reference gateways no longer in data.json (removed
+/* Drop selections that reference gateways or rungs not in data.json (removed
    entrants linger in shared URLs); a shrunken compare set must not leave the
    panel open on a partial table. */
 function sanitizeState() {
@@ -5896,6 +5998,8 @@ function sanitizeState() {
   seedMemorySameDialect();
   state.cmp = state.cmp.filter((k) => gws.some((g) => g.key === k));
   if (state.cmp.length < 2) state.cmpOpen = false;
+  // A ?conc= nobody drove has no option in the selector, which would read "Best" over a pinned table.
+  if (state.conc != null && !concChoices(state.data).includes(state.conc)) state.conc = null;
   if (state.drawer && !gws.some((g) => g.key === state.drawer)) state.drawer = null;
 }
 
@@ -5905,12 +6009,12 @@ function renderAll() {
   renderHome();
   renderGateways();
   renderArchived();
-  // showView() already rendered the filters and the table for a table view; rendering them again doubled
-  // the most expensive step of every renderAll (theme toggle, navigation, popstate).
+  // showView() already rendered the table for a table view and the charts for the Charts view; rendering them
+  // again doubled the most expensive step of every renderAll (theme toggle, navigation, popstate).
   if (!(TABLE_VIEWS.has(state.view) && state.data)) { renderFilters(); renderTable(); }
   renderCompareBar();
   renderMatrix();
-  renderCharts();
+  if (state.view !== "charts") renderCharts();
   renderStatic();
   if (state.drawer) openDrawer(state.drawer);
   if (state.cmpOpen && state.cmp.length >= 2) renderCompare();
@@ -6015,11 +6119,11 @@ function renderForPublication(data, url) {
 if (NODE) {
   /* Exports for the node smoke test (site/test.mjs). */
   return {
-    renderForPublication, restorePublicationViews,
+    renderForPublication, restorePublicationViews, showView,
     newState, encodeUrl, decodeUrl, viewPath, applyFilters,
     fmtStamp, fmtAge, stampWithAge, measuredBadge, engineBadge,
     drawSweep, niceStep, fmtTick, COLUMN_SETS, columnsFor, PERF_VIEWS, TABLE_VIEWS, VIEW_SORT, LANES, naText, stripRigPaths,
-    cellState, matrixCellTip, cellPerfTip, passCell, xlateCell, streamCell, memCell, rssSparkline, hasTranslation, CATEGORIES, DEFAULT_CATEGORY, VIEWS,
+    cellState, matrixCellTip, cellPerfTip, passCell, streamCell, memCell, rssSparkline, hasTranslation, CATEGORIES, DEFAULT_CATEGORY, VIEWS,
     CHOOSER_MODES, MODE_LABELS, MODE_TIPS, chooserCellPerf, chooserDialects, chooserPerfCell, chooserCellStream, chooserStreamCell, chooserHasCell, deltaToPeak, cellPopFull,
     // memory cell chooser (Min | Max | Same | Custom, never Peak) + the matrix roster hole-closer.
     MEM_CHOOSER_MODES, CHOOSER_VIEWS, modesFor, defaultMode, resolveMode, modeFamily, modeOnArrival, memoryMode,

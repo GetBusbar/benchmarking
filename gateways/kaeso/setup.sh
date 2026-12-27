@@ -40,21 +40,25 @@ fi
 # Run setup only if no user exists yet (idempotent across warm restarts, fresh on cold restarts).
 setup_output="$(docker exec "$GW_CONTAINER" /usr/local/bin/kaeso-instance setup-link 2>&1 || true)"
 setup_token="$(printf '%s' "$setup_output" | sed -nE 's/.*#token=([^[:space:]]+).*/\1/p' | head -n 1)"
+# No token is normal when a user already exists; otherwise this output is the only clue.
+[ -n "$setup_token" ] || echo "kaeso setup: no setup token, assuming this instance is already configured; setup-link said: ${setup_output}" >&2
 
 if [ -n "$setup_token" ]; then
   api_call() {
     local method="$1" path="$2" body="${3:-}"
     local code
+    : > "$RESP"   # curl leaves the last answer in place when no body arrives
+    # || true: a transport error is reported below, as HTTP 000, instead of ending the script in silence.
     if [ -n "$body" ]; then
       code="$(curl -s -m 15 -o "$RESP" -w '%{http_code}' -c "$JAR" -b "$JAR" \
         -X "$method" "${BASE}/platform/v1/${path}" \
         -H "Origin: ${ORIGIN}" \
         -H "Content-Type: application/json" \
-        -d "$body")"
+        -d "$body")" || true
     else
       code="$(curl -s -m 15 -o "$RESP" -w '%{http_code}' -c "$JAR" -b "$JAR" \
         -X "$method" "${BASE}/platform/v1/${path}" \
-        -H "Origin: ${ORIGIN}")"
+        -H "Origin: ${ORIGIN}")" || true
     fi
     case "$code" in
       2*) return 0 ;;
@@ -122,11 +126,12 @@ fi
 for m in gpt-4o-mini gpt-5.4-mini claude-haiku-4-5 gemini-2.5-flash-lite amazon.nova-pro-v1:0; do
   ok=0
   for _ in $(seq 1 20); do
+    : > "$RESP"   # curl leaves the last answer in place when no body arrives
     curl -s -m 10 -X POST "${BASE}/v1/chat/completions" \
       -H "Content-Type: application/json" \
       -H "Authorization: Bearer ${GW_AUTH}" \
       -d "{\"model\":\"${m}\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":1}" \
-      -o "$RESP"
+      -o "$RESP" || true
     if python3 -c 'import json, sys; d=json.load(open(sys.argv[1])); assert not d.get("error"); assert any(isinstance(c.get("message",{}).get("content"),str) and c["message"]["content"].strip() for c in d.get("choices",[]))' "$RESP" 2>/dev/null; then
       ok=1
       break

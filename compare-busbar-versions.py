@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Side-by-side: busbar on the published board vs the busbar-151 evaluation entrant.
 
-Reads the published numbers from busbar's committed snapshot and the evaluation numbers from whatever
-the evaluation box has written so far - the final snapshot or the pulled partial `busbar-151.json` -
+Reads the published numbers from the busbar run the board takes each cell from (site/data.json, else the
+newest run that is not withdrawn), and the evaluation numbers from whatever the evaluation box has written
+so far - the final snapshot or the pulled partial `busbar-151.json` -
 so a cell can be compared the moment it lands rather than at the end of an 11-hour grid. EACH COLUMN IS
 LABELLED WITH THE BUILD ITS FILE SAYS IT MEASURED (`build`, e.g. getbusbar/busbar:1.5.1), never with a
 version typed into this script: busbar-151 is 1.5.1, and the column used to say 1.5.0.
@@ -17,6 +18,10 @@ import glob
 import json
 import os
 import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+from published_snapshots import published_snapshots  # noqa: E402
 
 
 def newest(pattern):
@@ -68,13 +73,15 @@ def frontier_rps(cell, bound_ms=10):
             v = r.get("rps")
             if v is not None:
                 return v, None
-            return None, "no rung held this bound"
+            at = "unbounded" if b is None else f"{b // 1000}ms"
+            entry = (cell.get("absences") or {}).get(f"perf.frontier.{at}.rps") or {}
+            return None, entry.get("reason") or "absent"
     return None, "no reading at this bound"
 
 
 def fmt(v, reason, unit="", pct=None):
     if v is None:
-        return f"— ({reason})"
+        return f"- ({reason})"
     s = f"{v:,.0f}{unit}" if isinstance(v, (int, float)) and abs(v) >= 100 else f"{v:,.2f}{unit}"
     return s if pct is None else f"{s}  ({pct:+.1f}%)"
 
@@ -107,28 +114,36 @@ ROWS = [
     ("growth rate",       "memory", "growth_rate_mib_per_min", " MiB/min", False),
 ]
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 pairs = sys.argv[1:] or ["openai>openai"]
 
-# The file actually LOADED is the one named in the header - the fallback used to load the newest busbar
-# snapshot while the header re-ran only the 2026-08-02 glob and printed '?' beside a hardcoded label.
-old_path = (newest(os.path.join(HERE, "results/snapshots/result_busbar_2026-08-02*.json"))
-            or newest(os.path.join(HERE, "results/snapshots/result_busbar_*.json")))
-old_doc = load(old_path)
+published = [(p, load(p), owns) for p, owns in published_snapshots(HERE)[0]
+             if os.path.basename(p).startswith("result_busbar_")]
+
+
+def published_cell(ingress, egress):
+    """(path, snapshot) of the run the board takes this busbar cell from: the newest when it names none."""
+    for path, doc, owns in reversed(published):
+        if owns(ingress, egress) and cell_of(doc, ingress, egress):
+            return path, doc
+    return None, None
+
+
 new_path = (newest(os.path.join(HERE, "results/snapshots/result_busbar-151_*.json"))
             or (os.path.join(HERE, "results/partial/busbar-151.json")
                 if os.path.exists(os.path.join(HERE, "results/partial/busbar-151.json")) else None))
 new_doc = load(new_path)
-old_label, new_label = label_of(old_doc, old_path), label_of(new_doc, new_path)
+new_label = label_of(new_doc, new_path)
 
-print(f"busbar {old_label} (published board)  <-  {os.path.basename(old_path) if old_path else 'none found'}")
 print(f"busbar {new_label} (busbar-151 eval)  <-  {os.path.basename(new_path) if new_path else 'not written yet'}")
 print()
 
 for pair in pairs:
     ing, _, eg = pair.partition(">")
+    old_path, old_doc = published_cell(ing, eg)
+    old_label = label_of(old_doc, old_path) if old_doc else "not published"
     a, b = cell_of(old_doc, ing, eg), cell_of(new_doc, ing, eg)
     print(f"=== {ing} > {eg} ===")
+    print(f"busbar {old_label} (published board)  <-  {os.path.basename(old_path) if old_path else 'none found'}")
     if not b:
         print(f"  {new_label} has not written this cell yet\n")
         continue

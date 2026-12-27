@@ -12,7 +12,7 @@
 // negative embarrasses the board; a false POSITIVE that flatters a gateway is the error this project
 // exists to not make.
 //
-// THE MOCK ALREADY OWNS THE DETECTION. Under `MOCK_RECORD=1` it records, per dialect, how many
+// THE MOCK ALREADY OWNS THE DETECTION. While its recorder is on it records, per dialect, how many
 // requests landed on that dialect's endpoint and whether the LAST body passed that dialect's own
 // request-shape check (`request_shape_ok`), plus the path and a body snippet as evidence.
 // `GET /__mock/state` returns the record and `POST /__mock/reset` clears it. So the whole of this
@@ -42,7 +42,7 @@
 // THREE ANSWERS, NOT TWO. `Some(true)` is proof of translation. `Some(false)` is proof of ITS ABSENCE
 // - the mock saw the request and it was not the egress dialect's shape. `None` is "not checked", and
 // it is a first-class answer rather than a failure: a diagonal cell has no translation to prove, a
-// mock started without MOCK_RECORD cannot answer at all, and a mock we could not reach tells us
+// mock whose recorder did not come on cannot answer at all, and a mock we could not reach tells us
 // nothing about the gateway. Collapsing any of those three into `false` would convict a gateway on
 // our own configuration, which is the same class of error in the opposite direction.
 
@@ -106,7 +106,7 @@ pub struct DialectState {
 /// The mock's recorder, as read back off `/__mock/state`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MockState {
-    /// Whether the mock was started with `MOCK_RECORD=1` at all. Served regardless of that flag
+    /// Whether the mock's recorder is on. Served in both states
     /// precisely so a caller can tell "recording off" from "no requests arrived" - two documents that
     /// would otherwise be byte-identical and mean opposite things.
     pub recording: bool,
@@ -172,9 +172,16 @@ pub fn parse_state(body: &[u8]) -> Result<MockState, String> {
     })
 }
 
+/// The gateway refreshing its model list by itself (`GET /v1/models`), which the mock files under
+/// `other`. It happens beside the cell's request and says nothing about where that request went.
+/// ONE request only: `last_path` describes the last, so in a longer row the cell's own may be hidden.
+fn is_model_discovery(name: &str, row: &DialectState) -> bool {
+    name == "other" && row.count == 1 && row.last_path.contains("/models")
+}
+
 /// THE VERDICT ITSELF, over an already-read recorder state. Pure.
 ///
-/// Separate from the driving below for the reason `apply_peak_verdict` is separate from `judge_cell`:
+/// Separate from the driving below so it can be tested without a rig:
 /// every branch here is a claim the board publishes about somebody's product, and none of them can be
 /// reached on demand from a fixture where one loopback server plays both the gateway and the mock.
 ///
@@ -209,8 +216,11 @@ pub fn verdict(state: &MockState, ingress: Dialect, egress: Dialect) -> Reverifi
     }
 
     // Nothing arrived on the egress endpoint. WHERE IT DID ARRIVE is the finding.
-    let elsewhere: Vec<(&String, &DialectState)> =
-        state.dialects.iter().filter(|(_, d)| d.count > 0).collect();
+    let elsewhere: Vec<(&String, &DialectState)> = state
+        .dialects
+        .iter()
+        .filter(|(n, d)| d.count > 0 && !is_model_discovery(n, d))
+        .collect();
     if elsewhere.is_empty() {
         // The mock saw nothing at all. This says nothing about the gateway: the request may have been
         // answered from a cache, refused before the upstream call, or never have left. Publishing
@@ -454,6 +464,10 @@ fn control_failed(outcome: Outcome) -> Option<String> {
             "this host could not open a connection (ephemeral ports or descriptors exhausted): {e}"
         )),
         Outcome::TimedOut => Some("timed out".to_string()),
+        // Nothing came back at all: the peer closed the connection, so there was nothing to parse.
+        Outcome::Malformed { seen, message } if seen.is_empty() => Some(format!(
+            "the connection closed without answering: {message}"
+        )),
         Outcome::Malformed { message, .. } => Some(format!("unparseable response: {message}")),
         // OUR OWN REFUSAL, and it lands here rather than anywhere near the cell's verdict for exactly
         // the reason this function exists: everything it returns is a RIG fault that makes the
@@ -608,6 +622,35 @@ mod tests {
         );
     }
 
+    // A gateway refreshing its model list while the cell's own request never went upstream (a cached
+    // answer, say) shows one row under `other`. That is not where the request landed.
+    #[test]
+    fn a_background_model_listing_is_not_where_the_request_landed() {
+        let mut s = state(true, &[("other", 1, false)]);
+        s.dialects
+            .get_mut("other")
+            .expect("the row above")
+            .last_path = "/v1/models".into();
+        let v = verdict(&s, Dialect::Openai, Dialect::Anthropic);
+        assert_eq!(v.verified, None, "{:?}", v.note);
+        assert!(v.note.unwrap_or_default().contains("never observed"));
+
+        let mut two = s.clone();
+        two.dialects.get_mut("other").expect("the row above").count = 2;
+        assert_eq!(
+            verdict(&two, Dialect::Openai, Dialect::Anthropic).verified,
+            Some(false),
+            "the listing was only the last of two, and the other one went somewhere"
+        );
+
+        let elsewhere = state(true, &[("other", 1, false)]);
+        assert_eq!(
+            verdict(&elsewhere, Dialect::Openai, Dialect::Anthropic).verified,
+            Some(false),
+            "any other path under `other` is still where the request went"
+        );
+    }
+
     // NOTHING ARRIVED is an absence of evidence, not evidence of absence. Publishing `false` here
     // would convict a gateway because our own observation failed.
     #[test]
@@ -675,6 +718,14 @@ mod tests {
     // beyond what `reverify_cell` itself sends, since this is standing in for the mock, not testing
     // this client's HTTP parsing (that is `http.rs`'s own job).
     fn fake_mock(recording: std::sync::Arc<std::sync::atomic::AtomicBool>) -> std::net::SocketAddr {
+        fake_mock_having_seen(recording, "{}")
+    }
+
+    /// `fake_mock`, reporting `dialects` as the JSON object of rows its recorder holds.
+    fn fake_mock_having_seen(
+        recording: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        dialects: &'static str,
+    ) -> std::net::SocketAddr {
         use std::io::{Read, Write};
         use std::net::TcpListener;
         let l = TcpListener::bind("127.0.0.1:0").expect("bind an ephemeral port to pick one");
@@ -714,7 +765,7 @@ mod tests {
                         "{}".to_string()
                     } else if first_line.contains("/__mock/state") {
                         format!(
-                            "{{\"recording\":{},\"dialects\":{{}}}}",
+                            "{{\"recording\":{},\"dialects\":{dialects}}}",
                             recording.load(std::sync::atomic::Ordering::SeqCst)
                         )
                     } else {
@@ -897,13 +948,7 @@ mod tests {
 
     // THE MODEL NAME THAT ACTUALLY GOES ON THE WIRE, not the one a helper would have returned.
     //
-    // `the_reverify_request_names_the_cells_own_egress_model` below recomputes `model_for` and
-    // `Dialect::body` by hand and asserts properties of THEIR return values. It never calls
-    // `reverify_cell`, so it cannot see which body this module really sends - and reverting the
-    // construction at the top of `drive_and_read` to `ingress.body(&cfg.model)`, the exact regression
-    // this module's largest comment block describes, leaves all thirteen tests in this file green.
-    //
-    // That defect is not hypothetical: naming the base model routes a model-routed gateway to its
+    // Naming the base model routes a model-routed gateway to its
     // OPENAI upstream, so the mock records openai, the egress under test is never exercised, and the
     // cell publishes "the gateway forwarded rather than translated" about a translation that was never
     // requested. It did that to 18 cells across 6 gateways in the 2026-07-28 field run.
@@ -944,6 +989,41 @@ mod tests {
         );
     }
 
+    // THE VERDICT IS WIRED TO THE RIGHT ROWS. Driven through the whole sequence: a request recorded on
+    // the EGRESS endpoint proves the translation, and one on the client's own INGRESS endpoint refutes it.
+    #[test]
+    fn the_egress_row_proves_a_translation_and_the_ingress_row_refutes_one() {
+        for (dialects, verified) in [
+            (r#"{"anthropic":{"count":1,"body_ok":true}}"#, Some(true)),
+            (r#"{"openai":{"count":1,"body_ok":true}}"#, Some(false)),
+        ] {
+            let gateway = fake_gateway(std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
+            let recording = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let mock_addr = fake_mock_having_seen(std::sync::Arc::clone(&recording), dialects);
+            let cfg = crate::run::test_fixture(gateway, mock_addr);
+            let v = reverify_cell(&cfg, &CellId::new("openai", "anthropic"), Dialect::Openai);
+            assert_eq!(v.verified, verified, "{dialects}: {:?}", v.note);
+        }
+    }
+
+    // A peer that hung up sent nothing to parse, and the reason says so.
+    #[test]
+    fn a_connection_closed_without_an_answer_is_not_called_unparseable() {
+        let why = |seen: &[u8]| {
+            control_failed(Outcome::Malformed {
+                seen: seen.to_vec(),
+                message: "connection reset".into(),
+            })
+            .expect("neither is an answer")
+        };
+        assert!(
+            why(b"").contains("closed without answering"),
+            "{}",
+            why(b"")
+        );
+        assert!(why(b"garbage").contains("unparseable response"));
+    }
+
     // An unreachable mock is a rig fault. It must not be published as the gateway failing to
     // translate, which is the same inversion `probe.rs` exists to prevent for the served verdict.
     #[test]
@@ -965,59 +1045,5 @@ mod tests {
             .note
             .unwrap_or_default()
             .contains("recorder could not be cleared"));
-    }
-
-    // RE-VERIFICATION MUST DRIVE THE CELL'S OWN WIRE.
-    //
-    // The path and headers were built from `id.egress` while the BODY carried the gateway's base
-    // model name. Most gateways here select their upstream BY MODEL NAME, so the base name routes to
-    // the openai upstream whatever the cell is about: the gateway behaved correctly, the mock
-    // recorded /v1/chat/completions, and this concluded the gateway "forwarded the ingress request
-    // rather than translating it". It published that about 18 cells across 6 gateways in the
-    // 2026-07-28 field run - including litellm-python, whose whole product is translation.
-    //
-    // A capability verdict is an accusation about somebody else's software. Making one from a
-    // request that asked for the wrong upstream is the worst way to be wrong.
-    #[test]
-    fn the_reverify_request_names_the_cells_own_egress_model() {
-        let cfg = crate::run::test_fixture(
-            "127.0.0.1:1".parse().expect("addr"),
-            "127.0.0.1:1".parse().expect("addr"),
-        );
-        let mut cfg = cfg;
-        cfg.model = "gpt-4o-mini".into();
-        cfg.egress_models = [
-            ("openai".to_string(), "gpt-4o-mini".to_string()),
-            ("anthropic".to_string(), "gpt-4o-mini-anthropic".to_string()),
-            ("gemini".to_string(), "gpt-4o-mini-gemini".to_string()),
-        ]
-        .into_iter()
-        .collect();
-
-        // What the measurement path sends for a cell, and therefore what re-verification must send:
-        // anything else re-verifies a route the cell never measured.
-        for egress in ["anthropic", "gemini"] {
-            let measured = crate::run::model_for(&cfg, egress);
-            assert_ne!(
-                measured, cfg.model,
-                "{egress} must resolve to its own model, or this test proves nothing"
-            );
-            let body = crate::ingress::Dialect::Openai.body(&measured);
-            assert!(
-                body.contains(&measured),
-                "the re-verify body must name the cell's egress model {measured}: {body}"
-            );
-            // The defect: the base name routes to the openai upstream on a model-routed gateway.
-            let wrong = crate::ingress::Dialect::Openai.body(&cfg.model);
-            assert!(
-                !wrong.contains(&measured),
-                "the base model {} must NOT be what a {egress} cell drives - that is the bug",
-                cfg.model
-            );
-        }
-
-        // An egress with no declared model falls back to the base name, and that is correct: there
-        // is no separate route to ask for.
-        assert_eq!(crate::run::model_for(&cfg, "openai"), "gpt-4o-mini");
     }
 }

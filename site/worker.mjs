@@ -9,14 +9,17 @@ import { DEFAULT_BOUND_MS } from "./seal.mjs";
 const DEFAULT_BOUND_TOKEN = DEFAULT_BOUND_MS == null ? "none" : String(DEFAULT_BOUND_MS);
 
 const caches = new WeakMap();
+// Only finished values are shared: a promise belongs to the request that started it, and stays pending for
+// good when that request is torn down first.
 function inputs(env) {
   if (!caches.has(env.ASSETS)) caches.set(env.ASSETS, new Map());
   const cache = caches.get(env.ASSETS);
-  return (path, json = true) => {
-    if (!cache.has(path)) cache.set(path, env.ASSETS.fetch(new Request(ORIGIN + path)).then(r => {
+  return async (path, json = true) => {
+    if (!cache.has(path)) {
+      const r = await env.ASSETS.fetch(new Request(ORIGIN + path));
       if (!r.ok) throw new Error(`Missing publication artifact: ${path}`);
-      return json ? r.json() : r.text();
-    }).catch(e => { cache.delete(path); throw e; }));
+      cache.set(path, json ? await r.json() : await r.text());
+    }
     return cache.get(path);
   };
 }
@@ -26,27 +29,42 @@ function text(value, type) { return new Response(value, { headers: { "Content-Ty
 // WITHDRAWN MEANS GONE FROM EVERY SURFACE. Retained releases, fields and datasets live in the
 // PUBLICATIONS store from before a withdrawal, so anything read from there that names a withdrawn
 // run's sha256 is refused (single resources) or dropped (lists), exactly like /api/v1/runs/<id>.
-async function withdrawnShas(env) {
+// A publication without the list withdraws nothing; a list that cannot be read must not read as empty.
+async function withdrawnRuns(env) {
   const response = await env.ASSETS.fetch(new Request(`${ORIGIN}/_publication/withdrawn-runs.json`));
-  return response.ok ? Object.keys(await response.json()) : [];
+  if (response.status === 404) return {};
+  if (!response.ok) throw new Error(`Withdrawal list unavailable: ${response.status}`);
+  return response.json();
 }
-const namesWithdrawn = (text, shas) => typeof text === "string" && shas.some(sha => text.includes(sha));
+const withdrawnShas = async env => new Set(Object.keys(await withdrawnRuns(env)));
+// One pass over the text however long the list is. A hash may sit inside a longer hex run, so every offset counts.
+function namesWithdrawn(text, shas) {
+  if (typeof text !== "string" || !shas.size) return false;
+  for (const [hex] of text.matchAll(/[a-f0-9]{64,}/g)) for (let i = 0; i + 64 <= hex.length; i++) if (shas.has(hex.slice(i, i + 64))) return true;
+  return false;
+}
 async function storedFieldWithdrawn(env, id, shas) {
-  if (!shas.length) return false;
+  if (!shas.size) return false;
   return namesWithdrawn(await env.PUBLICATIONS?.get(`fields/${id}`), shas) || namesWithdrawn(await env.PUBLICATIONS?.get(`field-evidence/${id}`), shas);
 }
 const WITHDRAWN = () => error(410, "This publication includes withdrawn runs and is unavailable.");
 const dashboard = new Set(["/", "/gateways", ...["memory", "performance", "frontier", "streaming", "matrix", "charts", "archived", "method"].map(v => `/gateways/${v}`)]);
-function parameters(url, allowed) {
-  for (const key of url.searchParams.keys()) {
+// `blank`: an HTML form submits the fields its reader left empty.
+function parameters(url, allowed, { blank = false } = {}) {
+  for (const [key, value] of url.searchParams) {
     if (!allowed.includes(key)) throw new RangeError(`Unknown parameter: ${key}`);
     if (url.searchParams.getAll(key).length !== 1) throw new RangeError(`Repeated parameter: ${key}`);
+    if (value === "" && !blank) throw new RangeError("Query values must not be empty");
   }
   return Object.fromEntries(url.searchParams);
 }
+// A shared page link collects tracking keys nobody typed. Pages drop them; the API still refuses them.
+function dropUnknown(url, allowed) {
+  for (const key of [...url.searchParams.keys()]) if (!allowed.includes(key)) url.searchParams.delete(key);
+}
+const oversized = () => error(413, "One measurement exceeds the response budget. Filter by gateway, ingress, egress and metric, or use /api/v1/summary and its raw evidence links.");
 function filterQuery(url, publication, allowed) {
   const q = parameters(url, allowed);
-  if (Object.values(q).some(v => v === "")) throw new RangeError("Query values must not be empty");
   for (const key of ["gateway", "a", "b"]) if (q[key] && !publication.gateways.some(g => g.id === q[key])) throw new URIError(`Unknown gateway: ${q[key]}`);
   for (const [key, known] of [["ingress", INGRESS_PROTOCOLS], ["egress", PROTOCOLS]]) if (q[key] && !known.includes(q[key])) throw new RangeError(`Unknown protocol: ${q[key]}`);
   if (q.metric && q.metric !== "throughput_rps" && !publication.metrics.includes(q.metric)) throw new RangeError(`Unknown metric: ${q.metric}`);
@@ -62,16 +80,26 @@ function integer(value, fallback, min, max) {
   if (!/^\d+$/.test(value) || Number(value) < min || Number(value) > max) throw new RangeError(`Expected integer from ${min} through ${max}`);
   return Number(value);
 }
+// The store throws for a cursor it never issued as it does when it is down: a first page that loads tells the two apart.
+async function listStored(env, options, cursor) {
+  if (cursor === undefined) return env.PUBLICATIONS.list(options);
+  try { return await env.PUBLICATIONS.list({ ...options, cursor }); }
+  catch { await env.PUBLICATIONS.list({ ...options, limit: 1 }); }
+  throw new RangeError("Unknown cursor: restart from the first page");
+}
 async function route(request, env) {
   const url = new URL(request.url), path = decodeURIComponent(url.pathname);
   // Plain http and www both land on the one canonical https origin.
   if (url.hostname.endsWith("onthebench.ai") && (url.protocol === "http:" || url.hostname === "www.onthebench.ai")) { url.protocol = "https:"; url.hostname = "onthebench.ai"; return Response.redirect(url.href, 308); }
-  if (/%2f|%5c|%2e/i.test(path) || path.includes("\\") || path.startsWith("/_publication")) return error(404, "Not found");
+  // The asset store resolves the path once more, so refuse whatever could still change there and test the result.
+  if (/%[0-9a-f]{2}|[\\\x00-\x1f]|(?:^|\/)\.\.?(?:\/|$)/i.test(path) || /^\/+_publication/.test(new URL(ORIGIN + path).pathname)) return error(404, "Not found");
   if (request.method === "OPTIONS") return new Response(null, { status: 204 });
   if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405, headers: { Allow: "GET, HEAD, OPTIONS" } });
   if (path.length > 500 || url.search.length > 2000) return error(400, "Request URL too long");
   if (path.length > 1 && path.endsWith("/")) { url.pathname = path.slice(0, -1); return Response.redirect(url.href, 308); }
   if (path === "/gateways/methodology" || path === "/gateways/methodology.md") { url.pathname = path.replace("methodology", "method"); return Response.redirect(url.href, 308); }
+  // Tab names from older links, the same list as VIEW_ALIASES in app.js.
+  if (/^\/gateways\/(results|peak|matched|passthrough|translation)$/.test(path)) { url.pathname = "/gateways/performance"; return Response.redirect(url.href, 308); }
   if (path === "/security.txt") { url.pathname = "/.well-known/security.txt"; return Response.redirect(url.href, 301); }
   if (path.endsWith(".txt") && !["/robots.txt", "/humans.txt", "/.well-known/security.txt"].includes(path) && !path.startsWith("/llms")) {
     const alternate = new URL(url); alternate.pathname = path.replace(/\.txt$/, ".md");
@@ -80,11 +108,7 @@ async function route(request, env) {
     return new Response(response.body, { status: response.status, headers });
   }
   const requestedRun = path.match(/(?:^|\/)(run-[a-z0-9-]+-([a-f0-9]{64}))(?:[/.]|$)/);
-  if (requestedRun) {
-    const response = await env.ASSETS.fetch(new Request(`${ORIGIN}/_publication/withdrawn-runs.json`));
-    const withdrawn = response.ok ? await response.json() : {};
-    if (withdrawn[requestedRun[2]]) return error(410, "This run was withdrawn and its measurements are unavailable.");
-  }
+  if (requestedRun && (await withdrawnRuns(env))[requestedRun[2]]) return error(410, "This run was withdrawn and its measurements are unavailable.");
   const input = inputs(env);
   const getPublication = () => input("/_publication/records.json");
   const historyMatch = path.match(/^\/gateways\/([a-z0-9-]+)\/history(\.md)?$/);
@@ -94,22 +118,27 @@ async function route(request, env) {
     const catalog = await input('/_publication/history/catalog.json');
     if (!catalog.runs.some(r => r.id === runMeasurements[1])) throw new URIError('Unknown run');
     const records = expandHistorical(await input(`/_publication/history/runs/${runMeasurements[1]}.json`));
-    return json(measurementPage(records, { datasetId: catalog.catalog_id, limit: integer(q.limit,20,1,100), offset: integer(q.offset,0,0,Number.MAX_SAFE_INTEGER), url, compact: true }));
+    const page = measurementPage(records, { datasetId: catalog.catalog_id, limit: integer(q.limit,20,1,100), offset: integer(q.offset,0,0,Number.MAX_SAFE_INTEGER), url, compact: true });
+    return page ? json(page) : oversized();
   }
   if (path === '/api/v1/history' || historyMatch) {
-    const q = parameters(url, ['family','ingress','egress','metric','bound','from','to','limit','offset','catalog','a','b']);
+    const filters = ['family','ingress','egress','metric','bound','from','to','limit','offset','catalog','a','b'];
+    if (historyMatch) dropUnknown(url, filters);
+    const q = parameters(url, filters, { blank: !!historyMatch });
     if (historyMatch) q.family = historyMatch[1];
     q.ingress ||= 'openai'; q.egress ||= 'openai'; q.metric ||= 'added_latency_p99_us';
     if (!INGRESS_PROTOCOLS.includes(q.ingress) || !PROTOCOLS.includes(q.egress)) throw new RangeError('Unknown protocol');
     let catalog = await input('/_publication/history/catalog.json');
     const archivedRevision = q.catalog && q.catalog !== catalog.catalog_id;
+    // A revision retained from before a withdrawal still names the withdrawn runs, in its catalog and its shards.
+    let withdrawn = new Set();
+    const keep = id => !withdrawn.has(String(id).slice(-64));
     if (archivedRevision && /^catalog-[a-f0-9]{64}$/.test(q.catalog)) {
       const stored = await env.PUBLICATIONS?.get(`history/catalogs/${q.catalog}`);
       if (stored) {
-        // A catalog retained from before a withdrawal still lists the withdrawn runs; drop them here too.
-        const shas = await withdrawnShas(env);
+        withdrawn = await withdrawnShas(env);
         catalog = JSON.parse(stored);
-        catalog = { ...catalog, runs: catalog.runs.filter(r => !shas.some(sha => String(r.id).endsWith(sha))) };
+        catalog = { ...catalog, runs: catalog.runs.filter(r => keep(r.id)) };
       }
     }
     if (q.catalog && q.catalog !== catalog.catalog_id) return error(409, 'Catalog revision changed. Restart traversal; records from different revisions are never silently mixed.');
@@ -120,7 +149,9 @@ async function route(request, env) {
       const storageKey=catalog.shards?.[key] || `history/catalogs/${catalog.catalog_id}/${key}`;
       const value=await env.PUBLICATIONS.get(storageKey);
       if (value == null && catalog.shards) throw new Error('Retained history shard is unavailable');
-      return value == null ? empty : JSON.parse(value);
+      if (value == null) return empty;
+      const shard = JSON.parse(value);
+      return Array.isArray(shard) ? shard.filter(r => keep(r.run_id)) : { ...shard, measurements: shard.measurements.filter(m => keep(m.run_id)) };
     }
     const shard=`families/${q.family}/${q.ingress}--${q.egress}`;
     const records = expandHistorical(archivedRevision
@@ -132,7 +163,7 @@ async function route(request, env) {
     if (q.from && q.to && q.from > q.to) throw new RangeError('From date must precede through date');
     const runs = catalog.runs.filter(r=>r.gateway_family === q.family && (!q.from || (r.measured_at && r.measured_at >= q.from)) && (!q.to || (r.measured_at && r.measured_at.slice(0,10) <= q.to)));
     const limit = integer(q.limit,20,1,100), offset = integer(q.offset,0,0,Number.MAX_SAFE_INTEGER);
-    const readings = new Map(historyPoints(records,q).map(p=>[p.run_id,p]));
+    const readings = new Map(historyPoints(records,q,catalog.runs).map(p=>[p.run_id,p]));
     const points = runs.slice(offset,offset+limit).map(r=>({ ...(readings.get(r.id) || { run_id:r.id,gateway_id:r.gateway_id,gateway_build:r.build,measured_at:r.measured_at,engine:r.engine,value:null,state:r.evidence_available ? 'not_measured' : 'evidence_unavailable',provenance:{run_url:r.source_url} }), disposition:r.disposition }));
     const placementKey=`placements/${q.family}/${q.ingress}--${q.egress}`;
     const placements=archivedRevision ? await archivedShard(placementKey,[]) : await input(`/_publication/history/${placementKey}.json`);
@@ -156,8 +187,9 @@ async function route(request, env) {
     }
     if (!historyMatch) return json({...page,comparisons});
     const canonical=path.replace(/\.md$/,'');
-    const display=(await getPublication()).gateways?.find(g=>g.id===q.family)?.name||q.family;
-    const html=renderArticle(await input('/_publication/template.html',false),{path:canonical,title:`${display} benchmark history`,body:historyArticle(q.family,page,q,comparisons,display)});
+    const row=(await getPublication()).gateways?.find(g=>g.id===q.family);
+    const display=row?.name || (await input('/data.json')).archived_gateways?.find(g=>g.key===q.family)?.display || q.family;
+    const html=renderArticle(await input('/_publication/template.html',false),{path:canonical,title:`${display} benchmark history`,body:historyArticle(q.family,page,q,comparisons,display,!!row)});
     return text(historyMatch[2]?htmlToMarkdown(html):html,historyMatch[2]?'text/markdown':'text/html');
   }
   const fieldRanks = path.match(/^\/api\/v1\/fields\/(field-[a-f0-9]{64})\/rankings$/);
@@ -168,22 +200,28 @@ async function route(request, env) {
     const fields=await input('/_publication/history/fields.json');
     const collection=fields.some(f=>f.field_id===fieldRanks[1]) ? await input(`/_publication/history/fields/${fieldRanks[1]}.json`) : JSON.parse(await env.PUBLICATIONS?.get(`field-evidence/${fieldRanks[1]}`) || 'null');
     if(!collection) throw new URIError('Unknown field');
-    if (!fields.some(f=>f.field_id===fieldRanks[1]) && namesWithdrawn(JSON.stringify(collection), await withdrawnShas(env))) return WITHDRAWN();
+    const withdrawn=await withdrawnRuns(env);
+    if (collection.measurements.some(m=>withdrawn[String(m.run_id).slice(-64)]) || (!fields.some(f=>f.field_id===fieldRanks[1]) && namesWithdrawn(JSON.stringify(collection), new Set(Object.keys(withdrawn))))) return WITHDRAWN();
+    if (q.metric !== 'throughput_rps' && collection.measurements.length && !collection.measurements.some(m => Object.hasOwn(m.metrics, q.metric))) throw new RangeError(`Unknown metric: ${q.metric}`);
+    if (q.bound !== undefined && !['1','5','10','50','100','none'].includes(q.bound)) throw new RangeError('Unknown throughput bound');
     return json({schema_version:'1.0',field_id:fieldRanks[1],...fieldRankings(collection,q)});
   }
   if (path === '/api/v1/releases' && env.PUBLICATIONS) {
     const q=parameters(url,['limit','cursor']);
     const limit=integer(q.limit,20,1,100);
-    const list=await env.PUBLICATIONS.list({prefix:'releases/',limit,...(q.cursor?{cursor:q.cursor}:{})});
+    const list=await listStored(env,{prefix:'releases/',limit},q.cursor);
     const shas=await withdrawnShas(env);
     const raw=(await Promise.all(list.keys.map(k=>env.PUBLICATIONS.get(k.name)))).filter(Boolean);
-    const kept=[];
+    const kept=[], checked=new Map();
+    // Releases share fields and datasets, and a dataset is a whole collection: read each one at most once.
+    const hides = async id => {
+      if (!checked.has(id)) checked.set(id, id.startsWith('field-') ? await storedFieldWithdrawn(env,id,shas) : namesWithdrawn(await env.PUBLICATIONS.get(`datasets/${id}`), shas));
+      return checked.get(id);
+    };
     for (const text of raw) {
       if (namesWithdrawn(text, shas)) continue;
-      const ids=[...new Set(text.match(/field-[a-f0-9]{64}/g)||[])], datasets=[...new Set(text.match(/dataset-[a-f0-9]{64}/g)||[])];
       let hidden=false;
-      for (const id of ids) if (await storedFieldWithdrawn(env,id,shas)) { hidden=true; break; }
-      for (const d of datasets) if (!hidden && namesWithdrawn(await env.PUBLICATIONS.get(`datasets/${d}`), shas)) hidden=true;
+      if (shas.size) for (const id of [...(text.match(/field-[a-f0-9]{64}/g)||[]), ...(text.match(/dataset-[a-f0-9]{64}/g)||[])]) if (await hides(id)) { hidden=true; break; }
       if (!hidden) kept.push(JSON.parse(text));
     }
     const releases=kept;
@@ -195,7 +233,7 @@ async function route(request, env) {
     if (env.PUBLICATIONS) {
       if(q.offset) throw new RangeError('Follow cursor pagination for retained fields');
       const limit=integer(q.limit,20,1,100);
-      const list=await env.PUBLICATIONS.list({prefix:'field-index/',limit,...(q.cursor?{cursor:q.cursor}:{})});
+      const list=await listStored(env,{prefix:'field-index/',limit},q.cursor);
       const shas=await withdrawnShas(env);
       const all=(await Promise.all(list.keys.map(k=>env.PUBLICATIONS.get(k.name)))).filter(Boolean).map(JSON.parse);
       const fields=[];
@@ -221,12 +259,10 @@ async function route(request, env) {
     if (path.endsWith(".csv")) return text(q.compact !== "0" ? compactCsv(rows, publication.measurements, publication.dataset_id) : measurementsCsv(rows), "text/csv");
     const limit = integer(q.limit, 50, 1, 100), offset = integer(q.offset, 0, 0, Number.MAX_SAFE_INTEGER);
     const page = measurementPage(rows, { datasetId: publication.dataset_id, generatedAt: publication.generated_at, publishedAt: publication.published_at, limit, offset, url, compact: q.compact !== "0" });
-    if (!page) return error(413, "One measurement exceeds the response budget. Filter by gateway, ingress, egress and metric, or use /api/v1/summary and its raw evidence links.");
-    return json(page);
+    return page ? json(page) : oversized();
   }
   if (path === "/api/v1/runs") {
     const q = parameters(url, ["gateway", "family", "limit", "offset"]);
-    if (Object.values(q).some(v => v === "")) throw new RangeError("Query values must not be empty");
     const catalog = await input("/_publication/runs.json");
     if (q.gateway && !catalog.some(r => r.gateway_id === q.gateway)) throw new URIError("Unknown historical gateway");
     if (q.family && !catalog.some(r => r.gateway_family === q.family)) throw new URIError("Unknown gateway family");
@@ -245,8 +281,9 @@ async function route(request, env) {
   }
   if (path === "/api/v1/compare" || (pair && url.search)) {
     const publication = await getPublication();
-    if (pair) { url.searchParams.set("a", pair[1]); url.searchParams.set("b", pair[2]); }
-    const q = filterQuery(url, publication, ["a", "b", "ingress", "egress", "metric", "bound"]);
+    const filters = ["a", "b", "ingress", "egress", "metric", "bound"];
+    if (pair) { dropUnknown(url, filters); url.searchParams.set("a", pair[1]); url.searchParams.set("b", pair[2]); }
+    const q = filterQuery(url, publication, filters);
     if (!q.a || !q.b || q.a === q.b) throw new RangeError("Provide two distinct gateway IDs as a and b");
     const comparison = compareMeasurements(publication.measurements, q);
     if (!pair) return json(comparison);
@@ -338,7 +375,7 @@ export default {
       headers.set("ETag", '"' + [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("") + '"');
       response = new Response(body, { status: response.status, headers });
     }
-    if (response.ok && request.headers.get("If-None-Match")?.split(/,\s*/).some(tag => tag === headers.get("ETag") || tag === "*")) return new Response(null, { status: 304, headers });
+    if (response.ok && request.headers.get("If-None-Match")?.split(/,\s*/).some(tag => tag.replace(/^W\//, "") === headers.get("ETag")?.replace(/^W\//, "") || tag === "*")) return new Response(null, { status: 304, headers });
     // Preserve already encoded asset streams, especially immutable raw JSON.
     // Workers' default automatic encoding would gzip our gzip bytes again.
     return new Response(request.method === "HEAD" || response.status === 204 ? null : response.body, { status: response.status, headers, encodeBody: "manual" });

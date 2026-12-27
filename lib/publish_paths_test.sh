@@ -27,7 +27,10 @@ mkdir -p "$HERE/results/snapshots" "$HERE/results/history" "$HERE/results/config
 held="$HERE/results/snapshots/result_gw_2026-01-01T00-00-00Z.json"     # BENCH_NO_PUBLISH=1, earlier
 fresh="$HERE/results/snapshots/result_gw_2026-02-01T00-00-00Z.json"    # pulled by THIS run
 other="$HERE/results/snapshots/result_gw2_2026-02-01T00-00-00Z.json"   # another gateway's
-for f in "$held" "$fresh" "$other" "$HERE/results/history/gw.jsonl" "$HERE/results/config/gw.txt"; do echo '{}' > "$f"; done
+mkdir -p "$HERE/results/partial" "$HERE/results/matrix"
+live="$HERE/results/snapshots/gw.json" partial="$HERE/results/partial/gw.json"   # checkpoints watch-*.sh copy
+suite="$HERE/results/matrix/gw.json"
+for f in "$held" "$fresh" "$other" "$live" "$partial" "$suite" "$HERE/results/history/gw.jsonl" "$HERE/results/config/gw.txt"; do echo '{}' > "$f"; done
 
 check(){ if [ "$2" = "$3" ]; then echo "ok   - $1"; else echo "FAIL - $1: got [$2] want [$3]"; fail=1; fi; }
 has(){ printf '%s\n' "$1" | grep -qxF "$2" && echo yes || echo no; }
@@ -36,6 +39,9 @@ out="$(publish_paths gw "$fresh"$'\n')"
 check "the snapshot this run pulled is staged" "$(has "$out" "$fresh")" yes
 check "a held-back snapshot of the same gateway is NOT staged" "$(has "$out" "$held")" no
 check "another gateway's snapshot is NOT staged" "$(has "$out" "$other")" no
+check "a live checkpoint in results/snapshots/ is NOT staged" "$(has "$out" "$live")" no
+check "a partial snapshot in results/partial/ is NOT staged" "$(has "$out" "$partial")" no
+check "a per-suite result is still staged" "$(has "$out" "$suite")" yes
 check "the gateway's history line is still staged" "$(has "$out" "$HERE/results/history/gw.jsonl")" yes
 check "the gateway's config sidecar is still staged" "$(has "$out" "$HERE/results/config/gw.txt")" yes
 

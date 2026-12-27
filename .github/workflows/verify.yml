@@ -1,6 +1,6 @@
 # Checks every push and pull request: the website suites against the generated artifact, every
 # gateway manifest against the frozen engine named in ENGINE_PIN (its committed binary, not a
-# rebuild), and the Python auditors' self-tests.
+# rebuild), and every Python and shell test of the auditors, runners and watchers.
 name: verify
 
 on:
@@ -46,6 +46,7 @@ jobs:
         with:
           node-version: 22
       - run: node --test gateways/fetch-stars.test.mjs
+      - run: python3 bench-audit.py
       - run: npm ci --prefix site --ignore-scripts
       - run: node site/gen-data.mjs
       - run: node site/check-consistency.mjs site/data.json
@@ -55,7 +56,7 @@ jobs:
         run: |
           out="$RUNNER_TEMP/publication"
           node --max-old-space-size=2048 site/build.mjs "$PWD" "$out"
-          OTB_TEST_ARTIFACT="$out" node --test site/publishing.test.mjs site/history.test.mjs site/retention-upload.test.mjs site/run-reviews.test.mjs site/withdrawal.test.mjs
+          OTB_TEST_ARTIFACT="$out" node --test site/*.test.mjs
 
   gateways:
     runs-on: ubuntu-24.04-arm
@@ -87,15 +88,4 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - run: python3 bench-audit_test.py
-      - run: python3 bench-dashboard_test.py
-      - run: python3 bench-dashboard_coverage_test.py
-      - run: python3 bench-cost_test.py
-      - run: python3 verify_tools_test.py
-      - run: PYTHONPATH=lib python3 lib/box_qualify_preflight_test.py
-      - run: PYTHONPATH=lib python3 lib/per_cell_test.py
-      - run: PYTHONPATH=lib python3 lib/merge_cells_test.py
-      - run: PYTHONPATH=lib python3 lib/bench_cloud_test.py
-      - run: PYTHONPATH=lib python3 lib/ci_parallel_test.py
-      - run: PYTHONPATH=lib python3 lib/qualification_baseline_test.py
-      - run: PYTHONPATH=lib python3 lib/verify_rig_test.py
+      - run: bash lib/run_tests.sh

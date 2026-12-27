@@ -17,6 +17,11 @@
 set -uo pipefail
 export PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib:$PATH"
 if [ -n "${OTB_AWS_REGION:-}" ]; then export AWS_DEFAULT_REGION="$OTB_AWS_REGION"; fi
+# For messages only, in the order lib/aws_sdk.py resolves it. The region may come from the credentials
+# alone, with none of these variables set, and a Keychain credential's region outranks AWS_DEFAULT_REGION.
+REGION_LABEL="${OTB_AWS_REGION:-${AWS_REGION:-}}"
+[ -n "$REGION_LABEL${OTB_AWS_KEYCHAIN_SERVICE:-}" ] || REGION_LABEL="${AWS_DEFAULT_REGION:-}"
+REGION_LABEL="${REGION_LABEL:-the default region of the AWS credentials}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # this repo (benchmarking) root
 
 # Per-invocation run id: every box THIS run launches is tagged run=$RUN_ID, and teardown filters on
@@ -59,8 +64,18 @@ _NOGATE=0
 case "${1:-}" in kill|--kill|harvest) _NOGATE=1 ;; esac
 
 if [ "$_NOGATE" = 0 ]; then
+  # The fan-out waits with `wait -n -p` (bash 5.1). An older bash fails that call AFTER the boxes are
+  # launched, reads it as "all jobs finished", and tears the fleet down.
+  if [ "$(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] ))" -lt 501 ]; then
+    echo "REFUSING: launching needs bash 5.1 or newer (this is $BASH_VERSION); only 'kill' and 'harvest' work on an older one" >&2
+    exit 1
+  fi
   : "${BENCH_RIG_DIR:?Set BENCH_RIG_DIR to the verified CI artifact directory}"
-  [ -r "$BENCH_RIG_DIR/engine-commit" ] && [ -r "$BENCH_RIG_DIR/SHA256SUMS" ] || exit 1
+  for _f in engine-commit SHA256SUMS; do
+    [ -r "$BENCH_RIG_DIR/$_f" ] && continue
+    echo "REFUSING: BENCH_RIG_DIR=$BENCH_RIG_DIR has no readable $_f (it must hold otb-*, mock-*, engine-commit and SHA256SUMS)" >&2
+    exit 1
+  done
 fi
 
 # ── LAUNCH PRECONDITIONS: two git facts, checked before a single box is created ───────────────────
@@ -126,18 +141,28 @@ fi
 # Each gateway's entire benchmark is one atomic matrix run, and gateways publish independently: we
 # commit + push each gateway's result the moment its box finishes cleanly (DONE, all suites pulled,
 # promote guard passed), rather than the operator publishing everything by hand at the end. The board
-# fills in gateway-by-gateway; the Pages deploy regenerates data.json from all committed results/ on
-# every push. `run-on-ec2.sh busbar` re-runs and publishes only busbar, following the same path.
+# fills in gateway-by-gateway; deploy-website.yml regenerates data.json from all committed results/ on
+# every push to main. `run-on-ec2.sh busbar` re-runs and publishes only busbar, following the same path.
 #
 # PUBLISH gates the auto-push. Default ON for the field run; set PUBLISH=0 for a local/dry run so a
 # development run never pushes. When off, results are still pulled and left uncommitted in the working
 # tree for the operator to inspect and publish by hand.
 PUBLISH="${PUBLISH:-1}"
-# Branch to push results to. Defaults to the checked-out branch; note the public board (cf-pages.yml)
+# Branch to push results to. Defaults to the checked-out branch; note the public board (deploy-website.yml)
 # deploys from `main` only, so a run from any other branch publishes nowhere until it is merged.
 # Overridable for a test branch.
 PUBLISH_BRANCH="${PUBLISH_BRANCH:-$(git -C "$HERE" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)}"
 PUBLISH_REMOTE="${PUBLISH_REMOTE:-origin}"
+# What is checked out now: a branch ref, or "detached". A publish commits to and pushes whatever is checked
+# out when a box finishes, which can be hours from here.
+LAUNCH_REF="$(git -C "$HERE" symbolic-ref -q HEAD 2>/dev/null || echo detached)"
+# on_launch_ref <tag> <log_fn>: 0 while the checkout is still on LAUNCH_REF, else say so and return 1.
+on_launch_ref() {
+  local _now; _now="$(git -C "$HERE" symbolic-ref -q HEAD 2>/dev/null || echo detached)"
+  [ "$_now" = "$LAUNCH_REF" ] && return 0
+  "$2" "$1 publish: REFUSED - this run was launched from $LAUNCH_REF and $HERE is now on $_now, whose commits would be pushed to $PUBLISH_REMOTE/$PUBLISH_BRANCH with the results. The results are on disk: switch back and publish them by hand"
+  return 1
+}
 # Serialize all git operations across the parallel per-gateway boxes: commit + push touch the shared
 # index/refs, so two boxes finishing at once would race (one's `git add` sees the other's half-staged
 # tree, or two concurrent pushes collide). A single lock dir makes publish strictly one-at-a-time.
@@ -148,26 +173,26 @@ PUBLISH_REMOTE="${PUBLISH_REMOTE:-origin}"
 # index and HEAD concurrently.
 PUBLISH_LOCK="${TMPDIR:-/tmp}/gateway-bench-publish-$(printf '%s' "$HERE" | tr -c 'A-Za-z0-9' '_').lock"
 
-# push_with_rebase <tag> <log_fn>: fetch/rebase-then-push, retried in a bounded loop. With many boxes
-# plus the render-charts.yml bot pushing to the same branch, the remote ref moves constantly, so we fetch
+# push_with_rebase <tag> <log_fn>: fetch/rebase-then-push, retried in a bounded loop. Other checkouts and
+# merges move the same branch during a run of many hours, so we fetch
 # the remote tip and rebase our local commit(s) onto it before each push, retrying up to 5 times (re-fetch
 # and re-rebase each pass) to survive a ref that moves again between our fetch and our push. MUST be
 # called while holding the publish lock (callers already do). Prints via $2, returns 0 on a successful
 # push, 1 if all attempts failed (commit stays local, logged loudly, never stranded silently).
-# Conflict safety: each gateway commits only its OWN result paths, so a rebase rarely conflicts; the one
-# realistic overlap is a bot chart commit touching results/*.png. We rebase with -X theirs so the rebase
-# can never halt mid-way leaving a detached, conflicted, un-pushable state; a genuine conflict is logged
-# loudly rather than stranding the publish. During a rebase, "ours" is the upstream being replayed onto
-# and "theirs" is the local commit being replayed, so `-X theirs` keeps our freshly-committed side on
-# overlap, the desired outcome for per-gateway result JSON (this run's fresh result wins). The one cost:
-# an overlapping bot-regenerated results/*.png keeps our stale local PNG rather than the bot's newer one,
-# harmless because charts are regenerated field-wide in the final sweep.
+# Conflict safety: each gateway commits only its OWN result paths, so a rebase rarely conflicts. We rebase
+# with -X theirs so the rebase can never halt mid-way leaving a detached, conflicted, un-pushable state; a
+# genuine conflict is logged loudly rather than stranding the publish. During a rebase, "ours" is the
+# upstream being replayed onto and "theirs" is the local commit being replayed, so `-X theirs` keeps our
+# freshly-committed side on overlap, the desired outcome for per-gateway result JSON (this run's fresh
+# result wins). For the append-only results/history/*.jsonl it would drop the lines upstream appended, so
+# .gitattributes gives those merge=union, which overrides -X and keeps both sides.
 push_with_rebase() {
   local _tag="$1" _log="$2" _attempt=0 _max=5
   while [ "$_attempt" -lt "$_max" ]; do
     _attempt=$((_attempt+1))
+    on_launch_ref "$_tag" "$_log" || return 1
     # Pull the remote tip in and replay our local commit(s) on top. Non-interactive; -X theirs so an
-    # overlapping bot chart commit never aborts the rebase.
+    # overlapping commit never aborts the rebase.
     if ! git -C "$HERE" fetch "$PUBLISH_REMOTE" "$PUBLISH_BRANCH" >/dev/null 2>&1; then
       "$_log" "$_tag publish: fetch $PUBLISH_REMOTE/$PUBLISH_BRANCH FAILED (attempt $_attempt/$_max) - retrying"
       sleep 3; continue
@@ -251,12 +276,12 @@ publish_lock_release() {
   fi
 }
 
-# `run-on-ec2.sh kill` - terminate every gateway-bench box right now, reliably. Uses xargs so the
+# `run-on-ec2.sh kill` - terminate every gateway-bench box IN ONE REGION right now, reliably. Uses xargs so the
 # instance IDs are split into separate args: piping `--output text` straight into `--instance-ids`
 # passes one tab-joined blob, which AWS rejects as InvalidInstanceID.Malformed and silently no-ops. Run
 # this if a run is ever interrupted and you want a guaranteed cleanup.
 if [[ "${1:-}" == "kill" || "${1:-}" == "--kill" ]]; then
-  echo "terminating all gateway-bench instances in $AWS_DEFAULT_REGION ..."
+  echo "terminating all gateway-bench instances in $REGION_LABEL ..."
   # EVERY STEP'S FAILURE IS REPORTED AND MAKES THE EXIT NON-ZERO. This used to discard the describe
   # error and the terminate output, print "done" and exit 0, so expired credentials terminated nothing
   # while the operator (or a wrapper) believed the fleet was gone.
@@ -275,6 +300,7 @@ if [[ "${1:-}" == "kill" || "${1:-}" == "--kill" ]]; then
   left=$(bench-aws ec2 describe-instances --filters "Name=tag:purpose,Values=gateway-bench" \
     "Name=instance-state-name,Values=running,pending" --query 'length(Reservations[].Instances[])' --output text) || left=""
   echo "done - running/pending remaining: ${left:-?}"
+  echo "  (checked $REGION_LABEL only; repeat with OTB_AWS_REGION=<region> for each other region a run used)"
   case "${left:-?}" in 0) : ;; *) echo "KILL: could not confirm every box is gone (remaining: ${left:-?})" >&2; _kill_rc=1 ;; esac
   # Local side of an interrupted run: stray per-gateway fanout logs, cached rig binaries (in case the
   # next run needs a different arch or a fresh rig), and any left-behind pull-staging files. None of
@@ -300,8 +326,8 @@ ARCH="${ARCH:-arm64}"
 # Every box in a field run must measure with the SAME harness, because a defect in the instrument is
 # a defect in all thirteen columns at once. Captured HERE, once, from the tree that is about to be
 # rsynced, and carried to each box as an env var: the copy that lands on the box has no .git, so it
-# cannot work its own commit out. lib/rig.sh folds this into each snapshot's rig provenance, and
-# scripts/check-engine.sh refuses a board whose snapshots disagree.
+# cannot work its own commit out. The engine records it in each snapshot, and the site's C8 check refuses a
+# board whose snapshots disagree.
 #
 # A DIRTY TREE IS RECORDED AS DIRTY. Uncommitted edits mean the commit does not identify what ran, so
 # the run is marked non-reproducible rather than being filed under a commit it does not match. The
@@ -523,7 +549,9 @@ if [[ ! -s "$KEYFILE" && -s "${TMPDIR:-/tmp}/${KEYNAME}.pem" ]]; then
   mv "${TMPDIR:-/tmp}/${KEYNAME}.pem" "$KEYFILE" && chmod 600 "$KEYFILE"
 fi
 KNOWN_HOSTS="$BENCH_STATE_DIR/$SGNAME.known_hosts"
-SSHOPT=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KNOWN_HOSTS" -o ConnectTimeout=12 -i "$KEYFILE")
+# ServerAlive*: every time limit below is checked BETWEEN ssh calls, so a session whose path silently
+# vanished must end itself (here after 2 minutes) or it can outlive the box's harvest window.
+SSHOPT=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KNOWN_HOSTS" -o ConnectTimeout=12 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 -i "$KEYFILE")
 printf -v RSYNC_SSH '%q ' ssh "${SSHOPT[@]}"
 
 # NOTE ON PLACEMENT: `harvest` sits HERE, below KEYFILE/SSHOPT, not up with `kill`. It needs the ssh
@@ -547,7 +575,7 @@ printf -v RSYNC_SSH '%q ' ssh "${SSHOPT[@]}"
 if [[ "${1:-}" == "harvest" ]]; then
   shift
   want=("$@")
-  echo "harvest: looking for gateway-bench boxes in $AWS_DEFAULT_REGION ..."
+  echo "harvest: looking for gateway-bench boxes in $REGION_LABEL only (OTB_AWS_REGION=<region> selects another) ..."
   # An AWS failure is not "no boxes": saying there is nothing to rescue while finished runs sit on
   # self-terminating boxes is the one wrong answer this command can give.
   if ! rows=$(bench-aws ec2 describe-instances --filters "Name=tag:purpose,Values=gateway-bench" \
@@ -567,8 +595,9 @@ if [[ "${1:-}" == "harvest" ]]; then
     gw="${tag#gateway-bench-}"
     # A per-cell box's lone cell must not land in results/snapshots/, where it would layer onto the
     # board as a scoped re-run: it goes beside its siblings for lib/merge_cells.py instead.
-    snapdest="$HERE/results/snapshots"
-    case "${celltag:-None}" in None|'') ;; *) snapdest="$HERE/results/cells/harvest/$gw/$celltag"; mkdir -p "$snapdest" ;; esac
+    snapdest="$HERE/results/snapshots"; runlog="$HERE/results/history/$gw.run.log"
+    case "${celltag:-None}" in None|'') ;; *) snapdest="$HERE/results/cells/harvest/$gw/$celltag"; mkdir -p "$snapdest"
+      runlog="$HERE/results/history/$gw--$celltag.run.log" ;; esac
     # An explicit gateway list narrows it; no list means every box that is up.
     if [ "${#want[@]}" -gt 0 ]; then
       case " ${want[*]} " in *" $gw "*) ;; *) continue ;; esac
@@ -599,7 +628,7 @@ if [[ "${1:-}" == "harvest" ]]; then
       "ubuntu@$ip:~/benchmarking/results/history/$gw.jsonl" "$HERE/results/history/" 2>/dev/null || true
     # The run log is the only record of WHY a metric came back absent, and it is not in the snapshot.
     rsync -az --timeout=60 -e "$RSYNC_SSH" \
-      "ubuntu@$ip:~/benchmarking/.run.log" "$HERE/results/history/${gw}.run.log" 2>/dev/null || true
+      "ubuntu@$ip:~/benchmarking/.run.log" "$runlog" 2>/dev/null || true
     n=$(ls -1 "$snapdest"/result_"$gw"_*.json 2>/dev/null | wc -l | tr -d ' ')
     # `grep -c` prints 0 AND exits 1 on no match, so a local `|| echo 0` appended a second 0. Keep
     # grep's own count; "?" only when the box could not be asked at all.
@@ -639,6 +668,10 @@ if [ "$CELL_MODE" = 1 ] && [ "$_NOGATE" != 1 ]; then
   [ -n "${BENCH_CELL_OUT:-}" ] || { echo "REFUSING: per-cell units need BENCH_CELL_OUT (set by run-field.py --placement per-cell)" >&2; exit 2; }
   for _u in "${GATEWAYS[@]}"; do [[ "$_u" == *@?* ]] || { echo "REFUSING: mixed per-gateway and per-cell arguments ($_u)" >&2; exit 2; }; done
   mkdir -p "$BENCH_CELL_OUT"
+elif [ "$_NOGATE" != 1 ] && [ -n "${BENCH_CANDIDATE_IMAGE:-}${BENCH_CANDIDATE_ARCHIVE:-}" ]; then
+  # Only the per-cell merge stamps a snapshot as a candidate's; a whole-gateway run would publish it as the gateway's own.
+  echo "REFUSING: BENCH_CANDIDATE_IMAGE/BENCH_CANDIDATE_ARCHIVE is set, and this run would publish that image's numbers as the gateway's result. Unset both, or check a candidate with run-field.py --placement per-cell --candidate-image" >&2
+  exit 2
 fi
 # unit_slug <cells>: the tag- and path-safe name of a unit (its first cell; AWS tags cannot hold '>').
 unit_slug() { local c="${1%%,*}"; printf '%s' "${c//>/--}"; }
@@ -672,13 +705,16 @@ unit_slug() { local c="${1%%,*}"; printf '%s' "${c//>/--}"; }
 # pulled. (SIGKILL can't be trapped; the boxes' own `shutdown -h` timer is the backstop.)
 # IDs are split via xargs - piping --output text straight into --instance-ids passes a tab-joined
 # blob that no-ops. The shared keypair/SG are deleted only if THIS invocation created them (otherwise
-# a concurrent run's ssh/rsync would break with "Permission denied (publickey)"); `run-on-ec2.sh kill`
-# stays the global cleanup for the shared key/SG.
+# a concurrent run's ssh/rsync would break with "Permission denied (publickey)"). `run-on-ec2.sh kill`
+# terminates boxes only: a key pair or security group this function could not delete stays until it is
+# removed by hand, which is why each such case is printed.
+# A box that may hold the only copy of a result is left running, with the key and security group that reach it.
 teardown() {
   # TEARDOWN CANNOT BE INTERRUPTED. A Ctrl-C reaches every process in the terminal's group, and the
   # orchestrator then sends this shell a TERM; either one landing here used to kill the terminate
-  # mid-way and leave the fleet billing until its 12 h backstop.
-  trap '' INT TERM HUP
+  # mid-way and leave the fleet billing until its 12 h backstop. PIPE, because the same Ctrl-C ends the `tee`
+  # this run is piped to, and then the first line printed below would kill this shell before the terminate.
+  trap '' INT TERM HUP PIPE
   # Say so when the terminate cannot be done or confirmed: a silent failure here is a fleet left billing
   # until its 12 h backstop, with nothing on the operator's screen to say it happened.
   local _ids _pass
@@ -687,7 +723,8 @@ teardown() {
       "Name=instance-state-name,Values=running,pending" --query 'Reservations[].Instances[].InstanceId' --output text 2>/dev/null)"; then
     echo "TEARDOWN: describe-instances FAILED - could not list run=$RUN_ID boxes; run './run-on-ec2.sh kill' to be sure none is left billing" >&2
   fi
-  _ids="$(printf '%s\n' "$_ids" | tr '\t' '\n' | grep -E '^i-' || true)"
+  read_kept
+  _ids="$(printf '%s\n' "$_ids" | tr '\t' '\n' | grep -E '^i-' | not_kept)"
   if [ -n "$_ids" ] && ! printf '%s\n' "$_ids" | xargs -n25 bench-aws ec2 terminate-instances --output text --instance-ids >/dev/null 2>&1; then
     echo "TEARDOWN: terminate-instances FAILED for run=$RUN_ID ($(printf '%s' "$_ids" | tr '\n' ' ')) - run './run-on-ec2.sh kill'" >&2
   fi
@@ -710,7 +747,15 @@ teardown() {
       echo "TEARDOWN: keeping key pair $KEYNAME and $KEYFILE - other live boxes use it (or AWS could not say)" >&2
     fi
   fi
-  if [[ "$CREATED_SG" == 1 ]]; then
+  local _kept=0 _m
+  for _m in "$(box_mark kept)"i-*; do [ -e "$_m" ] && { _kept=1; cat "$_m" >&2; }; done
+  for _m in $_kept_ids; do
+    [ -e "$(box_mark kept "$_m")" ] || { _kept=1; echo "TEARDOWN: $_m is kept too; its mark could not be written, so its KEPT RUNNING line is only in the output above" >&2; }
+  done
+  rm -f "$(box_mark pending)"i-*
+  if [ "$_kept" = 1 ]; then
+    [[ "$CREATED_SG" == 1 ]] && echo "TEARDOWN: keeping security group $SG ($SGNAME) for the box above; remove it once that box is gone" >&2
+  elif [[ "$CREATED_SG" == 1 ]]; then
     # The just-terminated instances are `shutting-down`, not `running/pending`, but they STILL hold
     # ENI associations to this SG for a short window - so an IMMEDIATE delete-security-group fails with
     # DependencyViolation (swallowed by `|| true`) and the SG persists (a first-run-only cost leak). Wait
@@ -731,6 +776,30 @@ teardown() {
     bench-aws ec2 delete-security-group --group-id "$SG" >/dev/null 2>&1 || echo "TEARDOWN: could not delete owned security group $SG ($SGNAME); remove it after its interfaces detach" >&2
   fi
 }
+# A FINISHED BOX HOLDS THE ONLY COPY OF ITS RESULT until its snapshot is here, so teardown must leave it to its
+# own shutdown timer. The box jobs are subshells that may be dead by then; they say so twice (keep_box):
+#   the mark  a file with the box's rescue text, written as pending-* at launch, renamed to kept-* to keep it
+#   KEEP_FD   a pipe opened before the first launch, carrying the instance id. It needs no disk and the kernel
+#             holds what a killed job wrote, so a mark that cannot be renamed still never costs the box.
+KEEP_FD=""; _kept_ids=" "
+box_mark() { printf '%s' "$HERE/results/box-qualify/$1-$RUN_ID-${2:-}"; }   # pending|kept [instance id]
+read_kept() {
+  local l
+  [ -n "$KEEP_FD" ] || return 0
+  while IFS= read -r -t 0.2 -u "$KEEP_FD" l; do
+    case "$l" in +*) _kept_ids+="${l#+} " ;; -*) _kept_ids="${_kept_ids/ ${l#-} / }" ;; esac
+  done
+  return 0
+}
+# not_kept: instance ids on stdin, minus the kept ones.
+not_kept() {
+  local i
+  while read -r i; do
+    [ -e "$(box_mark kept "$i")" ] && continue
+    case "$_kept_ids" in *" $i "*) ;; *) printf '%s\n' "$i" ;; esac
+  done
+}
+
 # EXIT runs teardown; a signal only has to EXIT (which runs it, once). A handler that ran teardown and
 # returned let bash resume where the signal landed - the fan-out loop went on launching boxes after
 # their peers had been terminated, and a Ctrl-C during `wait` carried on into the history append and
@@ -744,12 +813,14 @@ _stop_jobs() {
 }
 _on_signal() {
   # Ignored, not reset: a second signal must not interrupt the teardown that EXIT is about to run.
-  trap '' INT TERM HUP
+  trap '' INT TERM HUP PIPE
   echo "[$(date +%H:%M:%S)] interrupted (signal $1) - stopping box jobs and tearing down run=$RUN_ID" >&2
   [ "${#pids[@]}" -gt 0 ] && _stop_jobs
   exit "$1"
 }
 pids=()
+# Whoever reads this run's output may go away; that must end neither the run nor, as they inherit this, a box job.
+trap '' PIPE
 trap teardown EXIT
 trap '_on_signal 130' INT
 trap '_on_signal 143' TERM
@@ -809,6 +880,7 @@ if [ -n "${BENCH_SG_ID:-}" ]; then
     *) echo "REFUSING: invalid BENCH_SG_ID=$BENCH_SG_ID" >&2; exit 1 ;;
   esac
 else
+# Each invocation owns its security group
 SG=$(OTB_BENCH_RUN_ID="$RUN_ID" bench-aws ec2 create-security-group --group-name "$SGNAME" --description "gateway bench run-local SSH" ${BENCH_VPC_ID:+--vpc-id "$BENCH_VPC_ID"} --query GroupId --output text) || exit 1
 [[ "$SG" == sg-* ]] || { echo "FATAL: create-security-group returned no group id" >&2; exit 1; }
 CREATED_SG=1
@@ -853,11 +925,13 @@ mkdir -p "$HERE"/results/{perf,memory,stream,xlate,governed,matrix,snapshots}
 # newline-separated list of snapshot files THIS run pulled for it (bench_gateway_once's _new_snaps).
 # ONLY THOSE SNAPSHOTS: a result_<gw>_*.json already on disk is not this run's - a run held back with
 # BENCH_NO_PUBLISH=1, or one harvested and not yet reviewed - and staging the whole glob committed it
-# with the next normal publish of that gateway. Self-contained (HERE only) so lib/publish_paths_test.sh
-# can source and drive it.
+# with the next normal publish of that gateway. For the same reason results/snapshots/<gw>.json and
+# results/partial/<gw>.json (the live checkpoints watch-busbar.sh and watch-orphans.sh copy) are skipped.
+# Self-contained (HERE only) so lib/publish_paths_test.sh can source and drive it.
 publish_paths() {
   local gw="$1" pulled="${2:-}" f
   for f in "$HERE"/results/*/"$gw".json "$HERE"/results/history/"$gw".jsonl "$HERE"/results/config/"$gw".txt; do
+    case "$f" in "$HERE"/results/snapshots/*|"$HERE"/results/partial/*) continue ;; esac
     [ -e "$f" ] && printf '%s\n' "$f"
   done
   while IFS= read -r f; do
@@ -904,6 +978,7 @@ publish_gateway() { # gw pulled-snapshot-list
       echo "[$gw] BENCH_NO_PUBLISH=1 - snapshot pulled and kept LOCAL; not committing, not pushing"
       exit 0
     fi
+    on_launch_ref "[$gw]" echo || exit 1
     if ! git -C "$HERE" add -- "${paths[@]}"; then
       echo "[$gw] publish: git add FAILED (result staged nothing; NOT pushing an empty change) - aborting this publish"
       exit 1
@@ -920,7 +995,7 @@ its result so the board updates just this row (matrix-sole-source)." \
         || { echo "[$gw] publish: git commit FAILED"; exit 1; }
       echo "[$gw] committed $gw's result"
     fi
-    # Multiple boxes plus the render-charts bot move the remote ref constantly, so a bare push of our
+    # Other pushes move the remote ref during a long run, so a bare push of our
     # stale HEAD is rejected non-fast-forward; fetch/rebase-then-push in a bounded retry loop (still
     # inside the flock so the whole fetch-rebase-push is serialized across boxes).
     #
@@ -952,43 +1027,37 @@ its result so the board updates just this row (matrix-sole-source)." \
 }
 
 # ═════════════════════════════════════════════════════════════════════════════════════════════════
-# BOX QUALIFICATION: measure a new box before trusting it with a multi-hour run, and replace it if it
-# fails. A bad box's absolute floor can sit inside the healthy population's range even while its own
-# drift and peak throughput are badly off, so no static threshold on the absolute numbers alone can
-# catch it; qualification instead compares the box against its own prior-run baseline.
-#   stage 1  before the gateway is built or launched: the no-gateway floor probe (tens of seconds).
-#   stage 2  after the gateway boots, before the 6x6: replay this gateway's own recorded peak cell.
-# The measurement half runs on the box (matrix/qualify-box.sh); the verdict is decided here, because
-# this is where the per-gateway baseline history lives (results/snapshots/) and because a suspect box
-# must never be the thing that clears itself.
+# BOX QUALIFICATION: measure a new box before trusting it with a multi-hour run, and reject it if it fails.
+# The box is compared with a calibration of the same binaries on the same instance type (OTB_QUALIFY_BASELINE),
+# because a bad box's absolute throughput can sit inside the healthy population's range.
+#   preflight  on the box, before the gateway is pulled, built or launched: lib/box_qualify_preflight.py drives
+#              the mock directly for 3 windows. A median more than BENCH_QUALIFY_BAND_PCT below the baseline or
+#              more than 30% above it, or windows more than 15% apart, end the run with sentinel 75, and nothing
+#              of the gateway is measured.
+#   band       here, after the pull: lib/box_band.py applies the same band to the engine's own reading in the
+#              snapshot (rig.box_qualify). Outside it the snapshot is set aside and the box counts as rejected.
+# BENCH_QUALIFY=0 switches both off; the engine still records its reading.
 #
-# WHAT IS LIVE TODAY (read this before the design notes below): qualify_box is a stub that always
-# passes. The engine measures the box and RECORDS the verdict as rig.box_qualify in the snapshot, but
-# nothing - not the engine (suite.rs: "it does not yet stop a failing run") and not this script -
-# rejects a box or withholds a gateway on it. The replace-and-retry machinery below is kept for when a
-# rejecting gate is wired to that verdict; until then a box that qualified "fail" is still measured and
-# published, with the fail recorded in its snapshot.
-#
-# On failure the box is terminated and a replacement is launched for that gateway alone, up to
-# BENCH_QUALIFY_ATTEMPTS times. Every box this run launches, replacements included, is tagged
-# run=$RUN_ID, so a replacement is torn down by the same RUN_ID filter and can never disturb a peer
-# box or a concurrent invocation's fleet. If every attempt fails the gateway is not published: the
-# honest failure is recorded and reported, mirroring how the promote guard refuses to overwrite good
-# data with a boot failure.
+# A rejected box is terminated and replaced for that gateway alone, until BENCH_QUALIFY_ATTEMPTS boxes have been
+# tried (the default, 1, replaces none). Every box this run launches, replacements included, is tagged
+# run=$RUN_ID, so a replacement is torn down by the same RUN_ID filter and can never disturb a peer box or a
+# concurrent invocation's fleet. If every attempt fails the gateway is not published and the job returns 75.
 # ═════════════════════════════════════════════════════════════════════════════════════════════════
 BENCH_QUALIFY="${BENCH_QUALIFY:-1}"                       # 0 disables the whole gate (local/dry runs)
-BENCH_QUALIFY_BAND_PCT="${BENCH_QUALIFY_BAND_PCT:-8}"     # two-sided +-band% against median-of-3 preflight windows
+BENCH_QUALIFY_BAND_PCT="${BENCH_QUALIFY_BAND_PCT:-8}"     # floor: -band% on the median of 3 preflight windows (the ceiling is a fixed +30%)
 BENCH_STALL_MIN="${BENCH_STALL_MIN:-180}"                # minutes without a new cell before a run is ended
 BENCH_QUALIFY_ATTEMPTS="${BENCH_QUALIFY_ATTEMPTS:-1}"     # boxes to try per gateway; a field aborts rather than re-buying boxes
 BQ_RC_REPLACE=75                                          # bench_gateway_once: "this BOX is bad, retry"
+RC_UNPUBLISHED=76                                         # bench_gateway_once: measured and pulled, only the publish failed
+RC_KEPT=77                                                # bench_gateway_once: the box was left up, it may hold the only copy
 if [ "$BENCH_QUALIFY" = 1 ]; then
   if ! python3 - "$BENCH_QUALIFY_BAND_PCT" <<'PY' 2>/dev/null
 import math, sys
 v = float(sys.argv[1])
-assert math.isfinite(v) and 0.0 < v <= 20.0
+assert math.isfinite(v) and 0.0 < v <= 8.0
 PY
   then
-    echo "REFUSING: invalid BENCH_QUALIFY_BAND_PCT='$BENCH_QUALIFY_BAND_PCT' (must be in (0, 20])" >&2
+    echo "REFUSING: invalid BENCH_QUALIFY_BAND_PCT='$BENCH_QUALIFY_BAND_PCT' (must be in (0, 8]: site/publish-results.py refuses a box more than 8% below its baseline)" >&2
     exit 2
   fi
 fi
@@ -1004,41 +1073,22 @@ FRESH_SNAPSHOTS="$QUALIFY_DIR/measured-$RUN_ID.txt"; : > "$FRESH_SNAPSHOTS"
 # below may read, so a harvested, held-back or set-aside snapshot on disk never becomes this run's history.
 FRESH_SNAPSHOT_FILES="$QUALIFY_DIR/measured-files-$RUN_ID.txt"; : > "$FRESH_SNAPSHOT_FILES"
 
-# _bq_json_field <file> <key> [subkey] -> the scalar, or EMPTY. Never fabricates: a missing key, a
-# null, a non-scalar and an unparseable file all read as empty, which every gate treats as unmeasured.
-_bq_json_field() {
-  python3 - "$1" "$2" "${3:-}" <<'PY' 2>/dev/null
-import json, sys
-path, key, sub = sys.argv[1], sys.argv[2], sys.argv[3]
-try:
-    with open(path) as fh:
-        j = json.load(fh)
-except Exception:
-    sys.exit(0)
-v = j.get(key)
-if sub:
-    v = (v or {}).get(sub) if isinstance(v, dict) else None
-if isinstance(v, bool):
-    sys.stdout.write("true" if v else "false")
-elif isinstance(v, (int, float)):
-    sys.stdout.write(("%d" % v) if float(v).is_integer() else ("%.10g" % v))
-elif isinstance(v, str):
-    sys.stdout.write(v)
-PY
-}
+# Gateways that were measured cleanly but whose own publish step failed, for the final summary.
+UNPUBLISHED="$QUALIFY_DIR/unpublished-$RUN_ID.txt"; : > "$UNPUBLISHED"
+# See read_kept. No box is launched without it.
+_keep_pipe="$(mktemp -u "${TMPDIR:-/tmp}/gateway-bench-keep.XXXXXX")"
+mkfifo -m 600 "$_keep_pipe" && exec {KEEP_FD}<>"$_keep_pipe" && [ -n "$KEEP_FD" ] \
+  || { echo "FATAL: could not open a pipe under ${TMPDIR:-/tmp} (is the disk full?) - refusing to launch" >&2; exit 1; }
+rm -f "$_keep_pipe"
 
 # qualify_box <gw> <ip> <glog> <log_fn> <attempt>
 #   0  the box is qualified (or the gate is disabled / the fault is the gateway's, not the box's)
 #   1  the BOX is bad - terminate it and launch a replacement
-# Writes the qualification provenance onto the box either way it proceeds, so the snapshot records the
-# instrument's state (lib/rig.sh _rig_box_qualify_json folds it in; matrix/run.sh needs no change).
 qualify_box() {
-  # Box qualification is performed by the engine: `otb run` qualifies the box itself, before the grid,
-  # against the median of the same observation from this box's previous runs, and publishes the
-  # verdict as rig.box_qualify inside the snapshot. This stays a function so the retry/replace-the-box
-  # machinery around it keeps its shape for when a rejecting gate is wired back to the engine's verdict.
+  # Always 0: the box is judged by the preflight in its own run script and by the band check after the pull
+  # (see BOX QUALIFICATION above), and either one returns BQ_RC_REPLACE by itself.
   local gw="$1" ip="$2" glog="$3" _log="$4" attempt="$5"
-  "$_log" "qualify: performed by the engine (published as rig.box_qualify in the snapshot)"
+  "$_log" "qualify: the box is checked before the gateway is started, and again on the pulled snapshot"
   return 0
 }
 
@@ -1084,9 +1134,22 @@ box_reachable() { # ip
   return 1
 }
 
+# box_gone <instance-id>: 0 only when EC2 CONFIRMS the instance is stopping, stopped or terminated. Failing
+# ssh cannot tell a dead box from a dropped uplink here, so an AWS error, `pending` and `running` are "no".
+box_gone() {
+  local out
+  if ! out="$(bench-aws ec2 describe-instances --instance-ids "$1" \
+      --query 'Reservations[0].Instances[0].State.Name' --output text 2>&1)"; then
+    case "$out" in *InvalidInstanceID.NotFound*) return 0 ;; esac
+    return 1
+  fi
+  case "${out##*$'\n'}" in shutting-down|terminated|stopping|stopped) return 0 ;; esac
+  return 1
+}
+
 # ── one box, one gateway (runs in the background, self-terminates) ─────────────────────────────────
 bench_gateway_once() {
-  local gw="$1" attempt="${2:-1}" cells="${3:-}" iid="" ip=""
+  local gw="$1" attempt="${2:-1}" cells="${3:-}" iid="" ip="" region _placed _by _keep_msg
   local tag="gateway-bench-$gw"
   local slug=""; [ -n "$cells" ] && slug="$(unit_slug "$cells")"
   local glog="$HERE/results/fanout-$gw${slug:+--$slug}.log"
@@ -1096,7 +1159,7 @@ bench_gateway_once() {
   [ -n "$cells" ] && snapdir="$BENCH_CELL_OUT/$gw/$slug"
   local celltag=""; [ -n "$slug" ] && celltag=',{"Key":"cell","Value":"'"$slug"'"}'
   [ "$attempt" = 1 ] && : > "$glog"
-  glog_echo(){ echo "[$(date +%H:%M:%S)] [$gw] $*" | tee -a "$glog"; }
+  glog_echo(){ echo "[$(date +%H:%M:%S)] [$gw] $*" | tee -a "$glog" || true; }
 
   # A gateway the pinned commit does not contain is refused BEFORE a box is paid for. (The check after
   # provisioning below could never fire: its pathspec also names lib/rig.sh, so the list was never
@@ -1116,23 +1179,34 @@ bench_gateway_once() {
   if [ "${BENCH_SPOT:-0}" = 1 ]; then
     _spot_args=(--instance-market-options 'MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}')
   fi
-  iid=$(bench-aws ec2 run-instances --image-id "$AMI" --instance-type "$ITYPE" --key-name "$KEYNAME" \
+  _placed=$(bench-aws ec2 run-instances --image-id "$AMI" --instance-type "$ITYPE" --key-name "$KEYNAME" \
     --security-group-ids "$SG" ${BENCH_SUBNET_ID:+--subnet-id "$BENCH_SUBNET_ID"} \
     "${_spot_args[@]}" \
     --instance-initiated-shutdown-behavior terminate \
     --user-data "$(printf '#!/bin/bash\nshutdown -h +%s\n' "$BENCH_MAX_MIN")" \
     --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":200,"VolumeType":"gp3","Encrypted":true,"DeleteOnTermination":true}}]' \
     --tag-specifications '[{"ResourceType":"instance","Tags":[{"Key":"Name","Value":"'"$tag"'"},{"Key":"purpose","Value":"gateway-bench"},{"Key":"run","Value":"'"$RUN_ID"'"}'"$celltag"']}]' \
-    --query 'Instances[0].InstanceId' --output text 2>>"$glog") || { glog_echo "run-instances FAILED: $(tail -1 "$glog" | sed 's/.*: //' | cut -c1-140)"; return 1; }
+    --query 'Instances[0].[InstanceId,Placement.AvailabilityZone]' --output text 2>>"$glog") || { glog_echo "run-instances FAILED: $(tail -1 "$glog" | sed 's/.*: //' | cut -c1-140)"; return 1; }
+  iid="${_placed%%[[:space:]]*}"
+  # self-terminate this box no matter how we exit (until its run has finished: see `_held` below)
+  local _end_box="bench-aws ec2 terminate-instances --instance-ids '$iid' >/dev/null 2>&1 || true"
+  trap "$_end_box" RETURN
+  # The region the box is really in: the credentials alone may have chosen it (see REGION_LABEL).
+  region="${OTB_AWS_REGION:-${AWS_REGION:-${AWS_DEFAULT_REGION:-}}}"
+  [[ "$_placed" =~ [[:space:]]([a-z]+(-[a-z]+)+-[0-9]+) ]] && region="${BASH_REMATCH[1]}"
   glog_echo "launched $iid${cells:+ for cells $cells}"
+  # Written now, while the disk is known to work and nothing depends on it yet (see box_mark).
+  TZ=UTC printf -v _by '%(%Y-%m-%d %H:%M)T UTC' "$(( EPOCHSECONDS + (BENCH_MAX_MIN + HARVEST_GRACE_MIN) * 60 ))"
+  printf -v _keep_msg 'KEPT RUNNING: %s (%s) may hold the only copy of its finished snapshot. It terminates itself %s min after its run ends, at the latest around %s; if it is still there after that, terminate it by hand. Rescue it now: OTB_AWS_REGION=%q BENCH_STATE_DIR=%q BENCH_KEY_NAME=%q %q harvest %q\n  It admits ssh only from the address this run was started from. From another one, allow that first: OTB_AWS_REGION=%q %q ec2 authorize-security-group-ingress --group-id %q --protocol tcp --port 22 --cidr NEW_ADDRESS/32' \
+    "$iid" "$gw" "$HARVEST_GRACE_MIN" "$_by" "$region" "$BENCH_STATE_DIR" "$KEYNAME" "$HERE/run-on-ec2.sh" "$gw" "$region" "$HERE/lib/bench-aws" "$SG"
+  printf '%s\n' "$_keep_msg" > "$(box_mark pending "$iid")"
   if [ -n "$cells" ]; then
     # The box's identity travels with its measurement: lib/merge_cells.py folds this into cell_runs[].box.
     mkdir -p "$snapdir"
     python3 -c 'import json,sys;json.dump({"instance_id":sys.argv[1],"run_id":sys.argv[2],"attempt":int(sys.argv[3]),"cells":sys.argv[4].split(","),"region":sys.argv[5],"instance_type":sys.argv[6],"launched_at":sys.argv[7]},open(sys.argv[8],"w"),indent=2)' \
-      "$iid" "$RUN_ID" "$attempt" "$cells" "${AWS_DEFAULT_REGION:-}" "$ITYPE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$snapdir/box.json" || return 1
+      "$iid" "$RUN_ID" "$attempt" "$cells" "$region" "$ITYPE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$snapdir/box.json" \
+      || { glog_echo "could not write $snapdir/box.json - terminating $iid"; return 1; }
   fi
-  # self-terminate this box no matter how we exit
-  trap 'bench-aws ec2 terminate-instances --instance-ids "'"$iid"'" >/dev/null 2>&1 || true' RETURN
 
   bench-aws ec2 wait instance-running --instance-ids "$iid" 2>>"$glog" || { glog_echo "wait running FAILED"; return 1; }
   ip=$(bench-aws ec2 describe-instances --instance-ids "$iid" --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
@@ -1158,8 +1232,12 @@ bench_gateway_once() {
   local prov_rc=0
   local _prebaked="${BENCH_PREBAKED_AMI:-0}"
   case "$_prebaked" in 0|1) ;; *) _prebaked=0 ;; esac
+  # 0 only when git finds no mention of cargo in this gateway's directory, or no build script declared in its
+  # manifest (nothing runs an undeclared one); an error counts as needing it.
+  local _needs_cargo=1; git -C "$HERE" grep -qw cargo "$BENCH_COMMIT" -- "gateways/$gw" || { [ $? -ne 1 ] || _needs_cargo=0; }
+  git -C "$HERE" grep -q '"build"' "$BENCH_COMMIT" -- "gateways/$gw/definition.json" || { [ $? -ne 1 ] || _needs_cargo=0; }
   for _try in 1 2 3; do
-  ssh "${SSHOPT[@]}" ubuntu@"$ip" "export BENCH_PREBAKED_AMI=${_prebaked};" 'set -e
+  ssh "${SSHOPT[@]}" ubuntu@"$ip" "export BENCH_PREBAKED_AMI=${_prebaked} NEEDS_CARGO=${_needs_cargo};" 'set -e
     # WAIT FOR THE BOX TO FINISH BOOTING BEFORE ASKING IT FOR ROOT.
     #
     # sshd accepts connections before cloud-init has finished writing the sudoers drop-in that gives
@@ -1270,7 +1348,7 @@ bench_gateway_once() {
     # so try them once rather than losing the box to a condition that is routinely fixable.
     if ! command -v docker >/dev/null; then
       echo "docker missing after install; attempting dpkg repair"
-      sudoq dpkg --configure -a >/dev/null 2>&1 || true
+      sudoq NEEDRESTART_MODE=l dpkg --configure -a >/dev/null 2>&1 || true
       sudoq NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -q --fix-broken >/dev/null 2>&1 || true
       sudoq NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -q --reinstall docker.io >/dev/null 2>&1 || true
     fi
@@ -1279,7 +1357,17 @@ bench_gateway_once() {
     # on every box so every box is the same image. The engine is not built here: it is the prebuilt
     # otb from the rig release, verified against BENCH_ENGINE_COMMIT in the run script below.
     # Installed at provision time so no toolchain work happens inside a measurement window.
-    command -v cargo >/dev/null || (curl -sSf https://sh.rustup.rs | sh -s -- -y -q >/dev/null 2>&1)
+    # A failed download fed sh an empty script, which succeeds: without this check the box went on with no
+    # cargo and the source-built gateway was blamed for not starting. The others never use it.
+    have_cargo() { command -v cargo >/dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; }
+    for _ in 1 2 3; do
+      have_cargo && break
+      (set -o pipefail; curl -sSf https://sh.rustup.rs | sh -s -- -y -q >/dev/null 2>&1) || sleep 10
+    done
+    if ! have_cargo; then
+      if [ "${NEEDS_CARGO:-1}" != 0 ]; then echo "PROVISION FAILED: the Rust toolchain did not install (rustup, 3 attempts)"; exit 1; fi
+      echo "WARNING: the Rust toolchain did not install (rustup, 3 attempts); this gateway does not build with cargo, so the box goes on"
+    fi
     # PASSWORDLESS SUDO CAN LAPSE MID-PROVISION, AND IT TOOK THE WHOLE FIELD ON 2026-07-30.
     #
     # All fourteen boxes died here in the same second. `sudo -n` worked for apt, then every sudo below
@@ -1382,51 +1470,21 @@ bench_gateway_once() {
     return 1
   fi
 
-  # Ship ONLY the harness (scripts + configs, a few MB). Exclude every build/runtime artifact: the box
-  # fetches the rig binaries from the release (lib/rig.sh) and builds its own gateway (docker pull, or
-  # gw_build for source-built gateways). A stray local venv or bin/ must never be uploaded to every box.
-  # Log the payload size + transfer time so a slow rsync is never a silent hang. GNU `du --exclude` is
-  # rejected by the BSD `du` on the darwin orchestrator (always logs "?"), so the size is derived from a
-  # local rsync dry run with the same excludes the real transfer uses (below): portable, no network, and
-  # exactly the bytes about to ship. `--stats` prints "Total file size: N bytes"; humanise it. Dedicated
-  # per-gateway sizecheck dst under a mktemp -d, removed right after we read --stats.
+  # THE BOX GETS THE FILES IT NEEDS, AT AN EXACT COMMIT: its own gateway directory and the harness files
+  # named here, not this laptop's working tree and not the whole repository.
   #
-  # THE BOX FETCHES THE FILES IT NEEDS, AT AN EXACT COMMIT - not a copy of this laptop's tree, and
-  # not the whole repository.
-  #
-  # Provenance first: every URL below names the pinned SHA, so a published number can always be
-  # traced to the revision that produced it. An rsync of the orchestrator's working tree could not
-  # be, which is why that was abandoned.
-  #
-  # But the tarball that replaced it downloads the ENTIRE repository to keep two directories. This
-  # tree carries ~46 MB of results/ - charts, reports, snapshots - and a box needs about 44 KB: its
-  # OWN gateway directory and lib/rig.sh. Every box paid for all of it, fourteen times a run, to
-  # extract a thousandth of it. It also downloaded the other thirteen gateways' manifests, which a
-  # box has no business holding.
-  #
-  # The file list comes from `git ls-tree` against BENCH_COMMIT - the commit itself, not the working
-  # tree - so a file staged locally but not committed cannot reach a box, and each raw URL is pinned
-  # to the same SHA, so a path that is not in that commit 404s rather than silently arriving from
-  # some other revision.
+  # `git archive` reads the commit itself, so a file that is staged or edited here but not committed cannot
+  # reach a box, a published number traces to the revision that produced it, and the executable bit a
+  # source-built gateway's build.sh needs arrives as the commit records it (lib/fetch_modes_test.sh). A path
+  # that is not in the commit fails the archive. Sent over SSH: no repository credentials reach a box.
   glog_echo "fetching $gw + rig.sh @ ${BENCH_COMMIT:0:12} ..."; local _t0=$SECONDS
-  local _files
-  # MODE AND PATH, not path alone. A raw fetch writes whatever the umask says, and the executable
-  # bit is part of what the commit records: the three source-built entrants ship a build.sh the
-  # launcher runs directly, and fetching it 0644 kills the run with "build script ... is not
-  # executable". The tarball this replaced preserved modes for free, so dropping to a mode-blind
-  # copy lost them silently - it took out exactly the three native gateways and nothing else.
-    # SPLIT ON THE TAB, NOT ON WHITESPACE. `git ls-tree` emits "<mode> <type> <sha>\t<path>", so the path
-  # is everything after the TAB - `awk '{print $4}'` takes only the first whitespace-delimited word of
-  # it and silently truncates any gateway file whose name contains a space. The box then 404s fetching a
-  # path that does not exist, and the gateway is published INCOMPLETE as though its own run had failed.
-  _files="$(git -C "$HERE" ls-tree -r "$BENCH_COMMIT" -- "gateways/$gw" lib/rig.sh lib/gateway_build_provenance.py 2>/dev/null \
-    | awk -F'\t' '{split($1, a, " "); print a[1]"\t"$2}')"
-  if ! printf '%s\n' "$_files" | grep -q "$(printf '\t')gateways/$gw/"; then
+  local _ship=("gateways/$gw" lib/rig.sh lib/gateway_build_provenance.py lib/box_qualify_preflight.py)
+  local _files; _files="$(git -C "$HERE" ls-tree -r --name-only "$BENCH_COMMIT" -- "${_ship[@]}" 2>/dev/null)"
+  if ! printf '%s\n' "$_files" | grep -qF "gateways/$gw/"; then
     glog_echo "FETCH FAILED: commit ${BENCH_COMMIT:0:12} contains no gateways/$gw - refusing to measure"
     return 1
   fi
-  # Transfer exact committed sources over SSH; no repository credentials ever reach a box.
-  (set -o pipefail; git -C "$HERE" archive "$BENCH_COMMIT" "gateways/$gw" lib/rig.sh lib/gateway_build_provenance.py lib/box_qualify_preflight.py | \
+  (set -o pipefail; git -C "$HERE" archive "$BENCH_COMMIT" "${_ship[@]}" | \
     ssh "${SSHOPT[@]}" ubuntu@"$ip" 'set -e; rm -rf ~/benchmarking; mkdir -p ~/benchmarking; tar -xf - -C ~/benchmarking')
   local _up_rc=$?
   if [ "$_up_rc" -ne 0 ]; then
@@ -1437,13 +1495,19 @@ bench_gateway_once() {
   glog_echo "fetched $_n file(s) in $((SECONDS-_t0))s"
 
   # Identical CI artifacts on every box; no rolling release fetch and no build on the measurement path.
-  local _rig_arch="$ARCH"
-  if [ "$ARCH" = "x86" ] && [ ! -f "$BENCH_RIG_DIR/otb-x86" ] && [ -f "$BENCH_RIG_DIR/otb-amd64" ]; then
-    _rig_arch="amd64"
+  # lib/verify_rig.py accepts an x86 bundle under any of these names; the box always asks for otb-$ARCH and
+  # mock-$ARCH, so a bundle named otherwise is linked under those once its checksums have been verified.
+  local _rig_arch="$ARCH" _sfx
+  if [ "$ARCH" = x86 ]; then
+    for _sfx in x86 amd64 x86_64; do
+      if [ -f "$BENCH_RIG_DIR/otb-$_sfx" ] && [ -f "$BENCH_RIG_DIR/mock-$_sfx" ]; then _rig_arch="$_sfx"; break; fi
+    done
   fi
-  ssh "${SSHOPT[@]}" ubuntu@"$ip" 'mkdir -p ~/benchmarking/rig' || return 1
-  scp "${SSHOPT[@]}" "$BENCH_RIG_DIR/otb-$_rig_arch" "$BENCH_RIG_DIR/mock-$_rig_arch" "$BENCH_RIG_DIR/SHA256SUMS" ubuntu@"$ip":benchmarking/rig/ >>"$glog" 2>&1 || return 1
-  ssh "${SSHOPT[@]}" ubuntu@"$ip" 'set -e; cd ~/benchmarking; ln -s rig verification-rig; sed "s@rig/@verification-rig/@g" rig/SHA256SUMS | sha256sum -c -; chmod +x rig/otb-* rig/mock-*; printf "{\"assets\":[]}" > rig/release.json' >>"$glog" 2>&1 || return 1
+  ssh "${SSHOPT[@]}" ubuntu@"$ip" 'mkdir -p ~/benchmarking/rig' >>"$glog" 2>&1 \
+    && scp "${SSHOPT[@]}" "$BENCH_RIG_DIR/otb-$_rig_arch" "$BENCH_RIG_DIR/mock-$_rig_arch" "$BENCH_RIG_DIR/SHA256SUMS" ubuntu@"$ip":benchmarking/rig/ >>"$glog" 2>&1 \
+    || { glog_echo "RIG COPY FAILED: otb-$_rig_arch, mock-$_rig_arch and SHA256SUMS did not reach the box (see above) - tearing down this box"; return 1; }
+  ssh "${SSHOPT[@]}" ubuntu@"$ip" "want=$ARCH have=$_rig_arch;" 'set -e; cd ~/benchmarking; ln -s rig verification-rig; sed "s@rig/@verification-rig/@g" rig/SHA256SUMS | sha256sum -c -; chmod +x rig/otb-* rig/mock-*; for b in otb mock; do [ -e "rig/$b-$want" ] || ln -s "$b-$have" "rig/$b-$want"; done; printf "{\"assets\":[]}" > rig/release.json' >>"$glog" 2>&1 \
+    || { glog_echo "RIG COPY FAILED: the rig on the box did not pass its checksums or could not be set up (see above) - tearing down this box"; return 1; }
   # A candidate built locally (`docker save` archive) travels to the box; a registry ref is pulled there.
   if [ -n "${BENCH_CANDIDATE_ARCHIVE:-}" ]; then
     scp "${SSHOPT[@]}" "$BENCH_CANDIDATE_ARCHIVE" ubuntu@"$ip":benchmarking/candidate-image.tar >>"$glog" 2>&1 || { glog_echo "CANDIDATE: archive upload failed"; return 1; }
@@ -1456,7 +1520,7 @@ bench_gateway_once() {
       return "$BQ_RC_REPLACE"          # RETURN trap terminates this box; the caller launches a replacement
     fi
   else
-    glog_echo "BENCH_QUALIFY=0 - the orchestrator-side qualification hook is skipped (it gates nothing today either); the engine still records rig.box_qualify in the snapshot"
+    glog_echo "BENCH_QUALIFY=0 - neither the preflight nor the band check will reject this box; the engine still records rig.box_qualify in the snapshot"
   fi
 
   # ── per-suite staged pull + promote guard, factored out so it can run INCREMENTALLY during the run
@@ -1506,7 +1570,7 @@ bench_gateway_once() {
   # an error, not retried forever.
   pull_config() {
     mkdir -p "$HERE/results/config"
-    local dest="$HERE/results/config/$gw.txt" staged="$HERE/results/config/.incoming-$gw.txt"
+    local dest="$HERE/results/config/$gw.txt" staged="$HERE/results/config/.incoming-$gw-$iid.txt"
     rm -f "$staged"; local attempt rc
     for attempt in 1 2 3 4; do
       rsync -az --timeout=60 -e "$RSYNC_SSH" "ubuntu@$ip:~/benchmarking/results/config/$gw.txt" "$staged" >>"$glog" 2>&1
@@ -1522,14 +1586,16 @@ bench_gateway_once() {
   # The snapshot artifacts are written on the box at
   # ~/benchmarking/results/snapshots/result_<gw>_<measured_at>.json, a different path/filename shape than
   # the per-suite results, so they need their own pull. Every run's snapshot is kept, never overwritten.
-  # rc=23 (no snapshot on the box, e.g. MATRIX_MEMORY=0 or an aborted run) is "nothing to pull", not an
-  # error, exactly like a missing suite JSON.
+  # rc=23 is "no results/snapshots/ on the box, nothing to pull" for a run that failed. After .run-done=0 the
+  # directory exists, so there it is rsync's other meaning (some files could not be written HERE) and an error.
+  #
+  # Sets _new_snaps: this run's snapshot files, one path per line. They are the names ON THE BOX, which is a
+  # fresh machine holding only this run's. What is already in $snapdir decides nothing: watch-busbar.sh or
+  # `harvest` may have copied this very file first, and older runs' files are always there. So the pull lands
+  # in an empty directory of the box's own and moves from it.
   pull_snapshots() {
-    mkdir -p "$snapdir"
-    local attempt rc before after
-    # The names already here, so an INCOMPLETE run can set aside exactly the files THIS pull added.
-    _snap_before_list="$(ls -1 "$snapdir"/result_"$gw"_*.json 2>/dev/null)"
-    before=$(printf '%s\n' "$_snap_before_list" | grep -c . | tr -d ' ')
+    local attempt rc f stage="$QUALIFY_DIR/incoming-$RUN_ID-$iid"
+    mkdir -p "$snapdir" "$stage"
     for attempt in 1 2 3 4; do
       # Filter with rsync's OWN --include/--exclude rather than a wildcard in the remote path: a remote
       # glob only works if the remote shell expands it, which rsync's --protect-args (default-on in some
@@ -1537,21 +1603,41 @@ bench_gateway_once() {
       # way, and it can never pull a sibling gateway's snapshot into this box's publish.
       rsync -az --timeout=60 -e "$RSYNC_SSH" \
         --include="result_${gw}_*.json" --exclude='*' \
-        "ubuntu@$ip:~/benchmarking/results/snapshots/" "$snapdir/" >>"$glog" 2>&1
+        "ubuntu@$ip:~/benchmarking/results/snapshots/" "$stage/" >>"$glog" 2>&1
       rc=$?
       if [[ $rc -eq 0 ]]; then
-        after=$(ls -1 "$snapdir"/result_"$gw"_*.json 2>/dev/null | wc -l | tr -d ' ')
-        if [[ "${after:-0}" -gt "${before:-0}" ]]; then
-          glog_echo "pulled snapshots/result_${gw}_*.json ($(( after - before )) new, ${after} on disk)"; return 0
-        fi
-        glog_echo "no NEW snapshot artifact on the box for $gw (${after} already on disk)"; return 1
+        _new_snaps=""
+        for f in "$stage"/result_"$gw"_*.json; do
+          [ -e "$f" ] || continue
+          mv -f "$f" "$snapdir/" 2>>"$glog" || { rc=mv; break; }
+          _new_snaps+="$snapdir/${f##*/}"$'\n'
+        done
       fi
-      if [[ $rc -eq 23 ]]; then glog_echo "no results/snapshots/ on the box for $gw (nothing to pull)"; return 1; fi
+      if [[ $rc = 0 || ( $rc = 23 && "$sentinel" != 0 ) ]]; then
+        rmdir "$stage" 2>/dev/null
+        if [ -n "$_new_snaps" ]; then
+          glog_echo "pulled snapshots/result_${gw}_*.json ($(printf '%s' "$_new_snaps" | grep -c .) from this box)"; return 0
+        fi
+        glog_echo "no snapshot artifact on the box for $gw (nothing to pull)"; return 1
+      fi
       glog_echo "rsync snapshots/result_${gw}_*.json attempt $attempt failed (rc=$rc) - retrying in 10s"
       sleep 10
     done
     _snap_pull_failed=1
     return 1
+  }
+
+  # keep_box takes the box away from teardown, release_box hands it back (see box_mark). The caller also drops
+  # or restores its own RETURN trap, which a nested function cannot do for it. The pipe comes first: a builtin
+  # write, so a job killed right after it has still kept its box.
+  keep_box() {
+    printf '+%s\n' "$iid" >&"$KEEP_FD"
+    mv -f "$(box_mark pending "$iid")" "$(box_mark kept "$iid")" 2>/dev/null || echo "$_keep_msg" >&2
+  }
+  release_box() {   # the mark goes back to pending, so that the box can be kept again
+    local k; k="$(box_mark kept "$iid")"
+    [ ! -e "$k" ] || mv -f "$k" "$(box_mark pending "$iid")" 2>/dev/null || rm -f "$k"
+    printf -- '-%s\n' "$iid" >&"$KEEP_FD"
   }
 
   # The snapshot is the artifact; there are no per-suite JSONs any more. The engine writes only
@@ -1561,6 +1647,15 @@ bench_gateway_once() {
   local ALL_SUITES="${SUITES:-}"
   declare -A _pull_state=() _pull_rc=(); local suite
   for suite in $ALL_SUITES; do _pull_state[$suite]=unset; _pull_rc[$suite]=0; done
+
+  # A KEPT BOX IS ENDED BY NOBODY BUT ITSELF, so see its shutdown timer (this file is how systemd lists one)
+  # before the run starts, and arm it if the boot script did not.
+  local _self_ends=0
+  for _try in 1 2 3; do
+    ssh "${SSHOPT[@]}" ubuntu@"$ip" "t=/run/systemd/shutdown/scheduled; [ -e \$t ] || sudo -n shutdown -h +$BENCH_MAX_MIN; [ -e \$t ]" >>"$glog" 2>&1 && { _self_ends=1; break; }
+    sleep 5
+  done
+  [ "$_self_ends" = 1 ] || glog_echo "WARNING: could not confirm the shutdown timer of $iid - it depends on this run to terminate it"
 
   glog_echo "running $gw (latency + RPS + memory) - detached on box; pulling each suite as it completes"
   # Launch run-all.sh detached on the box (setsid + nohup) writing a sentinel with its real exit code on
@@ -1680,13 +1775,14 @@ sudoq sysctl -w net.ipv4.tcp_max_syn_backlog=65535 >/dev/null 2>&1 || true
 sudoq sysctl -w net.ipv4.ip_unprivileged_port_start=53 >/dev/null 2>&1 || true
 # Disable nf_conntrack on loopback for every gateway: loopback traffic between loadgen, gateway,
 # and mock does not need connection tracking, and netfilter hooks otherwise tax every packet.
-# Idempotent: check with -C before appending with -A.
+# Idempotent: check with -C before appending with -A. The check is not retried (no sudoq): on a fresh box
+# "no such rule" is its normal answer, and a rule appended twice does no harm.
 if command -v iptables >/dev/null 2>&1; then
-  sudoq iptables -t raw -C PREROUTING -i lo -j NOTRACK >/dev/null 2>&1 \
+  sudo -n iptables -t raw -C PREROUTING -i lo -j NOTRACK >/dev/null 2>&1 \
     || sudoq iptables -t raw -A PREROUTING -i lo -j NOTRACK >/dev/null 2>&1 || true
-  sudoq iptables -t raw -C OUTPUT -o lo -j NOTRACK >/dev/null 2>&1 \
+  sudo -n iptables -t raw -C OUTPUT -o lo -j NOTRACK >/dev/null 2>&1 \
     || sudoq iptables -t raw -A OUTPUT -o lo -j NOTRACK >/dev/null 2>&1 || true
-  echo "[rig] loopback NOTRACK: $(sudoq iptables -t raw -S 2>/dev/null | grep -cE 'lo -j (NOTRACK|CT --notrack)' || echo 0) rules"
+  echo "[rig] loopback NOTRACK: $(sudoq iptables -t raw -S 2>/dev/null | grep -cE 'lo -j (NOTRACK|CT --notrack)' || true) rules"
 fi
 _somaxconn="$(cat /proc/sys/net/core/somaxconn 2>/dev/null || true)"
 echo "[rig] listen backlog: somaxconn=${_somaxconn:-unknown} tcp_max_syn_backlog=$(cat /proc/sys/net/ipv4/tcp_max_syn_backlog 2>/dev/null || echo unknown)"
@@ -1708,8 +1804,8 @@ export CAP_MIB=24000
 sudo -n true 2>/dev/null && sudo chmod 666 /var/run/docker.sock || true
 # PULL THE RIG. Nothing is built here.
 #
-# The engine, the mock and the load generator are all prebuilt by CI for this arch and published to
-# the rolling rig release, so a bench box is a bare OS plus docker. That is what makes every box
+# The engine, the mock and the load generator are prebuilt for this arch and were copied to rig/ from the
+# operator's verified BENCH_RIG_DIR, so a bench box is a bare OS plus docker. That is what makes every box
 # identical, and it is why the box installs no toolchain: a build on the box is a difference between
 # boxes, and every difference between boxes is a difference in the numbers.
 #
@@ -1739,13 +1835,13 @@ if [ ! -x ./otb ]; then
 fi
 # THE LABEL MUST BE WHAT WAS PULLED, AND THE BINARY IS ASKED RATHER THAN TRUSTED.
 #
-# This box DOWNLOADS the engine from the rolling `rig` release; it does not build it. The commit that
+# This box is HANDED the engine from the operator's BENCH_RIG_DIR; it does not build it. The commit that
 # lands in every artifact came from BENCH_ENGINE_COMMIT, which the orchestrator set from its OWN
 # checkout - so the stamp recorded what the operator intended to run, and nothing compared it to the
 # binary that ran.
 #
 # 2026-08-03: a snapshot was stamped 0ce7a907 and measured by an engine containing no line of it. The
-# fixes were pushed to a branch, bench-rig.yml only rebuilds the release on a push to `main`, and every
+# fixes were pushed to a branch, the rig of that time was rebuilt only on a push to `main`, and every
 # box fetched the previous artifact. Grepping the binary on the box for two strings that exist only in
 # the newer commit found neither. A whole validation run measured the wrong engine and said otherwise.
 #
@@ -1756,7 +1852,7 @@ _otb_built_from="$(./otb engine-commit 2>/dev/null | tr -d '[:space:]')"
 if [ -z "$_otb_built_from" ]; then
   echo "ENGINE STAMP UNVERIFIABLE: the fetched otb reports no build commit."
   echo "  It predates the baked-in stamp, so which engine this box would measure on cannot be"
-  echo "  established. Rebuild the rig release (bench-rig.yml) from the commit you intend to run."
+  echo "  established. Point BENCH_RIG_DIR at a rig built by the verify-engine workflow (or rig/frozen/<commit>)."
   echo 126 > .run-done
   exit 0
 fi
@@ -1764,8 +1860,8 @@ if [ -n "$BENCH_ENGINE_COMMIT" ] && [ "$_otb_built_from" != "$BENCH_ENGINE_COMMI
   echo "ENGINE MISMATCH - refusing to measure."
   echo "  the run would stamp : $BENCH_ENGINE_COMMIT"
   echo "  the binary is from  : $_otb_built_from"
-  echo "  The rig release has not been rebuilt from the commit this run pins. bench-rig.yml rebuilds"
-  echo "  it on a push to main touching engine/** or mock/**, or on workflow_dispatch."
+  echo "  BENCH_RIG_DIR does not hold the rig for the commit this run pins. Use rig/frozen/<commit>, or build"
+  echo "  it by running the verify-engine workflow (manual dispatch) on that commit."
   echo 126 > .run-done
   exit 0
 fi
@@ -1787,10 +1883,10 @@ pkill -f "bin/mock-$BENCH_ARCH" 2>/dev/null; sleep 1
 #
 # RECORDING IS NOT TURNED ON HERE. The mock boots quiet and the engine turns recording on around its
 # one re-verification request per cell, then off again (POST /__mock/record). That is deliberate:
-# this mock's own throughput is the reference every gateway's number is judged against, and a result
-# within 10% of it is SUPPRESSED as mock-bound. A recorded request takes a process-wide lock, so
-# leaving recording on for the millions of requests in the throughput and memory windows would slow
-# the reference instrument and quietly convert real gateway measurements into suppressed ones. The
+# this mock's own throughput is the reference every gateway's number is judged against. A recorded
+# request takes a process-wide lock, so leaving recording on for the millions of requests in the
+# throughput and memory windows would slow the reference instrument and understate every gateway
+# measured against it, all by the same cause and so without any of them looking wrong. The
 # mock is also the least-touched, most-trusted code in the harness; it stays in exactly the state
 # every previously published number was taken against, and pays the recording cost once per cell.
 # ENGINE v1.2: --tls-port and --dns add the HTTPS listener and the catch-all DNS responder (both
@@ -1816,7 +1912,7 @@ if [ "$_mock_up" != 1 ]; then
 fi
 # FAIL-FAST BOX QUALIFICATION (BEFORE prefetch, docker pull/load, or gateway benchmark):
 # Run 3 x 8s direct mock windows at c=32 (matching 2026-11-10-d240badd-arm64.json), compute the
-# median, and enforce +-BENCH_QUALIFY_BAND_PCT (default +-8%). An out-of-band box aborts here in
+# median, and enforce the -BENCH_QUALIFY_BAND_PCT floor (default -8%) and the fixed +30% ceiling. An out-of-band box aborts here in
 # ~3 min with sentinel 75 so the controller tears it down immediately and retries in another region.
 if [ "${BENCH_QUALIFY:-1}" = 1 ]; then
   python3 lib/box_qualify_preflight.py run \
@@ -1840,15 +1936,8 @@ if [ "${BENCH_QUALIFY:-1}" = 1 ]; then
     exit 0
   fi
 fi
-# Refuse the run outright if the setup is wrong, rather than discovering it as a gateway that will
-# not boot after the box-hours are already spent.
-# ENGINE v1.2 PREFETCH. The engine cuts every outbound name over to the mock once the gateway is set
-# up, so a gateway whose own start-up needs the network (a dependency download, not the measurement)
-# fetches it here, while the box still has real DNS. Optional and per gateway: gateways/<gw>/prefetch.sh.
-if [ -f "gateways/$gw/prefetch.sh" ]; then
-  echo "[rig] prefetch: gateways/$gw/prefetch.sh (real DNS, before the engine starts)"
-  bash "gateways/$gw/prefetch.sh" || { echo "RIG FAILURE: gateways/$gw/prefetch.sh failed - refusing to measure"; echo 126 > .run-done; exit 0; }
-fi
+# BEFORE THE PREFETCH, which reads launch.image from the manifest this rewrites (plano builds its Python
+# environment from that image): the other order runs the candidate on the published image's files.
 if [ -n "${BENCH_CANDIDATE_IMAGE:-}" ]; then
   # The candidate replaces ONLY the image the manifest launches; config, cores, mock and engine are the
   # pinned field's. Loaded or pulled here so its digest is recorded before anything is measured.
@@ -1870,6 +1959,15 @@ PY
     || { echo "CANDIDATE: cannot inspect $BENCH_CANDIDATE_IMAGE"; echo 128 > .run-done; exit 0; }
   echo "CANDIDATE image: $(cat candidate-image.json)"
 fi
+# ENGINE v1.2 PREFETCH. The engine cuts every outbound name over to the mock once the gateway is set
+# up, so a gateway whose own start-up needs the network (a dependency download, not the measurement)
+# fetches it here, while the box still has real DNS. Optional and per gateway: gateways/<gw>/prefetch.sh.
+if [ -f "gateways/$gw/prefetch.sh" ]; then
+  echo "[rig] prefetch: gateways/$gw/prefetch.sh (real DNS, before the engine starts)"
+  bash "gateways/$gw/prefetch.sh" || { echo "RIG FAILURE: gateways/$gw/prefetch.sh failed - refusing to measure"; echo 126 > .run-done; exit 0; }
+fi
+# Refuse the run outright if the setup is wrong, rather than discovering it as a gateway that will
+# not boot after the box-hours are already spent.
 ./otb validate "gateways/$gw" || { echo 127 > .run-done; exit 0; }
 export OTB_RUN_ID="__RUN_ID__"
 _otb_finished=0
@@ -1893,7 +1991,9 @@ else
     ./otb run "gateways/$gw" 127.0.0.1:8000 results/snapshots
 fi
 _otb_rc=$?
-_otb_finished=1
+# Only a clean exit has already removed its containers and restored the resolver. After any other the EXIT
+# trap does, once .run-done and the harvest timer below are written.
+[ "$_otb_rc" -ne 0 ] || _otb_finished=1
 if [ "$_otb_rc" -eq 0 ] && [ "${BENCH_QUALIFY:-1}" = 1 ] && [ -f box-qualify-preflight.json ]; then
   python3 lib/box_qualify_preflight.py stamp \
     --verdict box-qualify-preflight.json \
@@ -1936,8 +2036,10 @@ REMOTE
   local run_failed=0
   local launch_conn_lost=0
   if [ "$launch_rc" -eq 0 ]; then
+    # Only the run goes to the background: a backgrounded `cd && ... && run` list is a subshell that keeps this
+    # session's output open, so the ssh would last as long as the run and nothing below would watch it.
     ssh "${SSHOPT[@]}" ubuntu@"$ip" "cd ~/benchmarking && rm -f .run-done .run.log && \
-      setsid nohup bash -l .run.sh > .run.log 2>&1 < /dev/null &" >>"$glog" 2>&1
+      { setsid nohup bash -l .run.sh > .run.log 2>&1 < /dev/null & }" >>"$glog" 2>&1
     launch_rc=$?
   else
     # The launch was never attempted, so nothing can have started: this is a failure outright, whatever
@@ -1974,7 +2076,7 @@ REMOTE
   # mid-run (self-terminate, spot reclaim) then still leaves us every suite that had written its JSON.
   # Cap the total wait at the box's own self-terminate ceiling + a margin so a wedged box can never hang
   # the orchestrator forever; the box timer (BENCH_MAX_MIN) is the ultimate cost backstop underneath.
-  local sentinel="" reachable=1 waited=0
+  local sentinel="" reachable=1 waited=0 _wait_from=$SECONDS _limit _held=0
   local max_wait_s=$(( (BENCH_MAX_MIN + 30) * 60 ))
   # The engine already prints "[cell N/M] ingress>egress: verdict" to its own stdout as it works the
   # grid (see run.rs's grid walk); that stream lands in .run.log on the box but, until now, nothing
@@ -1992,7 +2094,7 @@ REMOTE
   # "Not running" must hold on three consecutive polls and the sentinel is re-read once more before it
   # counts, so the instant between the script writing .run-done and exiting cannot be misread.
   # `[.]` keeps pgrep from matching the remote shell whose own command line carries the pattern.
-  local _norun=0 _poll _st
+  local _norun=0 _poll _st _ssh_lost=0 _pass
   if [ "$run_failed" -eq 0 ]; then
     while :; do
       _poll="$(ssh "${SSHOPT[@]}" ubuntu@"$ip" 'cd ~/benchmarking 2>/dev/null || { echo NORUN; exit 0; }
@@ -2001,6 +2103,11 @@ REMOTE
         else echo NORUN; fi
         grep -o "\[cell [0-9]*/[0-9]*\][^\$]*" .run.log 2>/dev/null | tail -1' 2>/dev/null)"
       _st="${_poll%%$'\n'*}"
+      if [ -n "$_st" ]; then
+        _ssh_lost=0
+        # The box answers again, so this job may end it again, unless it has finished (kept below until pulled).
+        if [ "$_held" = 1 ] && [ "$_st" != "DONE 0" ]; then _held=0; release_box; trap "$_end_box" RETURN; fi
+      fi
       case "$_st" in
         # An EMPTY sentinel is a run that died while writing its own exit code (2026-11-10: bifrost
         # filled the disk mid-cell and left a zero-byte .run-done). It used to match neither arm, so the
@@ -2015,30 +2122,59 @@ REMOTE
             glog_echo "the remote run script is not running and wrote no .run-done sentinel (3 polls in a row) - it died or never started; not waiting out the ${max_wait_s}s ceiling"
             break
           fi ;;
-        *)
-          # box gone? retried liveness probe; only 3-for-3 failures means the box is unreachable
-          # (terminated/spot reclaim) - stop polling and salvage whatever was already pulled. A lone
-          # transient failure on a healthy box must not abandon a run that may still finish.
-          if ! box_reachable "$ip"; then reachable=0; break; fi ;;
+        "")
+          # The box is gone only when EC2 says so (terminated, spot reclaim). Failing ssh alone is as likely
+          # this machine's own uplink, and ending the run on it terminates a healthy box, so keep polling
+          # until one of the limits below. _ssh_lost counts the polls in a row that got no answer.
+          _ssh_lost=$((_ssh_lost+1))
+          if ! box_reachable "$ip"; then
+            if box_gone "$iid"; then
+              glog_echo "EC2 confirms $iid is gone - ending the wait"; reachable=0
+              if [ "$_held" = 1 ]; then _held=0; release_box; trap "$_end_box" RETURN; fi
+              break
+            fi
+            [ "$_ssh_lost" -ne 2 ] || glog_echo "no ssh to the box, but EC2 does not say it is gone - still polling (security group $SG admits only the address this run was started from)"
+          fi
+          # From here on it may finish unseen, so nothing on this side may end it: not a peer that aborts the
+          # field, not a Ctrl-C. Provided that it was seen to end itself.
+          if [ "$_ssh_lost" -ge 3 ] && [ "$_self_ends" = 1 ] && [ "$_held" = 0 ]; then
+            _held=1; trap - RETURN; keep_box
+            glog_echo "$_ssh_lost polls without an answer - $iid is left to its own shutdown timer until it answers again"
+          fi ;;
       esac
       # opportunistic incremental pull of any suite not yet captured.
       for suite in $ALL_SUITES; do
         [ "${_pull_state[$suite]}" = ok ] && continue
         pull_suite "$suite" || true
       done
+      _pass=$((SECONDS - _wait_from - waited)); waited=$((waited + _pass))
+      # No pass takes 15 min unless this machine slept, which is not time without progress.
+      [ "$_pass" -le 900 ] || _last_progress=$((_last_progress + _pass))
       local _cell=""
       case "$_poll" in *$'\n'*) _cell="${_poll#*$'\n'}" ;; esac
       if [ -n "$_cell" ] && [ "$_cell" != "$_last_cell" ]; then glog_echo "$_cell"; _last_cell="$_cell"; _last_progress=$waited; fi
       # A RUN THAT STOPS MAKING PROGRESS IS ENDED, not waited out to the box ceiling. No new cell line
       # for BENCH_STALL_MIN means a wedged engine or gateway; the field aborts on it.
+      _limit=""
       if [ $(( waited - _last_progress )) -ge $(( BENCH_STALL_MIN * 60 )) ]; then
-        glog_echo "STALLED: no new cell for ${BENCH_STALL_MIN} min (last: ${_last_cell:-none}) - ending this run"
-        reachable=1; break
+        _limit="STALLED: no new cell for ${BENCH_STALL_MIN} min (last: ${_last_cell:-none}) - ending this run"
+      elif [ "$waited" -ge "$max_wait_s" ]; then
+        _limit="incremental pull loop hit max wait (${max_wait_s}s) - giving up on the run"; reachable=0
       fi
-      [ "$waited" -ge "$max_wait_s" ] && { glog_echo "incremental pull loop hit max wait (${max_wait_s}s) - giving up on the run"; reachable=0; break; }
-      sleep 30; waited=$((waited+30))
+      # WITHOUT AN ANSWER A LIMIT SAYS NOTHING ABOUT THE BOX: it may have finished, and is kept if it could be
+      # (above). Never on the first unanswered polls: after this machine slept, the clock has jumped and its
+      # network is a moment behind.
+      if [ -n "$_limit" ] && [ "$_ssh_lost" -gt 0 ]; then
+        if [ "$_ssh_lost" -lt 3 ]; then _limit=""; reachable=1
+        elif [ "$_held" = 1 ]; then reachable=0; fi
+      fi
+      if [ -n "$_limit" ]; then glog_echo "$_limit"; break; fi
+      sleep 30
     done
   fi
+  # FROM HERE UNTIL ITS SNAPSHOT IS ON THIS DISK, NOTHING HERE MAY TERMINATE A FINISHED BOX: not a failing log,
+  # disk or ssh, not a peer that aborts the field, not a Ctrl-C.
+  if [ "$sentinel" = 0 ] && [ "$_held" = 0 ]; then _held=1; trap - RETURN; keep_box; fi
 
   # Interpret the run outcome. A present sentinel = run-all.sh finished; its value is the exit code
   # (non-zero = a suite crashed). No sentinel = the box died before finishing.
@@ -2059,15 +2195,15 @@ REMOTE
     ssh "${SSHOPT[@]}" ubuntu@"$ip" 'cat ~/benchmarking/.run.log 2>/dev/null' >>"$glog" 2>/dev/null || true
     local _bq_local="$QUALIFY_DIR/box-qualify-$RUN_ID-$gw${cells:+--$(unit_slug "$cells")}.json"
     if scp "${SSHOPT[@]}" ubuntu@"$ip":benchmarking/box-qualify-preflight.json "$_bq_local" >>"$glog" 2>&1; then
-      python3 - "$_bq_local" "${AWS_DEFAULT_REGION:-${OTB_AWS_REGION:-}}" "$iid" "$gw" "$RUN_ID" <<'PY' 2>/dev/null || true
+      python3 - "$_bq_local" "$region" "$iid" "$gw" "$RUN_ID" <<'PY' 2>/dev/null || true
 import json, pathlib, sys
 p = pathlib.Path(sys.argv[1])
 d = json.loads(p.read_text(encoding='utf-8'))
 d.update({'region': sys.argv[2], 'instance_id': sys.argv[3], 'gateway': sys.argv[4], 'run_id': sys.argv[5]})
 p.write_text(json.dumps(d, indent=2) + '\n', encoding='utf-8')
 PY
-      mkdir -p "$snapdir"
-      cp -f "$_bq_local" "$snapdir/box-qualify-preflight.json" 2>/dev/null || true
+      # Beside a per-cell piece only: results/snapshots/ holds nothing but snapshots.
+      if [ -n "$cells" ]; then cp -f "$_bq_local" "$snapdir/box-qualify-preflight.json" 2>/dev/null || true; fi
     fi
   fi
 
@@ -2101,42 +2237,41 @@ PY
   # chance, since the box and everything on it are gone right after.
   #
   # This is the run's success criterion, not a best-effort extra: pull_snapshots returns 0 only when the
-  # count of result_<gw>_*.json on disk actually grew, so it answers "did THIS run produce a
-  # measurement?" and cannot be satisfied by an artifact that was already here. Its return value must
-  # gate `snap_fresh` below, not be discarded, or a box that aborted before measuring anything could
-  # still reach the DONE branch and publish.
-  local snap_fresh=0 _snap_before_list="" _snap_pull_failed=0
+  # box itself held a snapshot, so it answers "did THIS run produce a measurement?" and cannot be
+  # satisfied by an artifact that was already here. Its return value must gate `snap_fresh` below, not be
+  # discarded, or a box that aborted before measuring anything could still reach the DONE branch and publish.
+  #
+  # _new_snaps is exactly this run's files: the DONE branch hands them to the history append, the
+  # INCOMPLETE branch sets them aside. Anything else on disk is not this run's.
+  local snap_fresh=0 _snap_pull_failed=0 _new_snaps="" _sf
   if [ "$reachable" -eq 1 ] && pull_snapshots; then snap_fresh=1; fi
-  # EXACTLY THE FILES THIS PULL ADDED (one path per line): the DONE branch hands them to the history
-  # append, the INCOMPLETE branch sets them aside. Anything else on disk is not this run's.
-  local _new_snaps="" _sf
-  if [ "$snap_fresh" -eq 1 ]; then
-    for _sf in "$snapdir"/result_"$gw"_*.json; do
-      [ -e "$_sf" ] || continue
-      case "$(printf '\n%s\n' "$_snap_before_list")" in *"
-$_sf
-"*) continue ;; esac
-      _new_snaps+="$_sf"$'\n'
-    done
+  # The pull settled it: the snapshot is here, or the box answered that it has none. Either way it can go.
+  if [ "$_held" = 1 ] && [ "$reachable" -eq 1 ] && [ "$_snap_pull_failed" -eq 0 ]; then
+    _held=0; release_box; trap "$_end_box" RETURN
   fi
   if [ "$snap_fresh" -eq 0 ]; then
-    if [ "$_snap_pull_failed" -eq 1 ]; then
-      # Not "measured nothing": the box may hold a complete snapshot that the transfer could not fetch.
-      glog_echo "SNAPSHOT PULL FAILED for $gw (rsync errored 4 times) - whatever the box measured was NOT retrieved; this run publishes nothing (run '$0 harvest $gw' while the box is still up)"
-    else
+    # Not "measured nothing": the box may hold a complete snapshot that the transfer could not fetch.
+    [ "$_snap_pull_failed" -eq 0 ] || glog_echo "SNAPSHOT PULL FAILED for $gw (rsync errored 4 times) - whatever the box measured was NOT retrieved; this run publishes nothing"
+    if [ "$_held" = 1 ]; then
+      # A finished box gets a full harvest window from now, if it can be told; else the timer it set when its
+      # run ended. One that only stopped answering may still be measuring: its timer is left alone.
+      if [ "$sentinel" = 0 ]; then ssh "${SSHOPT[@]}" ubuntu@"$ip" "sudo -n shutdown -h +$HARVEST_GRACE_MIN" >>"$glog" 2>&1 && _self_ends=1; fi
+      glog_echo "$_keep_msg"
+      [ "$_self_ends" = 1 ] || glog_echo "WARNING: no shutdown timer on $iid could be confirmed - terminate it yourself once it is harvested"
+    elif [ "$_snap_pull_failed" -eq 0 ]; then
       if [ "$launch_conn_lost" -eq 1 ]; then
         glog_echo "the launch ssh dropped (rc=255) AND no fresh snapshot arrived - so the run genuinely did not start, rather than the session merely breaking"
       fi
       glog_echo "NO FRESH SNAPSHOT for $gw - this run measured nothing, so it publishes nothing and the board keeps whatever it already had"
     fi
   fi
-  # Defense-in-depth post-pull qualification band check (two-sided +-BENCH_QUALIFY_BAND_PCT).
+  # Defense-in-depth post-pull qualification band check (floor -BENCH_QUALIFY_BAND_PCT, ceiling +30%).
   # Preflight already gates before the gateway benchmark; this also catches any post-run anomaly.
   local qualify_rejected=0
   if [ "${BENCH_QUALIFY:-1}" = 1 ] && [ -n "${BENCH_QUALIFY_BAND_PCT:-}" ] && [ -n "${OTB_QUALIFY_BASELINE:-}" ] && [ "$snap_fresh" -eq 1 ]; then
     local _band_files=(); while IFS= read -r _sf; do [ -n "$_sf" ] && _band_files+=("$_sf"); done <<< "$_new_snaps"
     if ! python3 "$HERE/lib/box_band.py" "$BENCH_QUALIFY_BAND_PCT" "${_band_files[@]}" >>"$glog" 2>&1; then
-      glog_echo "box outside the qualification band (+-${BENCH_QUALIFY_BAND_PCT}%) - rejecting box"
+      glog_echo "box outside the qualification band (floor -${BENCH_QUALIFY_BAND_PCT}%, ceiling +30%) - rejecting box"
       run_failed=1
       qualify_rejected=1
     fi
@@ -2170,7 +2305,7 @@ $_sf
     #   NB: `publish_gateway | tee` makes `$?` reflect `tee` (always 0), so key on PIPESTATUS[0].
     publish_gateway "$gw" "$_new_snaps" 2>&1 | tee -a "$glog"
     if [[ "${PIPESTATUS[0]}" -ne 0 ]]; then
-      publish_failed=1
+      publish_failed=1; echo "$gw" >> "$UNPUBLISHED"
       glog_echo "publish reported an issue for $gw (result IS committed/on disk; push may need a manual retry) - counting it as a run issue"
     fi
   else
@@ -2180,7 +2315,7 @@ $_sf
     # tracked file for whichever suites DID succeed before a later suite failed - that file is now
     # modified-but-uncommitted in $HERE and nobody is ever going to commit it this run. Left in place, it
     # sits there until the final publish sweep's `git rebase --autostash` runs, which stashes it, and if
-    # anything else (a peer box, the render-charts bot) touched that same path upstream in the meantime,
+    # anything else (a peer box, another checkout) touched that same path upstream in the meantime,
     # the stash POP conflicts - a rebase that already finished reporting failure, misread by
     # push_with_rebase as "could not start" and retried uselessly since the same conflict recurs every
     # attempt, eventually failing the WHOLE run's push, stranding every OTHER gateway's already-committed
@@ -2206,50 +2341,66 @@ $_sf
   fi
   # Propagate the issue to the caller's `wait "$p" || fail=…` so the summary's issue count is accurate
   # and a run that measured nothing - OR a gateway whose publish never reached the remote - is never
-  # reported as "0 issues".
+  # reported as "0 issues". A failed publish has its own code: the measurement is safe on disk, so it is
+  # counted but is no reason to stop the boxes still measuring. The same goes for a box that was kept.
+  if [ "$_held" = 1 ]; then return "$RC_KEPT"; fi
   if [ "$qualify_rejected" -ne 0 ]; then return "$BQ_RC_REPLACE"; fi
-  if [[ "$pull_failed" -ne 0 || "$run_failed" -ne 0 || "$publish_failed" -ne 0 || "$snap_fresh" -eq 0 ]]; then return 1; fi
+  if [[ "$pull_failed" -ne 0 || "$run_failed" -ne 0 || "$snap_fresh" -eq 0 ]]; then return 1; fi
+  if [ "$publish_failed" -ne 0 ]; then return "$RC_UNPUBLISHED"; fi
   return 0
 }
 
 log "fanning out ${#GATEWAYS[@]} boxes ($([ "$CELL_MODE" = 1 ] && echo "one per cell unit" || echo "one per gateway")): ${GATEWAYS[*]}"
+declare -A _unit_of=(); _kept_units=()
 for gw in "${GATEWAYS[@]}"; do
   bench_gateway "$gw" &
-  pids+=($!)
+  pids+=($!); _unit_of[$!]="$gw"
   sleep 3   # stagger the AWS API calls a touch
 done
 fail=0
 qualify_failed=0
+_abort_rc=""
 # FIRST FAILURE ABORTS THE FIELD. A box job only fails when the RUN failed (no snapshot, crash, stall,
-# unreachable box, refused qualification) - a gateway that fails cells still completes its run. Such a
+# a box that is gone, refused qualification) - a gateway that fails cells still completes its run. Such a
 # failure is usually systemic, and a field is expensive, so the remaining boxes are stopped at once and
 # torn down rather than left to rediscover it. BENCH_FIELD_ABORT=0 restores wait-for-all.
+# A run that was measured and only failed to PUBLISH, or whose box was KEPT, is counted, never a reason to abort.
 # `wait -n -p` names the job that ended, so it can be dropped from the list: waiting on a list that
 # still holds a reaped job returns that job again, with status 0, forever.
 _live=("${pids[@]}")
 while [ "${#_live[@]}" -gt 0 ]; do
   _rc=0; _done=""; wait -n -p _done "${_live[@]}" || _rc=$?
+  read_kept   # emptied as the jobs end, so that no job can ever block on a full pipe
   [ -n "$_done" ] || break
   _next=(); for _p in "${_live[@]}"; do [ "$_p" != "$_done" ] && _next+=("$_p"); done; _live=("${_next[@]}")
   _left=${#_live[@]}
   if [ "$_rc" -ne 0 ]; then
     fail=$((fail+1))
     [ "$_rc" -eq "$BQ_RC_REPLACE" ] && qualify_failed=$((qualify_failed+1))
-    if [ "${BENCH_FIELD_ABORT:-1}" = 1 ]; then
-      log "FIELD ABORT: a box job failed (rc=$_rc) - stopping the remaining $_left box job(s) and tearing down; see results/fanout-*.log"
+    [ "$_rc" -ne "$RC_KEPT" ] || _kept_units+=("${_unit_of[$_done]}")
+    if [ "$_rc" -ne "$RC_UNPUBLISHED" ] && [ "$_rc" -ne "$RC_KEPT" ] && [ "${BENCH_FIELD_ABORT:-1}" = 1 ]; then
       trap '' INT TERM HUP
+      log "FIELD ABORT: a box job failed (rc=$_rc) - stopping the remaining $_left box job(s) and tearing down; see results/fanout-*.log"
       _stop_jobs
-      [ "$_rc" -eq "$BQ_RC_REPLACE" ] && exit "$BQ_RC_REPLACE"
-      exit 1
+      _abort_rc=1; [ "$_rc" -eq "$BQ_RC_REPLACE" ] && _abort_rc="$BQ_RC_REPLACE"
+      # The boxes go first, because they bill; then the history below still records and pushes the gateways
+      # that had already finished and published. That may take minutes, so it can be interrupted again.
+      trap - EXIT; teardown; trap - INT TERM HUP
+      break
     fi
   fi
 done
-log "all boxes done ($fail job(s) reported an issue - check results/fanout-*.log)"
+[ -n "$_abort_rc" ] || log "all boxes done ($fail job(s) reported an issue - check results/fanout-*.log)"
+for _u in "${_kept_units[@]}"; do log "NOT PULLED: $_u - its box was left up and may hold the finished result; its KEPT RUNNING line says how to rescue it and until when"; done
 if [ "$CELL_MODE" = 1 ]; then
   log "per-cell units: pieces are in $BENCH_CELL_OUT; run-field.py merges them - no history, no publish here"
   publish_lock_release 2>/dev/null || true
+  [ -z "$_abort_rc" ] || exit "$_abort_rc"
   if [ "$fail" -gt 0 ] && [ "$qualify_failed" -eq "$fail" ]; then exit "$BQ_RC_REPLACE"; fi
-  exit "$fail"
+  if [ "$fail" -gt 0 ] && [ "${#_kept_units[@]}" -eq "$fail" ]; then exit "$RC_KEPT"; fi
+  # Never the count: 75 or 77 failures would read as one of the two codes above, and 256 as success.
+  [ "$fail" -eq 0 ] || exit 1
+  exit 0
 fi
 
 # ── gateways that never got a sound box ───────────────────────────────────────────────────────────
@@ -2273,7 +2424,7 @@ if [ ! -s "$FRESH_SNAPSHOTS" ]; then
   log "NO GATEWAY MEASURED ANYTHING THIS RUN - not appending history, not regenerating charts, not pushing."
   log "  The board keeps exactly what it had. Re-run the gateways above; their fanout logs say why each failed."
   publish_lock_release
-  exit "$fail"
+  exit "${_abort_rc:-$fail}"
 fi
 log "$(wc -l < "$FRESH_SNAPSHOTS" | tr -d ' ') gateway(s) produced a fresh snapshot this run - regenerating and publishing from them"
 
@@ -2288,6 +2439,10 @@ while IFS= read -r _f; do [ -n "$_f" ] && _fresh_files+=("$_f"); done < "$FRESH_
 if [ "${#_fresh_files[@]}" -eq 0 ]; then
   log "WARNING no fresh snapshot file was recorded for the gateways that finished - history NOT appended"
   fail=$((fail+1))
+elif [ "${BENCH_NO_PUBLISH:-0}" = 1 ]; then
+  # Every publish of a gateway stages its whole history file, so a row appended now would go out with the next one.
+  log "BENCH_NO_PUBLISH=1 - history NOT appended. Once this run is approved, append it:"
+  log "  python3 $(printf '%q ' "$HERE/history/append.py" "${_fresh_files[@]}")"
 elif ! python3 "$HERE/history/append.py" "${_fresh_files[@]}"; then
   log "WARNING history/append.py FAILED - the append-only history was NOT updated for this run (investigate results/ JSON validity + results/history writability)"
   fail=$((fail+1))
@@ -2308,12 +2463,10 @@ fi
 # the boxes are joined so there is no contention. A single-gateway invocation still lands here and
 # pushes only the artifacts that changed (typically that gateway's history line + the charts it moved).
 if [[ "$PUBLISH" == "1" && "${BENCH_NO_PUBLISH:-0}" == "1" ]]; then
-  # The per-gateway publish held these numbers back; pushing their history lines here would publish
-  # them anyway, one directory over.
-  log "BENCH_NO_PUBLISH=1 - not committing/pushing history either (left in the working tree)"
+  log "BENCH_NO_PUBLISH=1 - not committing or pushing anything: the snapshots are in results/snapshots/, and their history rows are not written yet (see above)"
 elif [[ "$PUBLISH" == "1" ]]; then
   # Same serialized commit + fetch/rebase/push discipline as publish_gateway: the boxes are joined by
-  # now so there is no box-vs-box contention, but the render-charts bot can still move the remote ref,
+  # now so there is no box-vs-box contention, but another checkout can still move the remote ref,
   # so a bare push of our local HEAD is rejected non-fast-forward. Hold the same flock and push via
   # push_with_rebase (bounded fetch-rebase-push retry) so history + charts never strand locally.
   (
@@ -2321,6 +2474,7 @@ elif [[ "$PUBLISH" == "1" ]]; then
     # unlocked; release only a lock we own.
     trap 'publish_lock_release' EXIT
     publish_lock_acquire "final publish:" log || exit 1
+    on_launch_ref "final" log || exit 1
     # Do not swallow a staging failure: a failed add here would push an empty/unchanged HEAD and
     # silently drop the run's history + regenerated charts while reporting success. Build the path list
     # explicitly so an empty png glob (no charts this run, a benign case) is not mistaken for a staging
@@ -2360,6 +2514,7 @@ Append-only history lines for the gateways this run measured cleanly, written af
     else
       log "WARNING final publish: git commit FAILED for history + charts"; exit 2
     fi
+    exit 0   # every failure exited above; a last log line that nobody reads is not one
   )
   case $? in
     0) : ;;
@@ -2370,5 +2525,8 @@ else
 fi
 # Clean up the publish lock artifacts this run created.
 publish_lock_release
+while IFS= read -r _g; do
+  log "NOT PUBLISHED by its own publish step: $_g - measured and on disk; check that its commit reached $PUBLISH_REMOTE/$PUBLISH_BRANCH (the final push above carries it only if it was committed)"
+done < "$UNPUBLISHED"
 
-exit "$fail"
+exit "${_abort_rc:-$fail}"

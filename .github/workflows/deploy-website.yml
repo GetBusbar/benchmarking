@@ -64,6 +64,7 @@ jobs:
           else
             node gateways/fetch-stars.mjs
           fi
+      - run: python3 bench-audit.py
       - run: npm ci --prefix site --ignore-scripts
       - run: node site/gen-data.mjs
       - run: node site/check-consistency.mjs site/data.json

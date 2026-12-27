@@ -19,6 +19,7 @@ import statistics
 INGRESS_DIALECTS = ['openai', 'openai-responses', 'anthropic', 'gemini', 'cohere', 'bedrock', 'ag-ui', 'ui-message-stream']
 EGRESS_DIALECTS = ['openai', 'openai-responses', 'anthropic', 'gemini', 'cohere', 'bedrock']
 DIALECTS = EGRESS_DIALECTS
+INBOUND_ONLY = INGRESS_DIALECTS[len(EGRESS_DIALECTS):]   # Dialect::INBOUND_ONLY: the rows inbound.json declares
 VCPUS_PER_BOX = 16                 # m7g.4xlarge; run-on-ec2.sh refuses any other size.
 BOX_OVERHEAD_S = 10 * 60           # boot, deps, rig fetch, image pull, qualification, harvest
 DEFAULT_CELL_S = 25 * 60           # no previous timing for this cell or gateway
@@ -71,7 +72,20 @@ def units_for(gateway, manifest, only=None):
 
 
 def load_manifest(root, gateway):
-    return json.loads((Path(root) / 'gateways' / gateway / 'definition.json').read_text())
+    """definition.json with the inbound.json rows appended to `matrix`, as engine/src/manifest.rs `load` does."""
+    directory = Path(root) / 'gateways' / gateway
+    manifest = json.loads((directory / 'definition.json').read_text())
+    inbound = directory / 'inbound.json'
+    if inbound.is_file():
+        rows = json.loads(inbound.read_text())['matrix']
+        matrix = manifest.get('matrix') or []
+        # The rows are positional, so they can only follow a complete six-row grid.
+        if len(matrix) != len(EGRESS_DIALECTS):
+            raise ValueError(f'{inbound} extends a matrix of {len(matrix)} rows instead of {len(EGRESS_DIALECTS)}')
+        if set(rows) != set(INBOUND_ONLY):
+            raise ValueError(f'{inbound} must declare exactly {", ".join(INBOUND_ONLY)}')
+        manifest['matrix'] = matrix + [rows[d] for d in INBOUND_ONLY]
+    return manifest
 
 
 def previous_timings(root, gateway):

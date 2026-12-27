@@ -45,6 +45,17 @@ const RESPONSE_BUDGET: Duration = Duration::from_secs(30);
 /// so the code that charges a connect timeout can say which bound fired.
 const CONNECT_BUDGET: Duration = Duration::from_secs(5);
 
+/// How soon after the request a close on a REUSED connection can still be our reuse being stale. An
+/// idle keep-alive close is already on its way when the request is written, so it shows within a
+/// round trip; a later one is the peer dropping a request it had accepted.
+const STALE_REUSE_BOUND: Duration = Duration::from_millis(100);
+
+/// Whether a connection that ended with no response, `waited` after its request was started, was a
+/// stale reuse (sent again, uncounted) rather than the target's failure.
+fn is_stale_reuse(fresh: bool, waited: Duration) -> bool {
+    !fresh && waited < STALE_REUSE_BOUND
+}
+
 /// How many failing exchanges a window keeps the bytes of. Diagnostics only: nothing measured
 /// reads them, and they never cross into `GenStats`.
 pub const FAILURE_SAMPLE_LIMIT: usize = 8;
@@ -161,7 +172,12 @@ pub struct GenConfig {
 
 #[derive(Debug, Default, Clone)]
 pub struct GenStats {
+    /// Successes that COMPLETED inside the window: the rate's numerator.
     pub ok: u64,
+    /// Successes still running when the window closed, answered after it. Not throughput the window
+    /// sustained, but requests the gateway did serve: their latencies are in `latencies_us` and
+    /// their CPU is in the window's cost.
+    pub late_ok: u64,
     pub fail: u64,
     pub elapsed_s: f64,
     /// Set when the window never ran at the requested concurrency, so it is not a measurement of the
@@ -192,8 +208,9 @@ pub struct GenStats {
     /// timeout carries no evidence about which side ran out; what is certainly true is that our
     /// five-second bound fired, which is exactly what this counter says.
     pub budget_exceeded: u64,
-    /// Every successful request's latency, microseconds. Percentiles are computed from this rather
-    /// than from a running estimate: an approximate p99 is the one number nobody can check later.
+    /// Every successful request's latency, microseconds, `ok` and `late_ok` alike. Percentiles are
+    /// computed from this rather than from a running estimate: an approximate p99 is the one number
+    /// nobody can check later.
     pub latencies_us: Vec<u64>,
     /// The p50/p99, already computed. `run()` leaves these `None`: its caller has `latencies_us` and
     /// can call `pct_us` itself. `run.rs::load_window_at` sets them instead, because raw per-request
@@ -243,6 +260,12 @@ impl GenStats {
         }
     }
 
+    /// Every request the gateway answered for this window, in it or in its drain. This is the
+    /// population `latencies_us` holds, and what the gateway's CPU over the window was spent on.
+    pub fn answered(&self) -> u64 {
+        self.ok + self.late_ok
+    }
+
     /// Nearest-rank percentile, through `stats::nearest_rank_index` so this cannot drift from the
     /// streaming percentiles it is published beside: a convention that differs by one index from
     /// what a reader of the published numbers assumes is a silent disagreement, not a rounding
@@ -273,7 +296,7 @@ impl GenStats {
         let p50 = Self::pct_of(&sorted, 0.50);
         let p99 = Self::pct_of(&sorted, 0.99);
         format!(
-            "rps={} fail={} p50={:.2} p99={:.2} p50us={} p99us={} ok={} rigrefused={} budgetexceeded={} spawnfailed={}",
+            "rps={} fail={} p50={:.2} p99={:.2} p50us={} p99us={} ok={} lateok={} rigrefused={} budgetexceeded={} spawnfailed={}",
             self.rps(),
             self.fail,
             p50 as f64 / 1000.0,
@@ -281,6 +304,7 @@ impl GenStats {
             p50,
             p99,
             self.ok,
+            self.late_ok,
             // ACROSS THE SUBPROCESS BOUNDARY TOO. The load generator is a child process and this
             // line is everything the parent learns from it, so a count that stops here would leave
             // the parent unable to tell its own port exhaustion from the gateway refusing - which is
@@ -304,6 +328,8 @@ impl GenStats {
 #[derive(Default)]
 struct WorkerStats {
     ok: u64,
+    /// See `GenStats::late_ok`.
+    late_ok: u64,
     fail: u64,
     /// Connections this HOST could not make (ephemeral ports or descriptors exhausted), as opposed
     /// to requests the gateway refused. See `GenStats::rig_refused`.
@@ -326,6 +352,20 @@ impl WorkerStats {
             ConnectFault::OurConnectBound => self.budget_exceeded += 1,
             ConnectFault::PeerRefused => {}
         }
+    }
+
+    /// Record a request that was answered. One sent inside the window and answered after it keeps
+    /// its latency: a lane has one request in flight when the window closes, and it is more often
+    /// than not a long one, so leaving it out took the slowest answers out of the tail.
+    fn charge_answer(&mut self, window: &Window, sent: Instant, done: Instant) {
+        if window.contains(done) {
+            self.ok += 1;
+        } else if window.overlaps(sent, done) {
+            self.late_ok += 1;
+        } else {
+            return;
+        }
+        self.lat.push(done.duration_since(sent).as_micros() as u64);
     }
 }
 
@@ -370,6 +410,7 @@ fn connect_fault(err: Option<&std::io::Error>) -> ConnectFault {
 /// `end`, where every lane's in-flight response completed and was counted against a denominator that
 /// had already stopped. At high concurrency with slow responses that is one extra success per lane
 /// for free, which biases the peak search toward exactly the high rungs it is climbing toward.
+/// Those answers are counted apart (`late_ok`), and their latencies are kept.
 ///
 /// Published as the two instants happen, never guessed: `start` once every task exists, `end` when
 /// the sleep returns and BEFORE the stop flag is set, so no task can be past the end without being
@@ -381,9 +422,9 @@ struct Window {
 }
 
 impl Window {
-    /// Whether an exchange that COMPLETED at `at` belongs to the measured window. Completion, not
+    /// Whether a SUCCESS that completed at `at` belongs to the window's RATE. Completion, not
     /// start: a request is a success when its response arrived, and that is the instant the rate
-    /// counts.
+    /// counts. Its latency is kept wherever it overlapped the window (`charge_answer`).
     fn contains(&self, at: Instant) -> bool {
         match (self.start.get(), self.end.get()) {
             // The clock has not started, so this is the spawn ramp: real work, but outside the
@@ -396,19 +437,36 @@ impl Window {
             (Some(s), Some(e)) => at >= *s && at <= *e,
         }
     }
+
+    /// Whether a FAILURE that ran over `[from, to]` belongs to the measured window: any part of it
+    /// inside is enough.
+    ///
+    /// Not judged at completion like the rate, because a failure can take far longer than the
+    /// window to show (a 504 after 15 s, our own 30 s bound). Judged there, a lane the gateway
+    /// wedged for the whole window was counted nowhere and the rung read as clean. Nothing here ends
+    /// a request early: every lane is awaited to its real outcome, and the engine does nothing to
+    /// the gateway until this process has exited.
+    fn overlaps(&self, from: Instant, to: Instant) -> bool {
+        self.start.get().is_some_and(|s| to >= *s) && self.end.get().is_none_or(|e| from <= *e)
+    }
 }
 
 /// One connection-holder's request loop. Opens a connection and reuses it, reconnecting on failure,
 /// because a fresh TCP handshake per request would measure the kernel rather than the gateway.
+///
+/// `response_budget` is `RESPONSE_BUDGET` in every real window; a parameter so a test can let it
+/// expire without waiting out the real one.
 async fn worker(
     addr: SocketAddr,
     req: Arc<String>,
     stop: Arc<AtomicBool>,
     window: Arc<Window>,
     failures: Arc<FailureCapture>,
+    response_budget: Duration,
 ) -> WorkerStats {
     let mut w = WorkerStats {
         ok: 0,
+        late_ok: 0,
         fail: 0,
         rig_refused: 0,
         budget_exceeded: 0,
@@ -433,6 +491,7 @@ async fn worker(
             // request the target answered. WHICH SIDE ran out matters, though, and all three
             // answers - the rig out of ports/descriptors, our own connect bound firing, the peer
             // refusing - used to arrive as one undifferentiated `fail`.
+            let connect_started = Instant::now();
             let fault = match tokio::time::timeout(CONNECT_BUDGET, TcpStream::connect(addr)).await {
                 Ok(Ok(s)) => {
                     let _ = s.set_nodelay(true);
@@ -443,7 +502,7 @@ async fn worker(
                 Err(_) => Some(connect_fault(None)),
             };
             if let Some(fault) = fault {
-                if window.contains(Instant::now()) {
+                if window.overlaps(connect_started, Instant::now()) {
                     w.charge_connect_fault(fault);
                     failures.record(
                         match fault {
@@ -463,62 +522,58 @@ async fn worker(
         }
         let Some(s) = conn.as_mut() else { continue };
         let t0 = Instant::now();
-        let response_deadline = t0 + RESPONSE_BUDGET;
+        let response_deadline = t0 + response_budget;
 
-        let outcome = if s.write_all(req.as_bytes()).await.is_err() {
-            // A write that fails on a REUSED connection is the same stale-connection case as a read
-            // that sees nothing: the peer closed it while it sat idle.
-            if fresh {
-                // Nothing was read for THIS request; the buffer still holds the previous response.
-                acc.clear();
-                Exchange::Failed
-            } else {
-                Exchange::ClosedBeforeAnyBytes
-            }
-        } else {
+        // The write is under the same deadline as the read: a peer that stops reading would
+        // otherwise hold this task, and the whole run waiting on it, forever.
+        let sent = tokio::time::timeout_at(response_deadline.into(), s.write_all(req.as_bytes()));
+        let sent = sent.await;
+        let outcome = if matches!(sent, Ok(Ok(()))) {
             read_response(s, response_deadline, &mut acc).await
+        } else {
+            // Nothing was read for THIS request; the buffer still holds the previous response.
+            acc.clear();
+            match sent {
+                Err(_) => Exchange::BudgetExceeded,
+                Ok(_) if fresh => Exchange::Failed,
+                // A write that fails on a REUSED connection is the same case as a read that sees
+                // nothing: the peer had closed it.
+                Ok(_) => Exchange::ClosedBeforeAnyBytes,
+            }
         };
 
-        // WHEN the exchange finished decides whether it is part of the measurement, and the
-        // connection bookkeeping happens either way: a broken connection is still broken after the
-        // window closes.
+        // The rate counts a success where it finished; a latency and a failure count wherever they
+        // overlapped (see `Window`). The connection bookkeeping happens either way: a broken
+        // connection is still broken after the window closes.
         let done = Instant::now();
-        let counted = window.contains(done);
         match outcome {
-            Exchange::Reusable => {
-                if counted {
-                    w.lat.push(done.duration_since(t0).as_micros() as u64);
-                    w.ok += 1;
-                }
-            }
+            Exchange::Reusable => w.charge_answer(&window, t0, done),
             // ANSWERED, and the peer said that was the last one on this connection. A success: the
             // target did exactly what it advertised. Only the connection is discarded.
             Exchange::LastOnConnection => {
-                if counted {
-                    w.lat.push(done.duration_since(t0).as_micros() as u64);
-                    w.ok += 1;
-                }
+                w.charge_answer(&window, t0, done);
                 conn = None;
             }
             // A stale connection we chose to reuse. The request never reached a listening peer, so
             // it is neither a success nor the target's failure: reconnect and send it again. Not
             // counted, and no latency recorded, because nothing was measured.
-            Exchange::ClosedBeforeAnyBytes if !fresh => {
+            Exchange::ClosedBeforeAnyBytes if is_stale_reuse(fresh, done.duration_since(t0)) => {
                 conn = None;
             }
             // Out of budget is a failure the caller would have felt, and also a bound of ours, so it
             // is counted in both places rather than hidden in one.
             Exchange::BudgetExceeded => {
-                if counted {
+                if window.overlaps(t0, done) {
                     w.fail += 1;
                     w.budget_exceeded += 1;
                     failures.record("response_budget_exceeded", &acc);
                 }
                 conn = None;
             }
-            // The same thing on a connection opened moments ago is the target refusing to answer.
+            // The same thing on a connection opened moments ago, or long after the request was sent,
+            // is the target refusing to answer.
             Exchange::ClosedBeforeAnyBytes | Exchange::Failed => {
-                if counted {
+                if window.overlaps(t0, done) {
                     w.fail += 1;
                     failures.record("http_framing_or_connection_failure", &acc);
                 }
@@ -558,9 +613,10 @@ fn build_request(cfg: &GenConfig) -> Result<String, String> {
         h.push_str(&format!("{k}: {v}\r\n"));
     }
     Ok(format!(
-        "POST {} HTTP/1.1\r\n{}content-type: application/json\r\ncontent-length: {}\r\n{}\r\n{}",
+        "POST {} HTTP/1.1\r\n{}{}content-length: {}\r\n{}\r\n{}",
         cfg.path,
         crate::http::host_line(cfg.addr, &cfg.headers),
+        crate::http::content_type_line(&cfg.headers),
         cfg.body.len(),
         h,
         cfg.body
@@ -590,7 +646,8 @@ enum Exchange {
     LastOnConnection,
     /// The peer went away before a single byte of response arrived. On a REUSED connection that is a
     /// stale connection - the peer closed an idle one - not a failed request, because the request
-    /// never reached a server that was listening. On a FRESH connection it is a real failure.
+    /// never reached a server that was listening. On a FRESH connection, or later than
+    /// `STALE_REUSE_BOUND` after the request, it is a real failure.
     ClosedBeforeAnyBytes,
     /// A genuine failure: a non-2xx, a malformed head, a truncated body.
     Failed,
@@ -644,6 +701,7 @@ async fn read_response(s: &mut TcpStream, deadline: Instant, acc: &mut Vec<u8>) 
     let mut framing_kind: Option<Framing> = None;
     let mut scanned: usize = 0;
     let mut closing = false;
+    let mut interim: usize = 0;
     let complete = |closing: bool| {
         if closing {
             Exchange::LastOnConnection
@@ -653,9 +711,17 @@ async fn read_response(s: &mut TcpStream, deadline: Instant, acc: &mut Vec<u8>) 
     };
     loop {
         if hdr_end.is_none() {
-            if let Some(he) = find_headers_end(acc) {
+            if let Some(he) = crate::http::find_head_end(acc) {
                 let head = String::from_utf8_lossy(&acc[..he]).to_lowercase();
                 if !head.starts_with("http/1.1 2") && !head.starts_with("http/1.0 2") {
+                    // An interim (1xx) head is not the answer: drop it and read on to the final one.
+                    if interim < crate::http::MAX_INTERIM_HEADS
+                        && crate::http::is_interim_head(&acc[..he])
+                    {
+                        interim += 1;
+                        acc.drain(..he);
+                        continue;
+                    }
                     return Exchange::Failed;
                 }
                 closing = peer_will_close(&head);
@@ -689,6 +755,7 @@ async fn read_response(s: &mut TcpStream, deadline: Instant, acc: &mut Vec<u8>) 
                 // n == 0 arm below handles. Returning here would call a body complete the moment the
                 // headers landed and charge the gateway nothing for sending it.
                 Framing::UntilClose => {}
+                Framing::Malformed => return Exchange::Failed,
             }
         }
         // Bound the read by what is LEFT of the budget. A fixed per-read timeout on top of a
@@ -709,13 +776,13 @@ async fn read_response(s: &mut TcpStream, deadline: Instant, acc: &mut Vec<u8>) 
             Err(_) => return Exchange::BudgetExceeded,
             // A read ERROR with nothing received is the peer going away, which the caller reads by
             // freshness: on a reused connection it is a stale connection of ours, on a fresh one it
-            // is a failure.
-            Ok(Err(_)) if acc.is_empty() => return Exchange::ClosedBeforeAnyBytes,
+            // is a failure. An interim head was an answer of sorts, so a close after one is not stale.
+            Ok(Err(_)) if acc.is_empty() && interim == 0 => return Exchange::ClosedBeforeAnyBytes,
             Ok(Err(_)) => return Exchange::Failed,
             Ok(Ok(n)) => n,
         };
         if n == 0 {
-            if acc.is_empty() {
+            if acc.is_empty() && interim == 0 {
                 return Exchange::ClosedBeforeAnyBytes;
             }
             // A closed connection completes an until-close body and truncates any other framing.
@@ -740,9 +807,10 @@ async fn read_response(s: &mut TcpStream, deadline: Instant, acc: &mut Vec<u8>) 
         // and because `SweepProbe` requires `fail == 0` for a clean window it could discard an
         // otherwise-good rung and understate that gateway's throughput with no diagnostic anywhere.
         //
-        // `BudgetExceeded` is the existing seam for "a bound WE set stopped this exchange", and it is
-        // already counted separately from `fail`, so this needs no new variant. Loud, because a
-        // silent bound is the defect and not the size.
+        // `BudgetExceeded` is the existing seam for "a bound WE set stopped this exchange", so this
+        // needs no new variant. It still counts in `fail` (the caller got no answer) and, like a
+        // timeout, in `budget_exceeded` and the `response_budget_exceeded` samples; only the line
+        // below says it was the size.
         if acc.len() > RESPONSE_ACC_CAP {
             eprintln!(
                 "loadgen: a response exceeded the rig's own {RESPONSE_ACC_CAP}-byte accumulator, so \
@@ -757,6 +825,9 @@ enum Framing {
     Length(usize),
     Chunked,
     UntilClose,
+    /// A Content-Length that is present but is not one length: a broken response, exactly as the
+    /// probe lane reads it, never an absent header.
+    Malformed,
 }
 
 /// Where a chunked body stands after the bytes received so far.
@@ -830,21 +901,15 @@ fn framing(head_lower: &str) -> Framing {
     {
         return Framing::Chunked;
     }
-    match content_length(head_lower) {
-        Some(n) => Framing::Length(n),
-        None => Framing::UntilClose,
-    }
-}
-
-fn find_headers_end(b: &[u8]) -> Option<usize> {
-    b.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4)
-}
-
-fn content_length(head_lower: &str) -> Option<usize> {
-    head_lower
+    let mut lengths = head_lower
         .lines()
-        .find_map(|l| l.strip_prefix("content-length:"))
-        .and_then(|v| v.trim().parse().ok())
+        .filter_map(|l| l.strip_prefix("content-length:"))
+        .map(crate::http::content_length_value);
+    match lengths.next() {
+        None => Framing::UntilClose,
+        Some(Some(n)) if lengths.all(|l| l == Some(n)) => Framing::Length(n),
+        Some(_) => Framing::Malformed,
+    }
 }
 
 /// Run the load and return the aggregate.
@@ -916,6 +981,7 @@ pub fn run_with_evidence(cfg: &GenConfig) -> (GenStats, Vec<FailureSample>) {
                 Arc::clone(&stop),
                 Arc::clone(&window),
                 Arc::clone(&failures),
+                RESPONSE_BUDGET,
             )));
         }
 
@@ -932,7 +998,9 @@ pub fn run_with_evidence(cfg: &GenConfig) -> (GenStats, Vec<FailureSample>) {
         // end without being able to see it. Everything that completes in the drain after `end` is
         // real work that finished outside the interval `elapsed_s` measures, and counting it into
         // `ok` raised rps by one free success per lane - worst at high concurrency with slow
-        // responses, which is precisely where the peak search is looking.
+        // responses, which is precisely where the peak search is looking. It goes to `late_ok`, with
+        // its latency, and a request that FAILS in the drain is charged as a failure: both were sent
+        // in the window (`Window::overlaps`).
         let started = Instant::now();
         let _ = window.start.set(started);
         tokio::time::sleep(duration).await;
@@ -949,6 +1017,7 @@ pub fn run_with_evidence(cfg: &GenConfig) -> (GenStats, Vec<FailureSample>) {
             match h.await {
                 Ok(w) => {
                     g.ok += w.ok;
+                    g.late_ok += w.late_ok;
                     g.fail += w.fail;
                     g.rig_refused += w.rig_refused;
                     g.budget_exceeded += w.budget_exceeded;
@@ -984,6 +1053,7 @@ mod tests {
     fn stats(lat: &[u64], ok: u64, fail: u64, elapsed: f64) -> GenStats {
         GenStats {
             ok,
+            late_ok: 0,
             fail,
             elapsed_s: elapsed,
             latencies_us: lat.to_vec(),
@@ -1069,6 +1139,25 @@ mod tests {
         );
     }
 
+    // EVERY FIELD COMES BACK AS ITSELF. A line that merely parses can still carry the p50 as the p99,
+    // or a window that never ran at its concurrency as an ordinary one.
+    #[test]
+    fn every_field_of_the_stats_line_reads_back_as_the_value_it_was_written_from() {
+        let lat: Vec<u64> = (1..=100).map(|ms| ms * 1_000).collect();
+        let s = GenStats {
+            spawn_failed: true,
+            late_ok: 12,
+            ..stats(&lat, 400, 7, 2.0)
+        };
+        let got = crate::loadgen::parse_ugen_line(&s.stats_line())
+            .into_value()
+            .expect("a line this generator wrote must parse");
+        assert_eq!(got.rps, 200.0);
+        assert_eq!((got.ok, got.late_ok, got.fail), (400, 12, 7));
+        assert_eq!((got.p50_us, got.p99_us), (50_000, 99_000));
+        assert!(got.spawn_failed);
+    }
+
     #[test]
     fn a_failed_request_counts_as_a_failure_and_contributes_no_latency() {
         let s = stats(&[], 0, 5, 1.0);
@@ -1099,6 +1188,38 @@ mod tests {
             r.contains("content-length: 7\r\n"),
             "length must match the body exactly"
         );
+    }
+
+    // ONE CONTENT-TYPE. The default stands in for a manifest that declares none; written beside a
+    // declared one it made every load request carry two while the probe and the streams sent one.
+    #[test]
+    fn a_declared_content_type_replaces_the_default_as_it_does_on_the_other_lanes() {
+        let built = |headers: Vec<(String, String)>| {
+            build_request(&GenConfig {
+                addr: "127.0.0.1:1".parse().expect("literal"),
+                path: "/x".into(),
+                body: "{}".into(),
+                headers,
+                concurrency: 1,
+                duration: Duration::from_millis(1),
+                ttft_ms: 0,
+            })
+            .expect("a well-formed header list must build")
+        };
+        assert!(built(vec![]).contains("\r\ncontent-type: application/json\r\n"));
+        let declared = built(vec![(
+            "Content-Type".into(),
+            "application/json; charset=utf-8".into(),
+        )]);
+        assert_eq!(
+            declared
+                .to_ascii_lowercase()
+                .matches("\r\ncontent-type:")
+                .count(),
+            1,
+            "{declared}"
+        );
+        assert!(declared.contains("charset=utf-8"));
     }
 
     // End to end against a real socket: the generator must actually move requests and record them.
@@ -1141,7 +1262,7 @@ mod tests {
         assert!(g.ok > 0, "the generator must actually complete requests");
         assert_eq!(
             g.latencies_us.len() as u64,
-            g.ok,
+            g.answered(),
             "every success contributes exactly one latency"
         );
         assert!(g.elapsed_s > 0.0);
@@ -1356,6 +1477,93 @@ mod tests {
         ));
     }
 
+    // THE PROBE'S OWN RULE FOR A CONTENT-LENGTH. Read as absent, an identical list (RFC 9110 section
+    // 8.6) or a garbled value turned a served cell into one whose every load request waited for a
+    // close that never came.
+    #[test]
+    fn a_content_length_is_read_by_the_same_rule_as_the_probe_lane() {
+        let of = |lines: &str| framing(&format!("http/1.1 200 ok\r\n{lines}\r\n"));
+        assert!(matches!(of("content-length: 5, 5"), Framing::Length(5)));
+        assert!(matches!(
+            of("content-length: 5\r\ncontent-length: 5"),
+            Framing::Length(5)
+        ));
+        for bad in [
+            "content-length: abc",
+            "content-length: -1",
+            "content-length:",
+            "content-length: 5, 6",
+            "content-length: 5\r\ncontent-length: 6",
+        ] {
+            assert!(matches!(of(bad), Framing::Malformed), "{bad:?}");
+        }
+        // And over a socket the peer keeps open: neither may wait for a close.
+        assert_eq!(
+            read_reply(b"HTTP/1.1 200 OK\r\ncontent-length: 2, 2\r\n\r\nok", true),
+            Exchange::Reusable
+        );
+        assert_eq!(
+            read_reply(b"HTTP/1.1 200 OK\r\ncontent-length: abc\r\n\r\nok", true),
+            Exchange::Failed
+        );
+        // A bare-LF head ends where the probe lane says it ends.
+        assert_eq!(
+            read_reply(b"HTTP/1.1 200 OK\ncontent-length: 2\n\nok", true),
+            Exchange::Reusable
+        );
+    }
+
+    /// What the reader makes of `reply`, from a peer that then holds the connection open (`hold`) or
+    /// closes it.
+    fn read_reply(reply: &[u8], hold: bool) -> Exchange {
+        let reply = reply.to_vec();
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = l.local_addr().expect("addr");
+        std::thread::spawn(move || {
+            if let Ok((mut c, _)) = l.accept() {
+                let _ = c.write_all(&reply);
+                if hold {
+                    // Returns once the client has gone.
+                    let _ = c.read(&mut [0u8; 64]);
+                }
+            }
+        });
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime to drive one read");
+        rt.block_on(async move {
+            let mut s = TcpStream::connect(addr).await.expect("connect");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            read_response(&mut s, deadline, &mut Vec::new()).await
+        })
+    }
+
+    // AN INTERIM RESPONSE IS NOT THE ANSWER (RFC 9110 section 15.2). A gateway relaying a 103 ahead
+    // of its 200 answered every request, and every one was charged as a failure.
+    #[test]
+    fn interim_responses_are_read_past_to_the_final_one() {
+        let ok = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok";
+        let hints = "HTTP/1.1 103 Early Hints\r\nlink: </s.css>\r\n\r\n";
+        let read = |reply: String, hold: bool| read_reply(reply.as_bytes(), hold);
+        assert_eq!(
+            read(format!("HTTP/1.1 100 Continue\r\n\r\n{hints}{ok}"), true),
+            Exchange::Reusable
+        );
+        // 101 is final, an endless run of interim heads is not a response, and a close after one is
+        // not a stale connection: the peer had begun to answer.
+        assert_eq!(
+            read(
+                format!("HTTP/1.1 101 Switching Protocols\r\n\r\n{ok}"),
+                true
+            ),
+            Exchange::Failed
+        );
+        let too_many = hints.repeat(crate::http::MAX_INTERIM_HEADS + 1);
+        assert_eq!(read(format!("{too_many}{ok}"), true), Exchange::Failed);
+        assert_eq!(read(hints.to_string(), false), Exchange::Failed);
+    }
+
     // A non-2xx is a FAILURE, not a fast success. Counting an error page as throughput is how a
     // broken gateway posts its best number.
     #[test]
@@ -1438,6 +1646,48 @@ mod tests {
         );
     }
 
+    // THE CONCURRENCY A WINDOW REPORTS IS THE NUMBER OF CONNECTIONS IT OPENED. The peer keeps every
+    // connection alive, so each lane opens exactly one.
+    #[test]
+    fn a_window_opens_one_connection_for_every_unit_of_concurrency() {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = l.local_addr().expect("addr");
+        let opened = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&opened);
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { continue };
+                counter.fetch_add(1, Ordering::Relaxed);
+                std::thread::spawn(move || {
+                    let mut b = [0u8; 4096];
+                    while c.read(&mut b).unwrap_or(0) > 0 {
+                        if c.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok")
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        let g = run(&GenConfig {
+            addr,
+            path: "/x".into(),
+            body: "{}".into(),
+            headers: vec![],
+            concurrency: 256,
+            duration: Duration::from_millis(1_500),
+            ttft_ms: 0,
+        });
+        assert!(g.ok > 0, "the lanes must have carried requests");
+        // A connect completes before the accept loop has seen it, so let the loop drain.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while opened.load(Ordering::Relaxed) < 256 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(opened.load(Ordering::Relaxed), 256);
+    }
+
     // A RIG LIMIT MUST NEVER BE INDISTINGUISHABLE FROM A GATEWAY FAILURE.
     //
     // Both of these used to land in `fail` beside a genuine refusal, where nothing downstream could
@@ -1448,6 +1698,7 @@ mod tests {
     fn the_stats_line_carries_our_own_limits_apart_from_the_gateways_failures() {
         let g = GenStats {
             ok: 100,
+            late_ok: 0,
             fail: 7,
             elapsed_s: 1.0,
             spawn_failed: false,
@@ -1610,8 +1861,8 @@ mod tests {
     // Every lane's in-flight response used to complete during the post-stop drain and count into
     // `ok` while `elapsed_s` stayed frozen at the sleep - one free success per lane, largest exactly
     // where the peak search is climbing (high concurrency, slow responses). Here nothing can
-    // possibly answer inside the window, so an honest window reports nothing rather than a rate
-    // built entirely out of the drain.
+    // possibly answer inside the window, so an honest window reports no rate rather than one built
+    // entirely out of the drain, and says separately what the drain answered.
     #[test]
     fn responses_that_land_after_the_window_closes_are_not_counted_into_its_rate() {
         let served = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -1654,11 +1905,254 @@ mod tests {
             g.ok, 0,
             "no response arrived inside the window, so none of them is throughput it sustained"
         );
-        assert!(
-            g.latencies_us.is_empty(),
-            "a completion outside the window contributes no latency either"
+        assert!(g.late_ok > 0, "every lane was answered in the drain");
+        assert_eq!(
+            g.latencies_us.len() as u64,
+            g.late_ok,
+            "an answer that came late still says how long it took"
         );
         assert_eq!(g.rps(), 0.0);
+    }
+
+    /// Drives ONE lane sending `req` to `addr` over a window `open_for` long, with a response budget
+    /// short enough to expire inside a test.
+    fn one_lane(
+        addr: SocketAddr,
+        req: String,
+        open_for: Duration,
+        response_budget: Duration,
+    ) -> WorkerStats {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime to drive one lane");
+        rt.block_on(async move {
+            let stop = Arc::new(AtomicBool::new(false));
+            let window = Arc::new(Window::default());
+            let _ = window.start.set(Instant::now());
+            let lane = tokio::spawn(worker(
+                addr,
+                Arc::new(req),
+                Arc::clone(&stop),
+                Arc::clone(&window),
+                Arc::new(FailureCapture::default()),
+                response_budget,
+            ));
+            tokio::time::sleep(open_for).await;
+            let _ = window.end.set(Instant::now());
+            stop.store(true, Ordering::Relaxed);
+            tokio::time::timeout(Duration::from_secs(20), lane)
+                .await
+                .expect("a lane must end once its budget has run out")
+                .expect("the lane must not panic")
+        })
+    }
+
+    const TINY_REQUEST: &str = "POST /x HTTP/1.1\r\nHost: x\r\ncontent-length: 2\r\n\r\n{}";
+
+    // A REQUEST THE GATEWAY NEVER ANSWERS FAILS THE WINDOW IT WAS SENT IN. The response budget is
+    // longer than the window in every field run, so it always expires in the drain; judged by that
+    // instant a hung lane was neither ok nor fail and the rung read as clean.
+    #[test]
+    fn a_request_still_unanswered_when_the_window_closes_is_charged_to_it() {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = l.local_addr().expect("addr");
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { continue };
+                // Read whatever is sent, answer nothing, until the client gives up.
+                std::thread::spawn(move || while c.read(&mut [0u8; 4096]).unwrap_or(0) > 0 {});
+            }
+        });
+        let w = one_lane(
+            addr,
+            TINY_REQUEST.into(),
+            Duration::from_millis(100),
+            Duration::from_secs(1),
+        );
+        assert_eq!((w.ok, w.fail, w.budget_exceeded), (0, 1, 1));
+        assert!(
+            w.lat.is_empty(),
+            "nothing completed, so nothing has a latency"
+        );
+    }
+
+    // A PEER THAT STOPS READING IS UNDER THE SAME BUDGET. The write had no bound, so once the socket
+    // buffers filled the lane never ended and the window never reported.
+    #[test]
+    fn a_request_the_peer_will_not_read_is_cut_short_by_the_same_budget() {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = l.local_addr().expect("addr");
+        // Accepts and holds every connection, reading none of them.
+        std::thread::spawn(move || l.incoming().collect::<Vec<_>>());
+        let body = "x".repeat(32 << 20);
+        let w = one_lane(
+            addr,
+            format!(
+                "POST /x HTTP/1.1\r\nHost: x\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+            Duration::from_millis(100),
+            Duration::from_secs(1),
+        );
+        assert_eq!((w.ok, w.fail, w.budget_exceeded), (0, 1, 1));
+    }
+
+    // STALE REUSE IS A CLOSE THAT WAS ALREADY COMING. A gateway that accepts a request on a kept-alive
+    // connection, holds it and then drops it has failed the caller; retrying it unseen published a
+    // clean rung and a tail without the wait.
+    #[test]
+    fn a_request_held_and_then_dropped_on_a_reused_connection_is_a_failure() {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = l.local_addr().expect("addr");
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { continue };
+                std::thread::spawn(move || {
+                    let mut b = [0u8; 4096];
+                    if c.read(&mut b).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let _ = c.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
+                    // The second request on this connection is accepted, held and dropped.
+                    let _ = c.read(&mut b);
+                    std::thread::sleep(3 * STALE_REUSE_BOUND);
+                });
+            }
+        });
+        let w = one_lane(
+            addr,
+            TINY_REQUEST.into(),
+            Duration::from_millis(800),
+            Duration::from_secs(10),
+        );
+        assert!(w.ok > 0, "the first request on each connection is answered");
+        assert!(w.fail > 0, "the dropped one must be counted");
+        assert_eq!(
+            w.budget_exceeded, 0,
+            "the peer dropped it; no bound of ours fired"
+        );
+
+        assert!(is_stale_reuse(false, Duration::from_millis(1)));
+        assert!(!is_stale_reuse(false, STALE_REUSE_BOUND));
+        assert!(
+            !is_stale_reuse(true, Duration::from_millis(1)),
+            "a connection opened for this request cannot be stale"
+        );
+    }
+
+    // AND SO DOES ONE IT ENDS BADLY AFTER THE WINDOW HAS CLOSED. A gateway that answers 504 at 15 s
+    // behind a 6 s window failed every lane it wedged, and none of them was counted. A success that
+    // late is still nobody's throughput, and not a failure either, but the caller waited for it.
+    #[test]
+    fn a_request_the_gateway_fails_after_the_window_closes_is_charged_to_it() {
+        // Answers each connection's request long after the window closed, then hangs up.
+        let late = |reply: &'static [u8]| {
+            let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+            let addr = l.local_addr().expect("addr");
+            std::thread::spawn(move || {
+                for c in l.incoming() {
+                    let Ok(mut c) = c else { continue };
+                    std::thread::spawn(move || {
+                        if c.read(&mut [0u8; 4096]).unwrap_or(0) > 0 {
+                            std::thread::sleep(Duration::from_millis(700));
+                            let _ = c.write_all(reply);
+                        }
+                    });
+                }
+            });
+            let open_for = Duration::from_millis(100);
+            let w = one_lane(addr, TINY_REQUEST.into(), open_for, Duration::from_secs(10));
+            (w.ok, w.late_ok, w.fail, w.budget_exceeded, w.lat)
+        };
+        let failures: [(&'static [u8], &str); 3] = [
+            (
+                b"HTTP/1.1 504 Gateway Timeout\r\ncontent-length: 0\r\n\r\n",
+                "a 504",
+            ),
+            (b"", "a close without an answer"),
+            (
+                b"HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\nok",
+                "a truncated body",
+            ),
+        ];
+        for (reply, what) in failures {
+            assert_eq!(late(reply), (0, 0, 1, 0, Vec::new()), "{what}");
+        }
+        let (ok, late_ok, fail, budget_exceeded, lat) =
+            late(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
+        assert_eq!((ok, late_ok, fail, budget_exceeded), (0, 1, 0, 0));
+        assert_eq!(lat.len(), 1);
+        assert!(
+            lat[0] >= 600_000,
+            "the wait the caller had, not the part of it inside the window: {}us",
+            lat[0]
+        );
+    }
+
+    // THE SLOWEST ANSWERS ARE THE ONES IN FLIGHT AT THE CLOSE. One lane answered at once and then held:
+    // the rate is the quick one's alone, and the tail has to show the hold.
+    #[test]
+    fn a_slow_answer_in_flight_at_the_close_is_in_the_tail_and_not_in_the_rate() {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = l.local_addr().expect("addr");
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { continue };
+                std::thread::spawn(move || {
+                    let mut b = [0u8; 4096];
+                    let mut hold = Duration::ZERO;
+                    while c.read(&mut b).unwrap_or(0) > 0 {
+                        std::thread::sleep(hold);
+                        hold = Duration::from_millis(3_000);
+                        let _ = c.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
+                    }
+                });
+            }
+        });
+        let w = one_lane(
+            addr,
+            TINY_REQUEST.into(),
+            Duration::from_millis(1_200),
+            Duration::from_secs(10),
+        );
+        assert_eq!((w.ok, w.late_ok, w.fail), (1, 1, 0));
+        let slowest = w.lat.iter().max().copied().unwrap_or(0);
+        assert_eq!(w.lat.len(), 2);
+        assert!(slowest >= 2_900_000, "{slowest}us");
+    }
+
+    #[test]
+    fn the_rate_counts_where_a_success_finished_and_the_rest_wherever_they_overlapped() {
+        let t = Instant::now();
+        let at = |ms: u64| t + Duration::from_millis(ms);
+        let w = Window::default();
+        assert!(!w.overlaps(at(0), at(5)) && !w.contains(at(5)), "not open");
+        let _ = w.start.set(at(10));
+        assert!(
+            w.overlaps(at(5), at(15)) && w.contains(at(15)),
+            "still open"
+        );
+        let _ = w.end.set(at(20));
+        for (from, to) in [(15, 50), (5, 12), (5, 50), (12, 18)] {
+            assert!(w.overlaps(at(from), at(to)), "{from}..{to} overlaps");
+        }
+        for (from, to) in [(1, 9), (21, 50)] {
+            assert!(!w.overlaps(at(from), at(to)), "{from}..{to} is outside");
+        }
+        assert!(w.contains(at(15)));
+        assert!(!w.contains(at(5)) && !w.contains(at(50)));
+
+        let answered = |from: u64, to: u64| {
+            let mut s = WorkerStats::default();
+            s.charge_answer(&w, at(from), at(to));
+            (s.ok, s.late_ok, s.lat)
+        };
+        assert_eq!(answered(12, 18), (1, 0, vec![6_000]), "inside");
+        assert_eq!(answered(5, 12), (1, 0, vec![7_000]), "sent in the ramp");
+        assert_eq!(answered(12, 50), (0, 1, vec![38_000]), "answered late");
+        assert_eq!(answered(1, 9), (0, 0, Vec::new()), "all in the ramp");
+        assert_eq!(answered(21, 50), (0, 0, Vec::new()), "sent after the end");
     }
 
     // A HEADER VALUE IS NOT ALLOWED TO CHOOSE WHAT BYTES GO ON THE WIRE.

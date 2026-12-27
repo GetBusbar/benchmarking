@@ -22,28 +22,33 @@ The case is UNAMBIGUOUS when a clean rung above the winner served MORE SLOWLY:
 Here the peak is proved by two clean rungs and any rig limit further up cannot have influenced it.
 
 So classify every unbounded reading:
-  PROVED    - a clean rung above the winner served strictly slower. Turnover is measured.
+  PROVED    - a clean rung above the winner served strictly slower, and no faster rung was excluded for
+              failing. Turnover is measured.
   PLATEAU   - no clean rung above was slower, but the next one up was clean at the SAME rate: the peak
               does not rest on a failure, though no turnover was measured either.
-  CLIFF     - the winner's next probed rung up was not clean, with no clean slower rung above it.
+  CLIFF     - a faster rung above the winner was excluded for failing; or the winner's next probed rung
+              up was not clean, with no clean slower rung above it.
               NOT necessarily wrong, but the number rests on those failures being the gateway's.
               Split into MOOT (the failing rung was slower anyway) and THAT-MATTERS (it was faster).
   DISCLOSED FLOOR - nothing above was probed, and `lower_bound` says so.
   TOP       - nothing above was probed and the artifact does NOT disclose it: the one failing exit.
 
-A rung is CLEAN only if every window at its concurrency served cleanly by the engine's own rule
-(`frontier::Rung::served_cleanly`: `ok > 0 and fail == 0`, mirrored by bench-audit.py's
-`rung_served_cleanly`). An absent `fail` is not zero failures - "measured nothing" and "measured no
-failures" are different facts - and a window that completed nothing (`ok == 0`, rate 0) is not a clean
-rung that "served more slowly", which would otherwise prove a turnover out of an empty window.
+A rung is CLEAN by the engine's own rule (`frontier::Rung::served_cleanly`: `ok > 0 and fail == 0`,
+mirrored by bench-audit.py's `rung_served_cleanly`), applied to the median of its windows where the
+snapshot's engine reads medians (lib/frontier_rungs.py), and to every one of its windows otherwise.
+An absent `fail` is not zero failures - "measured nothing" and "measured no failures" are different
+facts - and a window that completed nothing (`ok == 0`, rate 0) is not a clean rung that "served
+more slowly", which would otherwise prove a turnover out of an empty window.
 """
-import glob
 import json
 import os
 import sys
 
 # Anchored to this file, not the caller's cwd (bench-audit.py's ledger TOOL-03).
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+from frontier_rungs import rungs_as_read  # noqa: E402
+from published_snapshots import published_snapshots  # noqa: E402
 
 
 def _rate(v):
@@ -75,28 +80,11 @@ def window_clean(s):
     return (rps is not None and rps > 0) or num(s.get("p99_us")) is not None
 
 
-def published_paths():
-    """The snapshots the BOARD publishes (site/data.json), as verify-frontier.py does - not every
-    superseded run still on disk, which fails permanently on data no reader can see. Falls back to
-    every snapshot when the board names none."""
-    every = sorted(glob.glob(os.path.join(HERE, "results", "snapshots", "*.json")))
-    try:
-        with open(os.path.join(HERE, "site", "data.json")) as f:
-            want = {os.path.basename(g["snapshot_file"])
-                    for g in json.load(f).get("gateways", []) if g.get("snapshot_file")}
-    except Exception:
-        return every
-    keep = [p for p in every if os.path.basename(p) in want] if want else every
-    if len(keep) != len(every):
-        print(f"checking the {len(keep)} snapshot(s) the board publishes "
-              f"({len(every) - len(keep)} superseded file(s) on disk not checked)")
-    return keep
-
-
 proved, plateau, cliff, top, disclosed_floor = [], [], [], [], []
 unreadable = []
+published, missing = published_snapshots(HERE)
 
-for p in published_paths():
+for p, owns in published:
     try:
         with open(p) as fh:
             d = json.load(fh)
@@ -110,7 +98,7 @@ for p in published_paths():
     gw = d.get("gateway", "?")
     for eg, up in ((d.get("matrix") or {}).get("upstreams") or {}).items():
         for ing, cell in (up.get("cells") or {}).items():
-            if cell.get("served") is not True:
+            if cell.get("served") is not True or not owns(ing, eg):
                 continue
             perf = cell.get("perf") or {}
             fr = perf.get("frontier") or []
@@ -125,11 +113,13 @@ for p in published_paths():
                 continue
             at = f"{gw} {ing}>{eg}"
 
-            # Collapse repeated windows at one concurrency: a rung is clean only if EVERY window at
+            # Collapse repeated windows at one concurrency. An engine that reads medians has one entry per
+            # concurrency here. For any other, a rung is clean only if EVERY window at
             # that concurrency served cleanly (see `window_clean`), and its rate is the best window there.
             # `fails` is the failures counted, for display only - it never decides cleanliness.
             by_c = {}
-            for s in sweep:
+            for s in rungs_as_read(d, [{f: num(s.get(f)) for f in ("conc", "ok", "rps", "p99_us", "fail")}
+                                       for s in sweep]):
                 c = num(s.get("conc"))
                 if c is None:
                     continue
@@ -164,7 +154,13 @@ for p in published_paths():
                 if by_c[c]["clean"] and by_c[c]["best"] is not None and by_c[c]["best"] < win_rps
             ]
             nxt = above[0]
-            if slower_clean:
+            faster_failed = [c for c in above if not by_c[c]["clean"]
+                             and by_c[c]["best"] is not None and by_c[c]["best"] > win_rps]
+            if faster_failed:
+                # The peak rests on excluding this rung, however cleanly a higher one ran.
+                c = faster_failed[0]
+                cliff.append((at, win_rps, win_c, c, by_c[c]["fails"], by_c[c]["best"]))
+            elif slower_clean:
                 c, r = slower_clean[0]
                 proved.append((at, win_rps, win_c, c, r))
             elif by_c[nxt]["clean"] and by_c[nxt]["best"] is not None and by_c[nxt]["best"] >= win_rps:
@@ -244,7 +240,7 @@ for at, wr, wc in top:
 # THE "EVERY" CLAIMS ARE ONLY MADE ABOUT WHAT WAS EXAMINED, AND ONLY WHEN TRUE OF ALL OF IT. A
 # disclosed floor established no maximum at all (nothing above it was probed), an unreadable snapshot
 # was not looked at, and with nothing examined "every" is vacuous - each of those suppresses the claims.
-covered = tot > 0 and not unreadable and not disclosed_floor
+covered = tot > 0 and not unreadable and not missing and not disclosed_floor
 print()
 if covered and not live and not top:
     print(f"EVERY published maximum is established without depending on a failure: {len(proved)} by a")
@@ -257,6 +253,8 @@ if covered and not cliff and not top and not plateau:
     print("on interpreting a failure, so no published rate can be the rig wearing a gateway's name.")
 if unreadable:
     print(f"NOT EXAMINED: {len(unreadable)} snapshot(s) could not be read (see SKIP above) - exiting non-zero")
+for name in missing:
+    print(f"NOT EXAMINED: site/data.json publishes {name} but it is not in results/snapshots - exiting non-zero")
 
 # EXIT CODE: this is a DISCLOSURE tool, not a gate, with one exception.
 #
@@ -267,5 +265,5 @@ if unreadable:
 # TOP is different: a maximum with nothing probed above it has established no boundary at all, and the
 # frontier's own `lower_bound` flag exists to disclose precisely that. If one appears here while the
 # artifact does not flag it, the two disagree and something is wrong - so that exits non-zero, and so
-# does a snapshot this run could not read, because nothing above may be read as covering it.
-sys.exit(1 if top or unreadable else 0)
+# does a snapshot this run could not read or find, because nothing above may be read as covering it.
+sys.exit(1 if top or unreadable or missing else 0)

@@ -1,5 +1,7 @@
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
 import unittest
 
 import box_band
@@ -42,6 +44,39 @@ class Units(unittest.TestCase):
         for d in sorted((ROOT / 'gateways').glob('*/definition.json')):
             got = per_cell.units_for(d.parent.name, per_cell.load_manifest(ROOT, d.parent.name))
             self.assertEqual(sum(len(u['cells']) for u in got), 48, d.parent.name)
+
+    def test_the_field_buys_one_box_per_declared_cell(self):
+        declared, boxes = {}, {}
+        for d in sorted((ROOT / 'gateways').glob('*/definition.json')):
+            name = d.parent.name
+            definition = json.loads(d.read_text())
+            skip = set(definition.get('untestable') or [])
+            rows = dict(zip(per_cell.EGRESS_DIALECTS, definition['matrix']))
+            rows.update(json.loads((d.parent / 'inbound.json').read_text())['matrix'])
+            declared[name] = sum(bit == '1' and f'{ingress}/{egress}' not in skip for ingress, row in rows.items()
+                                 for egress, bit in zip(per_cell.EGRESS_DIALECTS, row))
+            boxes[name] = len(per_cell.units_for(name, per_cell.load_manifest(ROOT, name)))
+        self.assertEqual(boxes, declared)
+        self.assertEqual(sum(boxes.values()), sum(declared.values()))
+
+    def test_inbound_rows_follow_the_matrix_as_the_engine_loads_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gw = Path(tmp) / 'gateways' / 'gw'
+            gw.mkdir(parents=True)
+            rows = {'ui-message-stream': '000001', 'ag-ui': '100000'}
+            (gw / 'definition.json').write_text(json.dumps({'matrix': ['100000'] + ['000000'] * 5}))
+            (gw / 'inbound.json').write_text(json.dumps({'matrix': rows, 'note': 'n'}))
+            measured, unsupported = per_cell.classify(per_cell.load_manifest(tmp, 'gw'))
+            self.assertEqual(measured, ['openai>openai', 'ag-ui>openai', 'ui-message-stream>bedrock'])
+            self.assertEqual(len(unsupported), 45)
+            for bad in ({'ag-ui': '000000'}, {**rows, 'vertex': '000000'}):
+                (gw / 'inbound.json').write_text(json.dumps({'matrix': bad, 'note': 'n'}))
+                with self.assertRaisesRegex(ValueError, 'must declare exactly'):
+                    per_cell.load_manifest(tmp, 'gw')
+            (gw / 'inbound.json').write_text(json.dumps({'matrix': rows, 'note': 'n'}))
+            (gw / 'definition.json').write_text('{}')
+            with self.assertRaisesRegex(ValueError, '0 rows instead of 6'):
+                per_cell.load_manifest(tmp, 'gw')
 
 
 class Schedule(unittest.TestCase):

@@ -114,6 +114,22 @@ def _matrix_extra(data):
         out["diagonal_memory"] = mem_cells
     return out
 
+def _served_by_cell(data):
+    """{"<ingress>><egress>": served} over the whole grid, or None. A v1 result has one egress and keys its
+    cells by ingress alone, under "cells", which a v2 result leaves empty."""
+    ups, cells = data.get("upstreams"), data.get("cells")
+
+    def served(c):
+        return c.get("served") if isinstance(c, dict) else None
+
+    if isinstance(ups, dict) and ups:
+        return {f"{ing}>{eg}": served(c) for eg, up in ups.items()
+                for ing, c in ((up or {}).get("cells") or {}).items()}
+    if isinstance(cells, dict):
+        return {k: served(v) for k, v in cells.items()}
+    return None
+
+
 def matrix_of(snapshot):
     """The matrix-shaped result inside an engine snapshot.
 
@@ -150,9 +166,9 @@ def _write_record(suite, gw, data):
         if k in data:
             rec[k] = data[k]
     if suite == "matrix":
-        if isinstance(data.get("cells"), dict):
-            rec["cells"] = {k: (v.get("served") if isinstance(v, dict) else None)
-                            for k, v in data["cells"].items()}
+        cells = _served_by_cell(data)
+        if cells is not None:
+            rec["cells"] = cells
         rec.update(_matrix_extra(data))
     hist_path = os.path.join(HIST, gw + ".jsonl")
     seen = set()

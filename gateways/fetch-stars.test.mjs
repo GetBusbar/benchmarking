@@ -41,8 +41,8 @@ test("reuses existing first_commit dates without querying /commits", async () =>
     assert.equal(calls.length, 1);
     assert.equal(calls[0].auth, "Bearer tok");
     assert.deepEqual(out, {
-      alpha: { stars: 42, first_commit: "2024-01-15", as_of: "2026-12-22" },
-      beta: { stars: 42, first_commit: "2024-01-15", as_of: "2026-12-22" },
+      alpha: { repo: "org/alpha", stars: 42, first_commit: "2024-01-15", as_of: "2026-12-22" },
+      beta: { repo: "org/alpha", stars: 42, first_commit: "2024-01-15", as_of: "2026-12-22" },
     });
     assert.deepEqual(JSON.parse(readFileSync(outPath, "utf8")), out);
   } finally {
@@ -77,7 +77,7 @@ test("falls back to unauthenticated when repo-scoped token gets 403 and fetches 
     };
     const out = await refreshStars({ dir, outPath, token: "ghs_scoped", asOf: "2026-12-22", fetcher, sleep: async () => {} });
     assert.deepEqual(out, {
-      bifrost: { stars: 10609, first_commit: "2025-03-19", as_of: "2026-12-22" },
+      bifrost: { repo: "maximhq/bifrost", stars: 10609, first_commit: "2025-03-19", as_of: "2026-12-22" },
     });
     assert.ok(calls.some((c) => c.url.includes("/commits") && c.auth === null));
   } finally {

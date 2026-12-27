@@ -116,9 +116,9 @@ def main():
         print(f"  halving it saves {secs/2/60:.1f}m over these {cells_seen} cells "
               f"({secs/2/cells_seen:.1f}s per cell)")
         print(f"  removing it saves {secs/60:.1f}m ({secs/cells_seen:.1f}s per cell)")
-        # 36 is the full 6x6 grid. Halving is HALF the per-cell cost; this printed the removal saving
+        # 48 is the full 8x6 grid. Halving is HALF the per-cell cost; this printed the removal saving
         # (the whole per-cell cost) under the "by halving it" label.
-        print(f"  a 36-cell gateway would save {secs/cells_seen*36/2/60:.1f}m by halving it")
+        print(f"  a 48-cell gateway would save {secs/cells_seen*48/2/60:.1f}m by halving it")
     return 0
 
 

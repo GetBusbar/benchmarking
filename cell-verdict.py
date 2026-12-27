@@ -11,7 +11,9 @@ Re-run against the same --state to get only what's new.
   cell-verdict.py --baseline <snap.json> --new <partial.json> --state <state.json> [--count-only]
 
 A cell counts as "measured" once it has a frontier RPS at the 10ms p99 bound; latency rides along
-as corroboration.
+as corroboration. A served cell without that reading is reported once as "unmeasured", with its reason.
+
+Exits non-zero, with a message, when the baseline or the state cannot be read.
 """
 import argparse
 import json
@@ -28,6 +30,32 @@ def load(path):
             return json.load(f)
     except Exception:
         return None
+
+
+def load_baseline(path):
+    """The baseline snapshot. An unreadable one is an error: read as empty, it would make every cell "new"."""
+    try:
+        with open(path) as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"cell-verdict: cannot read baseline {path}: {e}")
+    if not isinstance(doc, dict):
+        raise SystemExit(f"cell-verdict: baseline {path} is not a snapshot")
+    return doc
+
+
+def load_state(path):
+    """The cells already reported; empty only when no state has been written yet."""
+    try:
+        with open(path) as f:
+            state = json.load(f)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"cell-verdict: cannot read state {path}: {e} - delete it to report every cell again")
+    if not isinstance(state, list):
+        raise SystemExit(f"cell-verdict: state {path} is not a list of cells - delete it to report every cell again")
+    return state
 
 
 def cells_in_order(doc):
@@ -50,7 +78,12 @@ def frontier_rps(cell, bound_us=BOUND_US):
 
 
 def perf_num(cell, field):
-    return ((cell.get("perf") or {}) or {}).get(field)
+    return ((cell or {}).get("perf") or {}).get(field)
+
+
+def why_unmeasured(cell):
+    entry = (cell.get("absences") or {}).get(f"perf.frontier.{BOUND_US // 1000}ms.rps") or {}
+    return ": ".join(x for x in (entry.get("reason"), entry.get("detail")) if x) or "no reason recorded"
 
 
 def cell_map(doc):
@@ -64,6 +97,12 @@ def measured_keys_in_order(doc):
         if frontier_rps(c) is not None:
             out.append(f"{ing}>{eg}")
     return out
+
+
+def finished_keys_in_order(doc):
+    """Keys of served cells, in snapshot order. The engine writes a cell only once it is finished."""
+    return [f"{ing}>{eg}" for ing, eg, c in cells_in_order(doc)
+            if (c or {}).get("served") is True or frontier_rps(c) is not None]
 
 
 def verdict_of(old_rps, new_rps):
@@ -91,14 +130,14 @@ def main():
         print(len(measured))
         return
 
-    base = cell_map(load(a.baseline))
+    base = cell_map(load_baseline(a.baseline))
     newm = cell_map(new_doc)
 
-    state = load(a.state) or []
-    reported = list(state)
+    reported = load_state(a.state)
     reported_set = set(reported)
 
-    fresh = [k for k in measured if k not in reported_set]
+    finished = finished_keys_in_order(new_doc)
+    fresh = [k for k in finished if k not in reported_set]
     for k in fresh:
         idx = len(reported) + 1
         oc, nc = base.get(k), newm.get(k)
@@ -108,9 +147,11 @@ def main():
         o_cpu, n_cpu = perf_num(oc, "cpu_us_per_request"), perf_num(nc, "cpu_us_per_request")
 
         def r(x):
-            return f"{x:,.0f}" if isinstance(x, (int, float)) else "—"
+            return f"{x:,.0f}" if isinstance(x, (int, float)) else "n/a"
 
         pcts = f" ({pct:+.1f}%)" if pct is not None else ""
+        if n_rps is None:
+            pcts = f" ({why_unmeasured(nc)})"
         lat = ""
         if o_lat is not None or n_lat is not None:
             lat = f"; added-lat p50 {r(o_lat)}->{r(n_lat)}us"
@@ -118,14 +159,17 @@ def main():
         if o_cpu is not None or n_cpu is not None:
             cpu = f"; cpu {r(o_cpu)}->{r(n_cpu)}us/req"
         # Human relay line (the operator copies this to the user verbatim).
-        print(f"RELAY: cell {idx} ({k}): {v} — RPS@10ms was {r(o_rps)} now {r(n_rps)}{pcts}{lat}{cpu}")
+        print(f"RELAY: cell {idx} ({k}): {v} - RPS@10ms was {r(o_rps)} now {r(n_rps)}{pcts}{lat}{cpu}")
         reported.append(k)
 
-    with open(a.state, "w") as f:
+    tmp = a.state + ".writing"
+    with open(tmp, "w") as f:
         json.dump(reported, f)
+    os.replace(tmp, a.state)
 
     # Machine tail so the caller knows counts without reparsing.
-    print(f"COUNT: measured={len(measured)} reported={len(reported)} new={len(fresh)}")
+    print(f"COUNT: measured={len(measured)} unmeasured={len(finished) - len(measured)} "
+          f"reported={len(reported)} new={len(fresh)}")
 
 
 if __name__ == "__main__":

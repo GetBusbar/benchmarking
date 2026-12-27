@@ -9,17 +9,15 @@
 // in CATEGORIES in app.js; the emitted `category` field names which bundle this is.
 //
 // Scans gateways/*/definition.json (the manifest the engine runs from: display, lang, class, repo)
-// plus results/{perf,memory,stream,streamcpu,xlate,matrix}/<gateway>.json, and emits
-// site/data.json. Also copies the generated chart PNGs (results/*.png) into site/charts/
-// and the bundled Inter fonts (assets/fonts) into site/fonts/ so the site/ directory is a
-// self-contained Pages artifact, and writes 404.html (a copy of the app shell) so hosts
-// without _redirects support (GitHub Pages) still deep-link into /gateways/<view> paths.
+// plus results/snapshots and any legacy results/{perf,stream,streamcpu,xlate,matrix}/<gateway>.json, and
+// emits data.json beside a copy of the bundled Inter fonts (assets/fonts). build.mjs turns that into
+// the deployable artifact.
 //
 //   node site/gen-data.mjs [repoRoot] [outDir]
 //
 // Defaults: repoRoot = the directory above this script, outDir = this script's directory.
-// Absent suites, absent gateways and absent charts are all handled cleanly: the site reads
-// whatever this emits and renders "not measured" for the gaps.
+// Absent suites and absent gateways are handled cleanly: the site reads whatever this emits and
+// renders "not measured" for the gaps.
 
 import { readdirSync, readFileSync, statSync, existsSync, mkdirSync, copyFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,8 +27,9 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { absentEntryFor, sealMatrixCellsInPlace, sealPerfCell, sealStreaming, cpuFpsSourceFor, matrixHasCellMemory } from "./seal-matrix.mjs";
-import { snapshotCellCoords, isScopedRelativeTo, layerScopedMatrix } from "./snapshots.mjs";
+import { snapshotCellCoords, isScopedRelativeTo, layerScopedMatrix, isCandidateCheck } from "./snapshots.mjs";
 import { applyRunReview } from "./run-reviews.mjs";
+import { canonicalCellState, METRIC_STATES } from "./states.mjs";
 import { instrumentOf } from "./check-consistency.mjs";
 import { sealMetric, sealFrontier, sealRungs, makeSource, SWEEP, UNGATED_LAT_FIELDS, UNGATED_COST_FIELDS, DEFAULT_BOUND_MS, frontierAt, UNGATED_STREAM_FIELDS, isMetricField, zeroNoteFor, BOUND_ZERO_REASONS } from "./seal.mjs";
 
@@ -43,7 +42,9 @@ const activeFieldPath = join(ROOT, "results", "active-field.json");
    with OTB_BASELINE_RUNS naming the exact sha256s of that field's raw runs, so the baseline rows are
    built by the same projection the board uses and the browser reads them with the same cell readers.
    That run has no active field (its engine is not the active one) and reads only the named snapshots. */
-const BASELINE_RUNS = process.env.OTB_BASELINE_RUNS ? new Set(process.env.OTB_BASELINE_RUNS.split(",")) : null;
+const BASELINE_RUNS = process.env.OTB_BASELINE_RUNS === undefined ? null
+  : new Set(process.env.OTB_BASELINE_RUNS.split(",").filter(Boolean));
+if (BASELINE_RUNS && !BASELINE_RUNS.size) throw new Error("gen-data: OTB_BASELINE_RUNS is set but names no run");
 const activeField = BASELINE_RUNS ? null : existsSync(activeFieldPath) ? JSON.parse(readFileSync(activeFieldPath, "utf8")) : null;
 if (activeField && (!/^[a-f0-9]{40}$/.test(activeField.engine_commit) || !Number.isFinite(Date.parse(activeField.started_at)))) {
   throw new Error("Invalid active field engine or start timestamp");
@@ -262,8 +263,18 @@ function readJson(path) {
 const SNAP_DIR = join(ROOT, "results", "snapshots");
 const withdrawnPath = join(ROOT, "results", "withdrawn-runs.json");
 const withdrawnRuns = existsSync(withdrawnPath) ? JSON.parse(readFileSync(withdrawnPath, "utf8")).runs : {};
+// A baseline run that is missing would silently shift every other row's old position. A withdrawn one is not
+// missing: it left the baseline on purpose, file or no file.
+if (BASELINE_RUNS) {
+  const onDisk = new Set((existsSync(SNAP_DIR) ? readdirSync(SNAP_DIR) : []).filter((f) => f.endsWith(".json"))
+    .map((f) => createHash("sha256").update(readFileSync(join(SNAP_DIR, f))).digest("hex")));
+  const missing = [...BASELINE_RUNS].filter((sha) => !onDisk.has(sha) && !withdrawnRuns[sha]);
+  if (missing.length) throw new Error(`gen-data: ${missing.length} rank baseline run(s) are not in results/snapshots (missing or changed): ${missing.join(", ")}`);
+}
 const reviewPath = join(ROOT, "results", "run-reviews.json");
 const runReviews = existsSync(reviewPath) ? JSON.parse(readFileSync(reviewPath, "utf8")) : {};
+
+const isIncomplete = (s) => s.salvaged === true || s.complete === false || s.aborted === true;
 
 /* The snapshot the board should render for `key`: the newest FULL run, with every strictly-scoped
    newer run layered over it oldest-first (so the newest measurement of any cell wins). */
@@ -273,13 +284,13 @@ function resolvedSnapshot(key) {
   for (const f of readdirSync(SNAP_DIR)) {
     if (!f.startsWith(`result_${key}_`) || !f.endsWith(".json")) continue;
     const sha = createHash("sha256").update(readFileSync(join(SNAP_DIR, f))).digest("hex");
-    if (BASELINE_RUNS ? !BASELINE_RUNS.has(sha) : withdrawnRuns[sha]) continue;
+    if (withdrawnRuns[sha] || (BASELINE_RUNS && !BASELINE_RUNS.has(sha))) continue;
     let snap = readJson(join(SNAP_DIR, f));
     if (snap) snap = applyRunReview(snap, runReviews[createHash("sha256").update(readFileSync(join(SNAP_DIR, f))).digest("hex")]);
     if (!snap) continue;
     // A CANDIDATE CHECK (run-field.py --candidate-image; results/candidates/) is never a published result,
     // even if one is copied here by mistake.
-    if (snap.candidate === true) { console.warn(`gen-data: ignoring candidate-check snapshot ${f} (not a published result)`); continue; }
+    if (isCandidateCheck(snap)) { console.warn(`gen-data: ignoring candidate-check snapshot ${f} (not a published result)`); continue; }
     snap.__file = f;
     snap.__ms = snap.measured_at ? Date.parse(snap.measured_at) : 0;
     // An unparseable stamp cannot be ordered: NaN compares false against everything, so a scoped re-run
@@ -305,6 +316,12 @@ function resolvedSnapshot(key) {
      exact failure this module was written to prevent, arriving through the door next to the one it
      was watching. */
   const scopedNewer = snaps.filter((s) => isScopedRelativeTo(s.__coords, base.__coords) && s.__ms >= base.__ms);
+  if (isIncomplete(base)) {
+    throw new Error(
+      `gen-data: REFUSING to publish ${key} from an INCOMPLETE/SALVAGED snapshot. ${base.__file} ` +
+      `(measured_at ${base.measured_at}) is marked incomplete/salvaged, so its missing cells are not findings.\n` +
+      `  Fix: delete or withdraw ${base.__file} from results/snapshots/.`);
+  }
   if (!scopedNewer.length) return base;
   const out = structuredClone(base);
   out.__file = base.__file;
@@ -324,7 +341,7 @@ function resolvedSnapshot(key) {
         `is a local smoke run, not a measurement, and its cells would replace measured ones.\n` +
         `  Fix: delete or move that snapshot out of results/snapshots/.`);
     }
-    if (sc.salvaged === true || sc.complete === false || sc.aborted === true) {
+    if (isIncomplete(sc)) {
       throw new Error(
         `gen-data: REFUSING to layer an INCOMPLETE/SALVAGED snapshot into ${key}. ${sc.__file} ` +
         `(measured_at ${sc.measured_at}) is marked incomplete/salvaged and must not overwrite a full run.\n` +
@@ -429,6 +446,9 @@ const allGateways = gatewayKeys.map((key) => {
       g.matrix = snap.matrix;                                      // matrix from the snapshot (sole source)
       g.matrix_from_snapshot = true;
       g.snapshot_file = snap.__file ?? null;                       // which archived run the board renders
+      // A run merged from many boxes has no drift of its own in `rig`: each box recorded one, and the tie rule needs them.
+      if (Array.isArray(snap.cell_runs))
+        g.box_drifts = snap.cell_runs.map((r) => r?.rig?.box_qualify?.drift_pct).filter(Number.isFinite);
       // METRIC DEFINITIONS (task: project data.definitions): carried on the SAME snapshot that just
       // became this row's matrix, never read independently of it. The definitions are generated from
       // the engine's own constants (engine/src/suite.rs metric_definitions), so a definitions map is
@@ -508,9 +528,8 @@ const allGateways = gatewayKeys.map((key) => {
     const bc = bestCell(g.matrix);
     if (bc) g.best_cell = sealPerfCell(bc, { ingress: bc.dialect, egress: bc.dialect, dialect: bc.dialect },
       makeSource("matrix", SWEEP.DIAGONAL, ...stampOf(bc.dialect, bc.dialect)), bc.absences);
-    // THE DOLLAR LANES RIDE ON THE CANONICAL CELL, derived from its frontier reading at the default
-    // bound - the same cell and the same operating point the throughput column ranks, so the two can
-    // never describe different runs of the same gateway.
+    // THE DOLLAR LANES RIDE ON THE CELL THEY DESCRIBE, derived from its own frontier reading at the
+    // default bound. The matrix cells get theirs once they are sealed, below: Same and Custom read them.
     if (g.best_cell) Object.assign(g.best_cell, costLanes(g.best_cell));
     // The gateway's TRANSLATION cell (openai in -> best non-openai egress).
     const tc = translationCell(g.matrix);
@@ -535,6 +554,8 @@ const allGateways = gatewayKeys.map((key) => {
     // Protocol view read cell.perf / cell.stream directly, so those must be envelopes too - otherwise a
     // raw ungated scalar survives in the bundle (invariant C1).
     sealMatrixCellsInPlace(g.matrix);
+    for (const up of Object.values(g.matrix.upstreams || {}))
+      for (const cell of Object.values(up?.cells || {})) if (cell?.perf) Object.assign(cell.perf, costLanes(cell.perf));
   }
   // LIVE DEFERRED FALLBACKS (stay until the field run folds them into the matrix; DO NOT break them).
   // Each is sealed with its OWN honest `source` stamp (stream-suite / perf-suite / xlate-suite), so the
@@ -664,17 +685,35 @@ const wasMeasured = (g) => Boolean(g.matrix || g.snapshot_file || g.perf || g.st
 // the site suite itself depends on gen-data emitting it rather than throwing (a clean clone commits
 // no snapshots, so this file would otherwise die at its own gen-data call before its first
 // assertion - a suite that gates nothing while reading as an unrelated failure).
+// THE INSTRUMENT, NOT THE COMMIT - the same resolution C8 uses, from the same file.
+//
+// C8 groups the board by instrument: commits whose BUILT BINARIES are byte-identical are one
+// instrument, attested in site/instrument-equivalence.json. Both sides of every "same engine"
+// comparison here go through this map, so gen-data cannot blank a row C8 would accept.
+//
+// Falls back to the raw sha for any commit the file does not attest, which is the safe default: an
+// unlisted commit is its own instrument, so silence never merges anything.
+const equivalence = (() => {
+  const f = join(HERE, "instrument-equivalence.json");
+  if (!existsSync(f)) return new Map();
+  return instrumentOf(readFileSync(f, "utf8"));
+})();
+const instrumentIdOf = (sha) => (sha == null ? null : (equivalence.get(sha) || sha));
+// The raw commit, for the per-row stamp a reader sees. The instrument decides COMPARABILITY; the sha
+// is still what identifies the exact tree, and collapsing it here would hide which commit ran.
+const engineShaOf = (g) => (g && g.rig && g.rig.engine && g.rig.engine.commit) || null;
+const engineOf = (g) => instrumentIdOf(engineShaOf(g));
 // A refresh explicitly retains every entrant, withholding all earlier runs.
 // A run measured on the active engine that the start time then excludes is the same silent blank.
 if (activeField) {
-  const onEngine = allGateways.filter((g) => g.rig?.engine?.commit === activeField.engine_commit);
+  const onEngine = allGateways.filter((g) => engineOf(g) === instrumentIdOf(activeField.engine_commit));
   const excluded = onEngine.filter((g) => !(displayedMeasuredMs(g) >= Date.parse(activeField.started_at)));
   if (excluded.length) {
     throw new Error(`active field ${activeField.id} started_at ${activeField.started_at} excludes runs measured on its own engine: ${excluded.map((g) => g.key).join(", ")}`);
   }
 }
 if (activeField) for (const g of allGateways) {
-  const current = g.rig?.engine?.commit === activeField.engine_commit &&
+  const current = engineOf(g) === instrumentIdOf(activeField.engine_commit) &&
     displayedMeasuredMs(g) >= Date.parse(activeField.started_at);
   if (current) continue;
   const identity = new Set(["contributed_by", "key", "display", "lang", "cls", "repo", "stars", "stars_as_of", "first_commit"]);
@@ -937,7 +976,8 @@ if (boardNewest <= 0 && measuredGateways.length === 0 && gateways.length > 0) {
     `Emitting an honest empty board: every row reads n/a and there is no age to publish. This is a legitimate ` +
     `state (a fresh checkout has no artifacts committed), not an undatable one.`);
 }
-if (boardNewest > 0) {
+// The rank baseline is an old field by design; its age is published beside it, never held to this floor.
+if (boardNewest > 0 && !BASELINE_RUNS) {
   const boardAgeDays = (Date.parse(generatedAt) - boardNewest) / 86400000;
   if (boardAgeDays > MAX_BOARD_AGE_DAYS) {
     throw new Error(
@@ -1044,18 +1084,6 @@ if (existsSync(fontsDir)) {
   for (const f of readdirSync(fontsDir)) copyFileSync(join(fontsDir, f), join(OUT, "fonts", f));
 }
 
-// ---- SPA fallback for deep links (/gateways/matrix, ...) --------------------
-// The host is Cloudflare Pages, which reads site/_redirects (committed) for the
-// /* -> /index.html 200 rewrite so every deep link resolves with a 200 status.
-// We deliberately DO NOT emit a 404.html: on CF Pages a 404.html SHADOWS the
-// _redirects rewrite (CF serves the 404.html with a 404 status instead of the
-// 200-rewrite), which is exactly the deep-link-404 bug. Verified on a preview:
-// with 404.html present every /gateways/* is 404; with it removed the same paths
-// are 200. GitHub Pages is retired (pages.yml dormant), so the 404.html fallback
-// it needed is no longer relevant.
-const redirects = join(HERE, "_redirects");
-if (existsSync(redirects) && OUT !== HERE) copyFileSync(redirects, join(OUT, "_redirects"));
-
 // ---- emit -------------------------------------------------------------------
 // THE BOARD'S OWN ENGINE, and each row's, surfaced for the reader.
 //
@@ -1066,32 +1094,12 @@ if (existsSync(redirects) && OUT !== HERE) copyFileSync(redirects, join(OUT, "_r
 //
 // The board's version is the engine of the most recently measured row, which is the one a re-run
 // moves forward. A row whose engine differs from it is marked, and the site renders that in red.
-// THE INSTRUMENT, NOT THE COMMIT - the same resolution C8 uses, from the same file.
-//
-// C8 groups the board by instrument: commits whose BUILT BINARIES are byte-identical are one
-// instrument, attested in site/instrument-equivalence.json. This function compared raw shas, so
-// gen-data and check-consistency disagreed about what "the same engine" means - C8 would pass a board
-// that gen-data then marked as mixed and (under OTB_SINGLE_ENGINE) blanked. Two commits that provably
-// build the same binary cannot be a real difference in one place and not the other.
-//
-// Falls back to the raw sha for any commit the file does not attest, which is the safe default: an
-// unlisted commit is its own instrument, so silence never merges anything.
-const equivalence = (() => {
-  const f = join(HERE, "instrument-equivalence.json");
-  if (!existsSync(f)) return new Map();
-  return instrumentOf(readFileSync(f, "utf8"));
-})();
-const engineOf = (g) => {
-  const sha = (g && g.rig && g.rig.engine && g.rig.engine.commit) || null;
-  return sha == null ? null : (equivalence.get(sha) || sha);
-};
-// The raw commit, for the per-row stamp a reader sees. The instrument decides COMPARABILITY; the sha
-// is still what identifies the exact tree, and collapsing it here would hide which commit ran.
-const engineShaOf = (g) => (g && g.rig && g.rig.engine && g.rig.engine.commit) || null;
 const newestRow = gateways
   .filter((g) => displayedMeasuredMs(g) > 0)
   .sort((a, b) => displayedMeasuredMs(b) - displayedMeasuredMs(a))[0];
 const boardEngine = activeField?.engine_commit || engineOf(newestRow);
+// What rows are compared to. `boardEngine` stays the commit the active field names.
+const boardInstrument = instrumentIdOf(boardEngine);
 for (const g of gateways) {
   // `sha` is what ran; `inst` is what it is comparable TO. A row is current when its INSTRUMENT
   // matches the board's, so two commits proven to build the same binary both read as current while
@@ -1099,7 +1107,7 @@ for (const g of gateways) {
   const sha = engineShaOf(g);
   const inst = engineOf(g);
   g.engine = sha
-    ? { sha, short: sha.slice(0, 7), current: boardEngine == null || inst === boardEngine }
+    ? { sha, short: sha.slice(0, 7), current: boardInstrument == null || inst === boardInstrument }
     // A row with no engine stamp predates the stamp entirely; saying so is better than implying it
     // matches, and better than omitting the field so the render site has to guess.
     : { sha: null, short: null, current: false };
@@ -1168,7 +1176,7 @@ if (SINGLE_ENGINE && boardEngine != null) {
 let definitions = null;
 if (boardEngine != null) {
   for (const [key, defs] of snapshotDefinitionsByKey) {
-    if (engineOf(gateways.find((g) => g.key === key)) !== boardEngine) continue;
+    if (engineOf(gateways.find((g) => g.key === key)) !== boardInstrument) continue;
     if (definitions == null) { definitions = { ...defs }; continue; }
     // TWO ROWS ON THE SAME ENGINE COMMIT DISAGREEING ABOUT WHAT A METRIC MEANS IS NOT A DATA
     // CONDITION TO SMOOTH OVER - the definitions are generated from the engine BINARY's own
@@ -1229,22 +1237,24 @@ if (!BASELINE_RUNS && existsSync(archivedSpecPath)) {
     }
     const rawBytes = readFileSync(snapPath);
     const sha256 = createHash("sha256").update(rawBytes).digest("hex");
-    const snap = JSON.parse(rawBytes.toString("utf8"));
-    const ups = snap.matrix?.upstreams || {};
-    const oo = ups.openai?.cells?.openai || null;
-    const perf = oo?.perf || null;
-    const mem = oo?.memory || null;
-    const frontier = Array.isArray(perf?.frontier) ? perf.frontier : [];
-    const rpsAt = (boundUs) => {
-      const hit = frontier.find((f) => f.p99_bound_us === boundUs);
-      return typeof hit?.rps === "number" ? hit.rps : null;
-    };
-    let servedPairs = 0;
-    for (const up of Object.values(ups)) {
-      for (const cell of Object.values(up?.cells || {})) {
-        if (cell && (cell.served === true || cell.ok === true)) servedPairs++;
-      }
+    const withdrawn = withdrawnRuns[sha256] ?? null;
+    // A withdrawn run contributes only the reason it was withdrawn: `snap` is then empty and every field below null.
+    const snap = withdrawn ? {} : applyRunReview(JSON.parse(rawBytes.toString("utf8")), runReviews[sha256]);
+    if (!withdrawn) {
+      const refused = isCandidateCheck(snap) ? "a candidate check, not a published result"
+        : isIncomplete(snap) ? "marked incomplete/salvaged/aborted" : !snapshotCellCoords(snap.matrix).size ? "carrying no matrix cells" : null;
+      if (refused) throw new Error(`gateways/archived.json: the final run of ${entry.key}, ${entry.snapshot_file}, is ${refused}; name a finished run`);
     }
+    const ups = snap.matrix?.upstreams || {};
+    const oo = ups.openai?.cells?.openai || {};
+    const servedPairs = Object.values(ups).flatMap((up) => Object.values(up?.cells || {})).filter((cell) => canonicalCellState(cell) === "served").length;
+    // Why a whole block is missing: the cell's own state and words, as the board shows them.
+    const state = canonicalCellState(oo);
+    const hole = state === "served" ? { reason: "not_measured", detail: oo.perf_dropped }
+      : { reason: [oo.reason, state].find((r) => METRIC_STATES.includes(r)) ?? "not_measured", detail: oo.verdict_note || oo.probe_note || oo.reason };
+    const reading = (block, k) => sealMetric(oo[block]?.[k], { absent: oo[block] ? absentEntryFor(oo.absences, block, k) : hole });
+    // The rig's own words when it cut the sweep short, which a floor's tooltip repeats.
+    const stops = Object.entries(oo.absences || {}).filter(([k]) => oo.perf && k.endsWith(".first_disqualified_conc"));
     const engineCommit = snap.rig?.engine?.commit ?? null;
     return {
       key: entry.key,
@@ -1257,26 +1267,25 @@ if (!BASELINE_RUNS && existsSync(archivedSpecPath)) {
       last_code_commit_date: entry.last_code_commit_date ?? null,
       github_archived: Boolean(entry.github_archived),
       reason: entry.reason,
-      snapshot_file: entry.snapshot_file,
-      run_id: `run-${entry.key}-${sha256}`,
-      sha256,
+      withdrawn: withdrawn && { reason: withdrawn.reason },
+      snapshot_file: withdrawn ? null : entry.snapshot_file,
+      run_id: withdrawn ? null : `run-${entry.key}-${sha256}`,
+      sha256: withdrawn ? null : sha256,
       measured_at: snap.measured_at ?? null,
       build: snap.build ?? null,
       hardware: snap.hardware ?? null,
       arch: snap.arch ?? null,
       engine_commit: engineCommit,
       engine_short: engineCommit ? engineCommit.slice(0, 7) : null,
-      served_pairs: servedPairs,
-      openai_to_openai: oo ? {
-        added_latency_p50_us: typeof perf?.added_latency_p50_us === "number" ? perf.added_latency_p50_us : null,
-        added_latency_p99_us: typeof perf?.added_latency_p99_us === "number" ? perf.added_latency_p99_us : null,
-        rps_10ms: rpsAt(10000),
-        rps_50ms: rpsAt(50000),
-        rps_100ms: rpsAt(100000),
-        rps_unbounded: rpsAt(null),
-        steady_state_rss_mib: typeof mem?.steady_state_rss_mib === "number" ? mem.steady_state_rss_mib : null,
-        idle_rss_mib: typeof mem?.idle_rss_mib === "number" ? mem.idle_rss_mib : null,
-      } : null,
+      served_pairs: withdrawn ? null : servedPairs,
+      openai_to_openai: withdrawn ? null : {
+        added_latency_p50_us: reading("perf", "added_latency_p50_us"),
+        added_latency_p99_us: reading("perf", "added_latency_p99_us"),
+        steady_state_rss_mib: reading("memory", "steady_state_rss_mib"),
+        idle_rss_mib: reading("memory", "idle_rss_mib"),
+        frontier: sealFrontier(oo.perf?.frontier, oo.absences),
+        ...(stops.length ? { absences: Object.fromEntries(stops) } : {}),
+      },
     };
   });
 }
@@ -1365,7 +1374,8 @@ if (!BASELINE_RUNS && existsSync(rankBaselinePath)) {
     };
     const rows = Object.fromEntries(base.gateways.filter((g) => g.matrix || g.snapshot_file).map((g) => [g.key, strip(g)]));
     const dates = Object.values(rows).map((g) => g.measured_at).filter(Boolean).sort();
-    data.rank_baseline = {
+    // With every run withdrawn there is no baseline to compare with.
+    if (dates.length) data.rank_baseline = {
       label: spec.label, field: spec.baseline, engine: base.benchmark_version ?? null,
       measured_range: { earliest: dates[0] ?? null, latest: dates.at(-1) ?? null },
       note: spec.note ?? null, gateways: rows,

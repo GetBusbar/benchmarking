@@ -442,20 +442,15 @@ fn skipped_reasons_publish_under_a_stable_token() {
 /// reader-facing, and a snippet cut mid-character is not printable evidence.
 #[test]
 fn an_evidence_snippet_is_bounded_and_never_cut_mid_character() {
-    // 100 two-byte characters = 200 bytes exactly; adding one more crosses the cap with a
-    // multi-byte char straddling the boundary.
-    let body: String = "\u{00e9}".repeat(150); // 300 bytes of 2-byte chars
+    // One ASCII byte, then two-byte characters: they start at odd offsets, so the 200-byte cap falls
+    // inside one of them and the cut has to step back to byte 199.
+    let body = format!("a{}", "\u{00e9}".repeat(150));
+    assert!(
+        !body.is_char_boundary(200),
+        "the fixture must straddle the cap"
+    );
     let snippet = Evidence::snippet(&body);
-    assert!(
-        snippet.len() <= 200,
-        "snippet must stay within its byte bound, got {} bytes",
-        snippet.len()
-    );
-    assert!(
-        snippet.chars().all(|c| c == '\u{00e9}'),
-        "a boundary cut corrupted a character: {snippet:?}"
-    );
-    assert!(!snippet.is_empty(), "a non-empty body yields evidence");
+    assert_eq!(snippet, format!("a{}", "\u{00e9}".repeat(99)));
 
     // A short body passes through whole, trimmed.
     assert_eq!(Evidence::snippet("  short body  "), "short body");
