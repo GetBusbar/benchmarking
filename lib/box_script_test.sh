@@ -152,7 +152,7 @@ finish(){ # otb-run-exit-status
 case "\$1" in run) exit $1 ;; cleanup) echo "cleanup after run-done=\$(cat .run-done 2>/dev/null)" >> calls; exit 1 ;; esac
 E
   chmod +x "$work/end/otb"
-  ( cd "$work/end" && bash -c 'sudoq(){ case "$1" in shutdown) echo "armed" >> calls ;; *) "$@" ;; esac; }; gw=gw BENCH_QUALIFY=0 CORES=0-3 LOADCORES=4-9
+  ( cd "$work/end" && bash -c 'sudoq(){ case "$1" in shutdown) echo "armed" >> calls ;; *) "$@" ;; esac; }; taskset(){ shift 2; "$@"; }; gw=gw BENCH_QUALIFY=0 CORES=0-3 LOADCORES=4-9
     source "$1"' _ "$work/finish.body" ) > "$work/out" 2>&1
 }
 for st in 1 137; do
