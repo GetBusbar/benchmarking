@@ -31,8 +31,12 @@ BASE="${APIP_ROOTFS_BASE:-/var/lib/otb-rootfs/$(basename "$GW_DIR")}"
 ME="$(id -u):$(id -g)"
 
 unmount_all() { # deepest first, so a nested mount never blocks its parent
-  local root="$1"
+  local root="$1" m
   [ -d "$root" ] || return 0
+  # Trees bound without make-rslave still propagate: unmounting inside them would unmount the host's own.
+  for m in "$root/proc" "$root/dev" "$root/sys"; do
+    if mountpoint -q "$m"; then sudo -n mount --make-rslave "$m"; fi
+  done
   awk -v r="$root/" 'index($2, r) == 1 { print $2 }' /proc/self/mounts | sort -r | while read -r m; do
     sudo -n umount -l "$m"
   done
@@ -58,9 +62,13 @@ unpack() { # unpack <image> <rootfs>
   printf '127.0.0.1 localhost\n::1 localhost\n' | sudo -n tee "$root/etc/hosts" >/dev/null
   sudo -n mkdir -p "$root/proc" "$root/sys" "$root/dev" "$root/bench"
   sudo -n chown "$ME" "$root/bench"
+  # rslave: on a systemd host / is shared, so without it an unmount here also unmounts the host's.
   sudo -n mount --bind /proc "$root/proc"
+  sudo -n mount --make-rslave "$root/proc"
   sudo -n mount --rbind /dev "$root/dev"
+  sudo -n mount --make-rslave "$root/dev"
   sudo -n mount --rbind /sys "$root/sys"
+  sudo -n mount --make-rslave "$root/sys"
   sudo -n mount -o remount,bind,ro "$root/sys" 2>/dev/null || true
 }
 
