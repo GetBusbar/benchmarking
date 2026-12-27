@@ -633,17 +633,17 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             }
-            let companion_specs = match cfg.manifest.companion_specs(
-                &gw_cores,
-                cfg.mock_addr.port(),
-                &gw_dir,
-            ) {
-                Ok(specs) => specs,
-                Err(e) => {
-                    eprintln!("manifest {manifest_path} companions cannot be launched: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
+            let companion_specs =
+                match cfg
+                    .manifest
+                    .companion_specs(&gw_cores, cfg.mock_addr.port(), &gw_dir)
+                {
+                    Ok(specs) => specs,
+                    Err(e) => {
+                        eprintln!("manifest {manifest_path} companions cannot be launched: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                };
             let launched = match cfg.manifest.launch_spec(
                 &gw_cores,
                 cfg.mock_addr.port(),
@@ -739,10 +739,7 @@ fn main() -> ExitCode {
                             for (decl, cspec) in
                                 cfg.manifest.companions.iter().zip(companion_specs.iter())
                             {
-                                cmd_env.push((
-                                    decl.container_env_var(),
-                                    cspec.runtime.identity(),
-                                ));
+                                cmd_env.push((decl.container_env_var(), cspec.runtime.identity()));
                             }
                             otb_engine::launch::set_commands_env(cmd_env);
                             for line in &cfg.manifest.commands {

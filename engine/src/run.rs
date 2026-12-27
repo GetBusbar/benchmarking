@@ -1037,9 +1037,7 @@ pub fn restart_to_rest_with_companions(
             if !companions.is_empty() {
                 let _ = crate::launch::stop_companions(companions);
             }
-            return Err(format!(
-                "its post-boot configuration failed: {line}: {why}"
-            ));
+            return Err(format!("its post-boot configuration failed: {line}: {why}"));
         }
     }
     Ok(())

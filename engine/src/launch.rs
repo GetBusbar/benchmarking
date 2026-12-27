@@ -1091,7 +1091,12 @@ impl CompanionRunner for RealCompanionRunner {
 
     fn is_running(&mut self, spec: &CompanionSpec) -> bool {
         Command::new("docker")
-            .args(["inspect", "-f", "{{.State.Running}}", &spec.runtime.identity()])
+            .args([
+                "inspect",
+                "-f",
+                "{{.State.Running}}",
+                &spec.runtime.identity(),
+            ])
             .stdin(Stdio::null())
             .output()
             .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "true")
@@ -1184,10 +1189,11 @@ pub fn start_companions_with<R: CompanionRunner>(
     mut sleep: impl FnMut(Duration),
 ) -> Result<Vec<CompanionSpec>, CompanionError> {
     for spec in specs {
-        spec.validate().map_err(|error| CompanionError::InvalidSpec {
-            name: spec.name.clone(),
-            error,
-        })?;
+        spec.validate()
+            .map_err(|error| CompanionError::InvalidSpec {
+                name: spec.name.clone(),
+                error,
+            })?;
     }
 
     let mut started: Vec<CompanionSpec> = Vec::with_capacity(specs.len());
@@ -2063,9 +2069,7 @@ mod tests {
         let inv = build_companion_invocation(&spec);
         assert_eq!(inv.program, "docker");
         assert!(
-            inv.args
-                .windows(2)
-                .any(|w| w == ["--cpuset-cpus", "0-3"]),
+            inv.args.windows(2).any(|w| w == ["--cpuset-cpus", "0-3"]),
             "companion must be pinned to the gateway's cores: {:?}",
             inv.args
         );
@@ -2150,7 +2154,8 @@ mod tests {
             }
         }
         fn spawn(&mut self, spec: &CompanionSpec) -> Result<(), String> {
-            self.events.push(format!("spawn:{}:{}", spec.name, spec.cores));
+            self.events
+                .push(format!("spawn:{}:{}", spec.name, spec.cores));
             if self.spawn_fail_on.as_deref() == Some(spec.name.as_str()) {
                 return Err("daemon refused".into());
             }
@@ -2187,9 +2192,7 @@ mod tests {
             "db".into(),
             vec![Ok(false), Err("starting up".into()), Ok(true)],
         );
-        runner
-            .health_script
-            .insert("cache".into(), vec![Ok(true)]);
+        runner.health_script.insert("cache".into(), vec![Ok(true)]);
         let specs = vec![
             companion("db", "gw-db-bench", Some(5432), "0-3"),
             companion("cache", "gw-cache-bench", Some(6379), "0-3"),
@@ -2286,7 +2289,13 @@ mod tests {
         );
         assert_eq!(
             runner.events,
-            vec!["spawn:db:0-3", "health:db", "spawn:cache:0-3", "stop:cache", "stop:db"]
+            vec![
+                "spawn:db:0-3",
+                "health:db",
+                "spawn:cache:0-3",
+                "stop:cache",
+                "stop:db"
+            ]
         );
     }
 

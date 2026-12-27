@@ -750,63 +750,63 @@ impl Metric for Memory {
                 // carrying on ran the load window, the sampler and the high-water mark against the
                 // PRE-restart pid - a process that no longer exists, or a recycled pid that is not
                 // the gateway at all - and published those readings as this gateway's memory.
-                Ok(()) => match crate::rss::root_pids(&ctx.cfg.runtime, &ctx.cfg.companion_runtimes)
-                {
-                    Measurement::Absent { reason, detail } => {
-                        let detail = format!(
-                            "the gateway restarted but its process tree could not be found \
+                Ok(()) => {
+                    match crate::rss::root_pids(&ctx.cfg.runtime, &ctx.cfg.companion_runtimes) {
+                        Measurement::Absent { reason, detail } => {
+                            let detail = format!(
+                                "the gateway restarted but its process tree could not be found \
                              afterwards, so the memory window did not run: {}",
-                            detail
-                                .as_deref()
-                                .unwrap_or("no process matched its declared identity")
-                        );
-                        let f: Filled = self
-                            .fields()
-                            .iter()
-                            .map(|x| {
-                                (
-                                    *x,
-                                    Measurement::absent_because(reason.clone(), detail.clone()),
-                                )
-                            })
-                            .collect();
-                        return f.into();
-                    }
-                    Measurement::Measured(fresh) => {
-                        pids = fresh;
-                        // WATCH IT DO NOTHING, FOR AS LONG AS THE RECOVERY WINDOW WATCHES IT REST.
-                        //
-                        // This was one instantaneous read. A process still settling read low, which
-                        // overstated every growth figure derived from idle, and a gateway that leaks
-                        // with no load at all was invisible because one sample has nothing to
-                        // compare against. The window is sampled at the same interval as the load
-                        // window, so `idle_series` is the same shape of evidence as `rss_series`.
-                        let idle_start = std::time::Instant::now();
-                        while idle_start.elapsed().as_secs() < MEMORY_IDLE_S {
-                            if let Some(v) = crate::rss::rss_trees_mib(&pids).copied() {
-                                idle_series.push(crate::stats::Sample {
-                                    t_s: idle_start.elapsed().as_secs_f64(),
-                                    mib: v,
-                                });
+                                detail
+                                    .as_deref()
+                                    .unwrap_or("no process matched its declared identity")
+                            );
+                            let f: Filled = self
+                                .fields()
+                                .iter()
+                                .map(|x| {
+                                    (
+                                        *x,
+                                        Measurement::absent_because(reason.clone(), detail.clone()),
+                                    )
+                                })
+                                .collect();
+                            return f.into();
+                        }
+                        Measurement::Measured(fresh) => {
+                            pids = fresh;
+                            // WATCH IT DO NOTHING, FOR AS LONG AS THE RECOVERY WINDOW WATCHES IT REST.
+                            //
+                            // This was one instantaneous read. A process still settling read low, which
+                            // overstated every growth figure derived from idle, and a gateway that leaks
+                            // with no load at all was invisible because one sample has nothing to
+                            // compare against. The window is sampled at the same interval as the load
+                            // window, so `idle_series` is the same shape of evidence as `rss_series`.
+                            let idle_start = std::time::Instant::now();
+                            while idle_start.elapsed().as_secs() < MEMORY_IDLE_S {
+                                if let Some(v) = crate::rss::rss_trees_mib(&pids).copied() {
+                                    idle_series.push(crate::stats::Sample {
+                                        t_s: idle_start.elapsed().as_secs_f64(),
+                                        mib: v,
+                                    });
+                                }
+                                std::thread::sleep(MEMORY_SAMPLE_INTERVAL);
                             }
-                            std::thread::sleep(MEMORY_SAMPLE_INTERVAL);
-                        }
-                        // The MEDIAN of the window, not its first or last reading: the same
-                        // discipline `steady_state` uses, so one allocator spike cannot set the
-                        // baseline every other memory figure is measured against.
-                        let vals: Vec<f64> = idle_series.iter().map(|s| s.mib).collect();
-                        if vals.is_empty() {
-                            Measurement::absent_because(
-                                Absent::NotMeasured,
-                                format!(
-                                    "the {MEMORY_IDLE_S}s idle window produced no readable sample of the process tree"
-                                ),
-                            )
-                        } else {
-                            crate::stats::median(&vals)
+                            // The MEDIAN of the window, not its first or last reading: the same
+                            // discipline `steady_state` uses, so one allocator spike cannot set the
+                            // baseline every other memory figure is measured against.
+                            let vals: Vec<f64> = idle_series.iter().map(|s| s.mib).collect();
+                            if vals.is_empty() {
+                                let msg = format!(
+                                    "the {MEMORY_IDLE_S}s idle window produced no readable sample \
+                                     of the process tree"
+                                );
+                                Measurement::absent_because(Absent::NotMeasured, msg)
+                            } else {
+                                crate::stats::median(&vals)
+                            }
                         }
                     }
-                },
+                }
             },
         };
 
