@@ -14,8 +14,9 @@
 // CEILING metrics (peak throughput, cpu-bound frames/sec) rise and then PLATEAU: past saturation
 // more concurrency buys queueing rather than throughput (Little's Law), so the curve wobbles around
 // a level instead of falling away from a summit. `climb_rungs` measures every rung the same
-// way - the same windows, the same median, the same spread - and stops when two consecutive rungs
-// stop buying more than that rung's own measured wobble.
+// way - the same number of windows - and ends at the first rung with no clean window, at `max_conc`,
+// or where the rig could not run a window. It decides nothing about the curve: `frontier.rs` reads
+// the answers off the rungs.
 //
 // It replaced a unimodal peak search that demanded a turnover a healthy gateway never produces, and
 // then a cleverer version of itself: one with a single-window fast path, a separate calibration
@@ -93,6 +94,10 @@ impl Sample {
 /// measured gate failure.
 pub trait Probe {
     fn probe(&mut self, concurrency: u32) -> Option<Sample>;
+
+    /// Called before each repeat of a failed search floor, so a probe can wait out a short outage.
+    /// Nothing by default: the search itself never sleeps.
+    fn before_floor_repeat(&mut self) {}
 }
 
 /// One probed point, kept for the published sweep trace regardless of which way the search went.
@@ -140,11 +145,10 @@ impl<'p, P: Probe> Search<'p, P> {
 
     /// A DELIBERATE re-probe of a concurrency, bypassing the memo.
     ///
-    /// Used only to calibrate this rig's own measurement noise, where the whole point is that
-    /// identical conditions do NOT produce identical numbers - something the cache hides by
-    /// construction, since it would hand back the first window's answer and report a spread of zero.
-    /// Each repeat is recorded as its own point, so the published sweep carries the evidence the
-    /// noise floor was derived from rather than asking a reader to take it on trust.
+    /// For taking a rung's full set of windows, where the whole point is that identical conditions do
+    /// NOT produce identical numbers - something the cache hides by construction, since it would hand
+    /// back the first window's answer. Each repeat is recorded as its own point, so the published
+    /// sweep carries the evidence rather than asking a reader to take it on trust.
     fn sample_repeat(&mut self, c: u32) -> Option<Sample> {
         let sample = self.probe.probe(c)?;
         self.points.push(ProbedPoint {
@@ -204,7 +208,8 @@ impl Ladder {
 // ─────────────────────────────────────────── bisect_ceiling ───────────────────────────────────────
 
 /// The result of a gate-ceiling bisection: `Measured(n)` iff `n` passes and `n+1` was measured and
-/// failed (or `n == 0`, the measured "nothing sustains this gate" answer).
+/// failed (or `n == 0`, the "nothing sustains this gate" answer, which takes a majority of a full
+/// `WINDOWS_PER_RUNG` set at c=1).
 ///
 /// `Absent(SearchExhausted)` covers TWO OPPOSITE ENDINGS, and the "iff" that stood here claimed one:
 ///   * the top of the range still passed - the true ceiling is at least `max_conc`, a LOWER bound
@@ -253,7 +258,26 @@ pub fn bisect_ceiling<P: Probe>(probe: &mut P, min_conc: u32, max_conc: u32) -> 
             }
         }
     };
+    // ONE FAILED WINDOW IS NOT A FAILING FLOOR. What follows from it is published as a verdict, so the
+    // floor gets the full set of windows every other published rung rests on, and a majority decides.
+    let mut held = usize::from(lo_sample.passed);
     if !lo_sample.passed {
+        for taken in 1..WINDOWS_PER_RUNG {
+            s.probe.before_floor_repeat();
+            // A window the rig could not run is not a vote: too few windows prove nothing either way.
+            let Some(repeat) = s.sample_repeat(min_conc) else {
+                let detail = format!(
+                    "the search floor c={min_conc} failed its first window and the probe was interrupted after {taken} of {WINDOWS_PER_RUNG}, too few to decide whether it holds"
+                );
+                return BisectResult {
+                    ceiling: Measurement::absent_because(Absent::NotMeasured, detail),
+                    points: s.points,
+                };
+            };
+            held += usize::from(repeat.passed);
+        }
+    }
+    if !lo_sample.passed && held * 2 <= WINDOWS_PER_RUNG {
         // A FAILING FLOOR ONLY PROVES THE CEILING IS BELOW THE FLOOR.
         //
         // When the floor is 1 there is nowhere left to look, so nothing sustains the gate and 0 is a
@@ -350,7 +374,7 @@ pub fn bisect_ceiling<P: Probe>(probe: &mut P, min_conc: u32, max_conc: u32) -> 
     }
 }
 
-// ────────────────────────────────────────────── peak_max ──────────────────────────────────────────
+// ──────────────────────────────────────────── climb_rungs ─────────────────────────────────────────
 
 /// Windows taken at every rung. Three is the smallest sample with a middle value, and the median of
 /// three is what makes a rung's number resistant to one unlucky window.
@@ -376,8 +400,8 @@ pub fn nearest_rank_median(sorted: &[f64]) -> Option<f64> {
 /// wants off them - see `frontier.rs`, which reads the throughput answer at six different tail-latency
 /// bounds from one call to this.
 ///
-/// THIS REPLACED the old `saturation_plateau` (since deleted; these are the only references left to
-/// it, and they are historical). The difference is the whole point: that function climbed AND
+/// THIS REPLACED the old `saturation_plateau` (since deleted). The difference is the whole point: that
+/// function climbed AND
 /// decided: it judged each rung against its own measured wobble floored at `WOBBLE_FLOOR = 0.02`,
 /// counted `FLAT_RUNGS_TO_STOP = 3` consecutive non-improvers, required `MIN_SATURATION_CONC = 16`
 /// before believing saturation, and then picked a winner with `published_winner`. Four chosen numbers,
@@ -411,8 +435,9 @@ pub fn climb_rungs<P: Probe>(probe: &mut P, min_conc: u32, max_conc: u32) -> Vec
 /// What a climb produced, and whether the RIG stopped it.
 ///
 /// `interrupted_at` is the concurrency whose window the probe could not run (`None` from
-/// `Probe::probe`). The rungs below it are real observations and are kept; the climb simply could not
-/// look further, so a reader of the frontier must treat what it found as a floor. A gateway that
+/// `Probe::probe`). The windows already taken are real observations and are kept, including any at
+/// `interrupted_at` itself, so the last rung may hold fewer than `WINDOWS_PER_RUNG`. The climb simply
+/// could not look further, so a reader of the frontier must treat what it found as a floor. A gateway that
 /// answered nothing inside a window is NOT this: the probe reports that as a failed `Sample`, and the
 /// climb ends there normally.
 #[derive(Debug, Clone, PartialEq)]
@@ -421,7 +446,8 @@ pub struct ClimbResult {
     pub interrupted_at: Option<u32>,
 }
 
-/// `climb_rungs`, also reporting the rung at which the rig interrupted the climb, if it did.
+/// `climb_rungs`, also reporting the rung at which the rig interrupted the climb, if it did. That rung
+/// may be partial: see `ClimbResult`.
 pub fn climb_rungs_report<P: Probe>(probe: &mut P, min_conc: u32, max_conc: u32) -> ClimbResult {
     // Normalised the same way every other search here normalises, so a reversed range is a caller's
     // typo rather than a silently empty climb.
@@ -602,22 +628,137 @@ mod tests {
         }
     }
 
-    // Two different gateways, same harness floor. If an interrupted search published a rung, both
-    // would report the identical number despite behaving completely differently.
+    // Interrupted INSIDE the bracket, after the climb already found a failure: a pass and a failure are
+    // both in hand here, so this is the one interruption that has a rung it could wrongly publish.
     #[test]
-    fn two_unlike_gateways_do_not_collapse_to_the_same_interrupted_answer() {
-        let mut slow = Interrupter {
-            fires_after: 1,
+    fn a_bisect_interrupted_inside_its_bracket_publishes_the_bracket_and_no_number() {
+        // The gate holds to c=50, so the climb is 1..32 passing and 64 failing: seven windows, and the
+        // eighth (c=48) is the first bisection probe.
+        let mut probe = Interrupter {
+            fires_after: 7,
             calls: 0,
         };
-        let mut fast = Interrupter {
-            fires_after: 1,
-            calls: 0,
+        let r = bisect_ceiling(&mut probe, 1, 4096);
+        assert_eq!(
+            probe.calls, 8,
+            "the interruption is the first bisection probe"
+        );
+        assert_eq!(r.ceiling.copied(), None);
+        assert_eq!(r.ceiling.reason(), Some(&Absent::NotMeasured));
+        let detail = r.ceiling.detail().unwrap_or_default();
+        assert!(
+            detail.contains("pass=32") && detail.contains("fail=64"),
+            "the bracket belongs in the evidence: {detail}"
+        );
+        assert_eq!(r.points.len(), 7, "every window taken still travels");
+    }
+
+    /// Answers the first windows from a script (`None` is a window the rig could not run), then holds
+    /// up to `ceiling`.
+    struct ScriptedFloor {
+        script: Vec<Option<bool>>,
+        ceiling: u32,
+    }
+    impl Probe for ScriptedFloor {
+        fn probe(&mut self, c: u32) -> Option<Sample> {
+            let passed = if self.script.is_empty() {
+                c <= self.ceiling
+            } else {
+                self.script.remove(0)?
+            };
+            Some(Sample::new(c as f64, passed))
+        }
+    }
+
+    fn floor_search(min_conc: u32, script: &[Option<bool>]) -> BisectResult {
+        let mut probe = ScriptedFloor {
+            script: script.to_vec(),
+            ceiling: 20,
         };
-        let a = bisect_ceiling(&mut slow, 8, 4096);
-        let b = bisect_ceiling(&mut fast, 8, 4096);
-        assert_eq!(a.ceiling.copied(), None);
-        assert_eq!(b.ceiling.copied(), None);
+        bisect_ceiling(&mut probe, min_conc, 64)
+    }
+
+    // A ZERO IS A VERDICT, so it takes the full set of windows every other published rung takes.
+    #[test]
+    fn a_failing_floor_is_published_only_from_a_majority_of_its_windows() {
+        const F: Option<bool> = Some(false);
+        const P: Option<bool> = Some(true);
+
+        // One unlucky window: the floor holds its other two, and the real ceiling is still found.
+        assert_eq!(
+            floor_search(1, &[F, P, P]).ceiling,
+            Measurement::Measured(20)
+        );
+        assert_eq!(
+            floor_search(8, &[F, P, P]).ceiling,
+            Measurement::Measured(20)
+        );
+
+        // A majority failed: the zero stands, with all three windows in the trace behind it.
+        for script in [[F, F, F], [F, P, F], [F, F, P]] {
+            let r = floor_search(1, &script);
+            assert_eq!(r.ceiling, Measurement::Measured(0), "{script:?}");
+            assert_eq!(r.points.len(), WINDOWS_PER_RUNG, "{script:?}");
+        }
+        assert_eq!(
+            floor_search(8, &[F, F, F]).ceiling.reason(),
+            Some(&Absent::SearchExhausted)
+        );
+    }
+
+    // Windows driven back to back can all land inside one short outage, so the probe hears before each
+    // repeat of a failed floor - and at no other time.
+    #[test]
+    fn a_probe_is_told_before_each_repeat_of_a_failed_floor_only() {
+        struct Logged {
+            holds: bool,
+            log: Vec<&'static str>,
+        }
+        impl Probe for Logged {
+            fn probe(&mut self, _c: u32) -> Option<Sample> {
+                self.log.push("window");
+                Some(Sample::new(0.0, self.holds))
+            }
+            fn before_floor_repeat(&mut self) {
+                self.log.push("wait");
+            }
+        }
+        let mut down = Logged {
+            holds: false,
+            log: Vec::new(),
+        };
+        bisect_ceiling(&mut down, 1, 4);
+        assert_eq!(down.log, ["window", "wait", "window", "wait", "window"]);
+
+        let mut up = Logged {
+            holds: true,
+            log: Vec::new(),
+        };
+        bisect_ceiling(&mut up, 1, 4);
+        assert_eq!(up.log, ["window"; 3], "c=1, 2 and 4, with no wait");
+    }
+
+    // A window the rig could not run is not a vote against the gateway.
+    #[test]
+    fn a_floor_whose_repeats_could_not_run_is_unmeasured_never_zero() {
+        for script in [
+            vec![Some(false), None],
+            vec![Some(false), Some(false), None],
+            vec![Some(false), Some(true), None],
+        ] {
+            let r = floor_search(1, &script);
+            assert_eq!(r.ceiling.copied(), None, "{script:?}");
+            assert_eq!(r.ceiling.reason(), Some(&Absent::NotMeasured), "{script:?}");
+            assert!(
+                r.ceiling.detail().unwrap_or_default().contains("c=1"),
+                "{script:?}"
+            );
+            assert_eq!(
+                r.points.len(),
+                script.len() - 1,
+                "the windows that did run still travel: {script:?}"
+            );
+        }
     }
 
     // Interrupted BEFORE anything passed: genuinely unmeasured, so absent.

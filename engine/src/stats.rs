@@ -842,14 +842,15 @@ mod tests {
     }
 
     // A single wild endpoint must not set the reported rate; that is why this is a fit and not
-    // last-minus-first. Flat series with one +50 MiB spike appended at the end.
+    // last-minus-first. Flat series with one +50 MiB spike appended at the end: the fit gives 9.7
+    // MiB/min, last-minus-first gives 51.7.
     #[test]
     fn one_wild_endpoint_does_not_dominate_the_fitted_rate() {
         let mut s = mkseries(100.0, 0.0, 29);
         s.push(Sample::new(58.0, 150.0));
         let v = growth_rate(&s).copied();
         assert!(
-            matches!(v, Some(x) if x < 60.0),
+            matches!(v, Some(x) if x < 15.0),
             "endpoint dominated the fit: {v:?}"
         );
     }
@@ -891,6 +892,23 @@ mod tests {
         }
     }
 
+    // ONLY THE TRAILING WINDOW IS JUDGED. A gateway that fills its pools for five minutes and then sits
+    // flat for the whole settle window has settled; judging the ramp too would call it a leak.
+    #[test]
+    fn a_long_ramp_followed_by_a_flat_window_is_steady() {
+        let mut s = linear_series(100.0, 60.0, 2.0, 150);
+        let (end_t, top) = s.last().map(|x| (x.t_s, x.mib)).expect("a ramp");
+        s.extend((1..=31).map(|i| Sample::new(end_t + 2.0 * f64::from(i), top)));
+        assert!(
+            plateau_check(&s, 60.0, 1.0, 2.0).is_steady(),
+            "the last 60s are flat"
+        );
+        assert!(
+            !plateau_check(&s, WHOLE, 1.0, 2.0).is_steady(),
+            "and the same series judged whole is not, or this proves nothing"
+        );
+    }
+
     // The fitted rate refuses the same input rather than publishing a non-finite number.
     #[test]
     fn growth_rate_over_a_non_finite_sample_is_a_harness_error_not_nan() {
@@ -913,7 +931,7 @@ mod tests {
     #[test]
     fn a_declining_window_fails_the_trend_test_at_the_same_magnitude_as_a_climbing_one() {
         // Gentle on purpose: the mean must stay well clear of zero, or the window trips the earlier
-        // `mean &lt;= 0.0` short-circuit and returns NotSteady for an unrelated reason, masking whether
+        // `mean <= 0.0` short-circuit and returns NotSteady for an unrelated reason, masking whether
         // the trend comparison itself is symmetric. A ~1.5% decline on a 100 MiB base, against a 1%
         // trend gate and a wide range gate (so only the trend test is in play).
         let declining = linear_series(100.0, -18.0, 6.0, 12); // ~100.0 -> ~98.1 MiB over the window

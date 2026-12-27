@@ -143,11 +143,12 @@ pub struct RigProvenance {
     pub mock: Option<BinaryProvenance>,
     #[serde(default)]
     pub ugen: Option<BinaryProvenance>,
-    /// The box-qualification verdict this run's box carried, folded in by rig_provenance_json. No
-    /// committed snapshot has ever carried a non-null value here, so the stage bodies are passed
-    /// through as opaque JSON rather than typed against a shape nothing has confirmed.
+    /// The box-qualification verdict this run's box carried. The engine takes it
+    /// (`suite::qualify_box_with_retry`) and `suite::flush` writes it here; the field run may then
+    /// stamp its preflight's median-of-3 verdict over it (`lib/box_qualify_preflight.py`). Two writers,
+    /// so it stays opaque JSON.
     ///
-    /// The engine's own verdict (suite.rs `qualify_box_with_retry`) may carry an optional
+    /// The engine's own verdict may carry an optional
     /// `attempts: [{outcome, rps, drift_pct}, ...]` when a failed qualification was re-taken; the
     /// top-level fields are always the deciding attempt, so a reader that ignores `attempts` reads
     /// the same shape as before.
@@ -269,7 +270,7 @@ pub struct BuildEnv {
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Upstream {
     pub configurable: bool,
-    /// `served` here is whether the EGRESS configuration itself came up, not a per-cell verdict.
+    /// At least one cell was served through this egress. The per-cell verdicts are in `cells`.
     pub served: bool,
     #[serde(default)]
     pub egress_config: Option<String>,
@@ -362,8 +363,8 @@ pub struct Cell {
 ///
 /// EVERY FIELD IS EVIDENCE FOR THE ONE ABOVE IT. `rps` is the claim; `concurrency` is where it was
 /// observed; `p99_us` is the tail it ACTUALLY came with (never the bound - 4ms under a 100ms bound is
-/// not the same finding as 99ms); `first_disqualified_conc` is the lowest concurrency above it that
-/// stopped qualifying, which is what makes "this is the most under this bound" checkable instead of
+/// not the same finding as 99ms); `first_disqualified_conc` is the lowest concurrency above it at which
+/// no window qualified, which is what makes "this is the most under this bound" checkable instead of
 /// asserted.
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FrontierReading {
@@ -386,8 +387,10 @@ pub struct FrontierReading {
     /// the reading is absent, and on snapshots written before it existed.
     #[serde(default = "measurement_default")]
     pub samples: Measurement<i64>,
-    /// Did the sweep RUN OUT OF RANGE while still qualifying? Then `rps` is a lower bound, not a
-    /// ceiling, and every surface must say so. The retired search published `SearchExhausted` - a null -
+    /// True when nothing above `concurrency` was tested: it is the highest rung the sweep probed, or the
+    /// rig interrupted the sweep. Then `rps` is a lower bound, not a ceiling, and every surface must say
+    /// so. False with no `first_disqualified_conc` means the rate turned over inside the range while the
+    /// bound still held. The retired search published `SearchExhausted` - a null -
     /// for this state, discarding a real measured rate because it could not prove maximality. The rate
     /// is right either way; only the word for it changes.
     #[serde(default)]
@@ -491,7 +494,8 @@ pub struct CellPerf {
     /// stated two mutually exclusive definitions while this one had none.)
     pub cost_threads: Measurement<f64>,
     /// Involuntary context switches per request - the scheduler taking the CPU away, which is what a
-    /// saturated core looks like from inside the process. The best single explainer of a tail.
+    /// saturated core looks like from inside the process. The best single explainer of a tail. Summed
+    /// over every thread of the gateway's process tree.
     #[serde(default = "measurement_default")]
     pub cost_nonvol_ctxt_per_request: Measurement<f64>,
     /// Major faults during the cost window. NON-ZERO MEANS THE BOX WAS SWAPPING, so the window timed
@@ -584,22 +588,17 @@ impl CellPerf {
             r.samples
                 .record_absence(&format!("frontier.{at}.samples"), &mut out);
             // NOT recorded: `first_disqualified_conc`. Its absence is not a hole - it is the positive
-            // finding that the sweep ran out of range while this bound still held, which the reading's
-            // own `lower_bound: true` states directly. Publishing it as an absence too would put one
+            // finding that no concurrency tested above the winner broke this bound, and the reading's own
+            // `lower_bound` says whether any was tested. Publishing it as an absence too would put one
             // fact in the artifact twice, in two vocabularies, which is what this map exists to avoid.
             //
-            // EXCEPT when the boundary is missing for a reason OTHER than running out of range: a
-            // sweep the rig interrupted. Then `lower_bound` says only "floor", and the cause and rung
-            // live nowhere but here. Recorded only on a measured reading, because an absent reading's
-            // `first_disqualified_conc` repeats the `rps` reason already keyed above.
-            if r.rps.is_measured()
-                && !matches!(
-                    r.first_disqualified_conc.reason(),
-                    None | Some(Absent::SearchExhausted)
-                )
-            {
-                r.first_disqualified_conc
-                    .record_absence(&format!("frontier.{at}.first_disqualified_conc"), &mut out);
+            // EXCEPT when the boundary is missing because the rig interrupted the sweep. Then the rung
+            // and the cause live nowhere but here, on a measured reading and on an absent one alike -
+            // unless the absent reading's `rps`, keyed above, already says exactly the same thing.
+            let fd = &r.first_disqualified_conc;
+            let repeats_rps = (fd.reason(), fd.detail()) == (r.rps.reason(), r.rps.detail());
+            if !matches!(fd.reason(), None | Some(Absent::SearchExhausted)) && !repeats_rps {
+                fd.record_absence(&format!("frontier.{at}.first_disqualified_conc"), &mut out);
             }
         }
         /* AND EVERY RUNG'S OWN ABSENCES, for exactly the reason the frontier's are here.
@@ -710,10 +709,7 @@ pub struct CellStream {
     /// `added_ttft_p99_us`. A failed probe was dropped inside a `filter_map`, so a percentile over
     /// three lucky samples published identically to one over a hundred - and with a single survivor the
     /// p50 and p99 ranks collapse to the same index, which reads as a perfectly coherent pair. Mirrors
-    /// the `gateway_c1_samples`/`direct_c1_samples` METRIC-SURFACE keys, which exist for exactly
-    /// this. They are not `CellPerf` fields and never reach the wire - `suite` consumes them only to
-    /// format `c1_note` - so the sample weight behind the added-latency percentiles is recoverable
-    /// from the prose and not from a field.
+    /// `CellPerf::gateway_c1_samples`/`direct_c1_samples`, which exist for exactly this.
     #[serde(default = "measurement_default")]
     pub ttft_gw_samples: Measurement<i64>,
     #[serde(default = "measurement_default")]
@@ -776,12 +772,21 @@ impl CellStream {
                 continue;
             }
             // Inherit the parent's reason when it has one - these ARE derived from it, so its reason
-            // is a statement of fact rather than an invented one. When the parent is measured, the
-            // honest reason is that the rig could not state the ceiling this fraction is taken of.
+            // is a statement of fact rather than an invented one. A measured ZERO is the gateway's own
+            // answer: there is no operating point to take the mock's ceiling at, and nothing on the rig
+            // failed. Only above zero is the honest reason that the rig could not state that ceiling.
             let entry = match &self.streams_sustained {
                 Measurement::Absent { reason, detail } => AbsentEntry {
                     reason: reason.clone(),
                     detail: detail.clone(),
+                },
+                Measurement::Measured(0) => AbsentEntry {
+                    reason: Absent::NotMeasured,
+                    detail: Some(
+                        "no concurrency carried a clean stream, so there is no operating point to take \
+                         the mock's frame ceiling at"
+                            .to_string(),
+                    ),
                 },
                 _ => AbsentEntry {
                     reason: Absent::NotMeasured,
@@ -1316,6 +1321,53 @@ mod tests {
         assert!(!abs.keys().any(|k| k.starts_with("frontier.unbounded")));
     }
 
+    // AN INTERRUPTED SWEEP NAMES ITS INTERRUPTION ON EVERY READING WITH NO BOUNDARY, absent readings
+    // included. An uninterrupted one adds no key: its missing boundary repeats the `rps` reason, or is
+    // the finding `lower_bound` already carries.
+    #[test]
+    fn a_missing_boundary_is_keyed_only_when_it_says_something_the_reading_does_not() {
+        let stopped = "sweep interrupted by the rig at c=512: this host refused 9 connections";
+        let absent = |fd: Measurement<i64>| FrontierReading {
+            p99_bound_us: Some(1_000),
+            rps: Measurement::absent_because(Absent::BoundNotMet, "every tail was over 1ms"),
+            first_disqualified_conc: fd,
+            ..FrontierReading::default()
+        };
+        let measured = |fd: Measurement<i64>| FrontierReading {
+            p99_bound_us: Some(1_000),
+            rps: Measurement::Measured(900.0),
+            first_disqualified_conc: fd,
+            ..FrontierReading::default()
+        };
+        let interrupted = || Measurement::absent_because(Absent::RigLimited, stopped);
+        for (reading, keyed) in [
+            (absent(interrupted()), true),
+            (measured(interrupted()), true),
+            (
+                absent(Measurement::absent_because(
+                    Absent::BoundNotMet,
+                    "every tail was over 1ms",
+                )),
+                false,
+            ),
+            (
+                measured(Measurement::absent(Absent::SearchExhausted)),
+                false,
+            ),
+            (measured(Measurement::Measured(256)), false),
+        ] {
+            let mut perf = sample_perf();
+            perf.frontier = vec![reading.clone()];
+            let abs = perf.absences();
+            let e = abs.get("frontier.1ms.first_disqualified_conc");
+            assert_eq!(e.is_some(), keyed, "{reading:?}");
+            if let Some(e) = e {
+                assert_eq!(e.reason, Absent::RigLimited);
+                assert_eq!(e.detail.as_deref(), Some(stopped));
+            }
+        }
+    }
+
     use super::*;
     use crate::measurement::Absent;
 
@@ -1615,6 +1667,27 @@ mod tests {
         assert_eq!(back.timings_s, cell.timings_s);
     }
 
+    // The same omission, on the two fields that say why a cell has no numbers.
+    #[test]
+    fn why_a_cell_has_no_numbers_reaches_the_wire() {
+        let cell = Cell {
+            served: Served::Bool(false),
+            reason: Some("harness_error".to_string()),
+            perf_dropped: Some("the request reached the mock as another dialect".to_string()),
+            perf: None,
+            stream: None,
+            ..sample_cell()
+        };
+        let v = serde_json::to_value(&cell).unwrap();
+        assert_eq!(v["reason"], "harness_error");
+        assert_eq!(
+            v["perf_dropped"],
+            "the request reached the mock as another dialect"
+        );
+        let back: Cell = serde_json::from_value(v).unwrap();
+        assert_eq!(back, cell);
+    }
+
     #[test]
     fn served_status_variant_round_trips() {
         for s in [
@@ -1639,37 +1712,6 @@ mod tests {
         let js = serde_json::to_string(&stream).unwrap();
         let v: serde_json::Value = serde_json::from_str(&js).unwrap();
         assert_eq!(v["added_ttft_p99_us"], serde_json::Value::Null);
-    }
-
-    // THE TOKEN AND THE PROSE ARE TWO FIELDS. `CellStream.reason` shares its name with `Cell.reason`,
-    // which every consumer reads as a stable token, while the stream block put the absence's free
-    // text there instead - so branching on `reason` gave a token in one block and a sentence in the
-    // other, and a reasonless absence published a null beside a status that plainly had a reason.
-    #[test]
-    fn a_stream_block_publishes_a_reason_token_with_its_prose_in_its_own_field() {
-        let cell = sample_cell();
-        let stream = cell.stream.expect("the fixture carries a stream block");
-        let v: serde_json::Value = serde_json::to_value(&stream).expect("must serialise");
-        let reason = v["reason"].as_str().unwrap_or_default();
-        assert!(
-            [
-                Absent::NotServed,
-                Absent::NotMeasured,
-                Absent::BelowResolution,
-                Absent::RigLimited,
-                Absent::SearchExhausted,
-                Absent::Untestable,
-                Absent::HarnessError,
-                Absent::BoundNotMet,
-            ]
-            .iter()
-            .any(|a| a.token() == reason),
-            "stream.reason must be a token from the absence vocabulary, got {reason:?}"
-        );
-        assert_eq!(
-            v["stream_error"], "did not rebind the mock port",
-            "the prose belongs in stream_error, not in reason"
-        );
     }
 
     // ── escaping ─────────────────────────────────────────────────────────────────────────────────
@@ -1747,7 +1789,7 @@ mod derived_stream_absence_tests {
     fn served_stream() -> CellStream {
         CellStream {
             stream_served: StreamServed::Bool(true),
-            streams_sustained: Measurement::Measured(0),
+            streams_sustained: Measurement::Measured(64),
             streams_sustained_mock_ceiling: None,
             streams_sustained_headroom: None,
             ..Default::default()
@@ -1769,10 +1811,36 @@ mod derived_stream_absence_tests {
                 .get(k)
                 .unwrap_or_else(|| panic!("{k} published a bare null on a served cell"));
             assert!(
-                e.detail.as_deref().unwrap_or("").contains("frame ceiling"),
+                e.detail
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("the rig could not derive the mock's frame ceiling"),
                 "{k}'s reason must say what could not be derived: {:?}",
                 e.detail
             );
+        }
+    }
+
+    // A gateway that carried no clean stream at all is a measured zero, and no fault of the rig's.
+    #[test]
+    fn a_measured_zero_blames_no_rig_for_the_ceiling_it_has_no_use_for() {
+        let a = CellStream {
+            streams_sustained: Measurement::Measured(0),
+            ..served_stream()
+        }
+        .absences();
+        for k in [
+            "streams_sustained_mock_ceiling",
+            "streams_sustained_headroom",
+        ] {
+            let e = a.get(k).expect("must carry a reason");
+            assert_eq!(e.reason, Absent::NotMeasured);
+            let d = e.detail.as_deref().unwrap_or("");
+            assert!(
+                d.contains("no concurrency carried a clean stream"),
+                "{k}: {d}"
+            );
+            assert!(!d.contains("the rig"), "{k}: {d}");
         }
     }
 

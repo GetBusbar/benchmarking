@@ -77,10 +77,10 @@ pub const P99_BOUNDS_US: [u64; 5] = [1_000, 5_000, 10_000, 50_000, 100_000];
 
 /// One rung of the sweep, as the frontier needs to see it.
 ///
-/// Its own type rather than borrowing `search::ProbedPoint` or `run::SustainedPoint`: those carry a
-/// `passed` flag that is one search's verdict under one gate, and the whole point here is that the
-/// verdict is not baked into the rung. A rung is an observation; which bounds it qualifies for is
-/// computed, repeatedly, from the observation.
+/// Its own type rather than borrowing `search::ProbedPoint`: that carries a `passed` flag that is one
+/// search's verdict under one gate, and the whole point here is that the verdict is not baked into the
+/// rung. A rung is an observation; which bounds it qualifies for is computed, repeatedly, from the
+/// observation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rung {
     pub concurrency: u32,
@@ -254,18 +254,27 @@ pub fn frontier(rungs: &[Rung]) -> Vec<Reading> {
 
 /// Why a bound yielded no reading, for the artifact's absence entry.
 ///
-/// The two cases are genuinely different and the old code published one token for both. Nothing
+/// A sweep that took no window at all has nothing to say about the gateway, and says that. The other
+/// two cases are genuinely different and the old code published one token for both. Nothing
 /// served cleanly ANYWHERE is the gateway's own answer about this cell; nothing served cleanly under
 /// THIS BOUND while a looser bound did is a statement about the bound, and a reader comparing columns
 /// needs to know which they are looking at.
 pub fn absence_for(rungs: &[Rung], bound: Option<u64>) -> Measurement<i64> {
+    if rungs.is_empty() {
+        return Measurement::absent_because(
+            Absent::NotMeasured,
+            "no window was measured in this sweep",
+        );
+    }
     let any_clean = rungs.iter().any(|r| r.served_cleanly());
     if !any_clean {
+        // `rungs` holds one entry per WINDOW, and several windows share each concurrency.
+        let probed: std::collections::BTreeSet<u32> = rungs.iter().map(|r| r.concurrency).collect();
         return Measurement::absent_because(
             Absent::NotMeasured,
             format!(
                 "no concurrency in this sweep served every request it accepted, across {} rung(s) probed",
-                rungs.len()
+                probed.len()
             ),
         );
     }
@@ -597,6 +606,31 @@ mod tests {
         let b = absence_for(&slow, Some(1_000));
         assert_eq!(b.reason(), Some(&Absent::BoundNotMet));
         assert!(b.detail().unwrap().contains("1ms"), "{:?}", b.detail());
+    }
+
+    // A sweep the rig stopped before its first window observed nothing, so it may not say the gateway
+    // failed every request - at any bound, the unbounded reading included.
+    #[test]
+    fn a_sweep_with_no_window_says_nothing_was_measured() {
+        for bound in [Some(1_000), None] {
+            let a = absence_for(&[], bound);
+            assert_eq!(a.reason(), Some(&Absent::NotMeasured));
+            let d = a.detail().unwrap();
+            assert!(d.contains("no window was measured"), "{d}");
+            assert!(!d.contains("served every request"), "{d}");
+        }
+    }
+
+    // Three windows at each of two concurrencies are two rungs, not six.
+    #[test]
+    fn the_absence_counts_concurrencies_and_not_windows() {
+        let dirty: Vec<Rung> = [8, 8, 8, 16, 16, 16]
+            .iter()
+            .map(|c| rung(*c, 900.0, 1, 3))
+            .collect();
+        let a = absence_for(&dirty, None);
+        let d = a.detail().unwrap();
+        assert!(d.contains("across 2 rung(s) probed"), "{d}");
     }
 
     // The reading carries the sample count behind its p99: the winning window's completed requests.
