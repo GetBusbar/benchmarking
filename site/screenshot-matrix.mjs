@@ -68,16 +68,13 @@ const WIDTHS = [1440, 1024, 768];
 
 function modesFor(view) { return view === "memory" ? MEM_MODES : PERF_MODES; }
 
-/* The combinations to photograph. Only TABLE_VIEWS get mode, only BOUND_VIEWS get bound: generating
+/* The combinations to photograph. Only TABLE_VIEWS get mode, only BOUND_VIEWS (charts too) get bound: generating
    ?mode= on the roster would produce N identical PNGs and hide the real matrix in the noise. */
 function combos() {
   const out = [];
   for (const view of VIEWS) {
-    if (!TABLE_VIEWS.has(view)) { out.push({ view, mode: null, bound: null }); continue; }
-    for (const mode of modesFor(view)) {
-      if (!BOUND_VIEWS.has(view)) { out.push({ view, mode, bound: null }); continue; }
-      for (const bound of BOUNDS) out.push({ view, mode, bound });
-    }
+    for (const mode of TABLE_VIEWS.has(view) ? modesFor(view) : [null])
+      for (const bound of BOUND_VIEWS.has(view) ? BOUNDS : [null]) out.push({ view, mode, bound });
   }
   return out;
 }
@@ -136,7 +133,7 @@ async function main() {
       await page.goto(urlFor(c), { waitUntil: "networkidle" });
       // The table is rendered from data.json after fetch; wait for real rows, not just load.
       await page.waitForFunction(
-        () => document.querySelectorAll("#view-table:not(.hidden) tbody tr, #view-gateways:not(.hidden) tbody tr, #view-matrix:not(.hidden) tbody tr, #view-method:not(.hidden) *").length > 0,
+        () => document.querySelectorAll("#view-table:not(.hidden) tbody tr, #view-gateways:not(.hidden) tbody tr, #view-matrix:not(.hidden) tbody tr, #view-charts:not(.hidden) #chart-panel *, #view-method:not(.hidden) *").length > 0,
         null, { timeout: 15000 },
       ).catch(() => problems.push(`no rows: ${urlFor(c)} @${w}`));
       const f = path.join(OUT, name(c, w));

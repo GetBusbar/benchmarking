@@ -1,6 +1,6 @@
-// Plausible analytics reverse-proxy for onthebench.ai.
-// Fronts Plausible so requests never touch plausible.io from the browser
-// (adblock-resistant) and are served from the site's own origin under /relay/.
+// Plausible analytics reverse-proxy for onthebench.ai, served from the site's own origin under /relay/.
+// NOT IN USE: index.html loads the script from plausible.io directly, so visitors' browsers do contact
+// plausible.io. Using this Worker means pointing the script and its event endpoint at the two paths below.
 //
 //   GET  /relay/js/script.js  -> https://plausible.io/js/pa-duWXDrBvUrYVaSx6gqjuS.js  (edge-cached)
 //   POST /relay/api/event     -> https://plausible.io/api/event  (cookies stripped, client IP forwarded)

@@ -72,7 +72,7 @@ export function schemas() {
     }),
     Methodology: object({ schema_version: str, url: str, markdown: str, definitions: ref("JsonValue"), comparison_policy: ref("Policy"), disclosure: ref("Disclosure") }),
     SchemaIndex: object({ schema_version: str, schemas: map(str), states: array(ref("MetricState")), metric_states: array(ref("MetricState")), cell_states: array(ref("CellState")), comparison_policy: ref("Policy") }),
-    Error: object({ error: str, status: { type: "integer", enum: [400, 404, 413, 500] } }),
+    Error: object({ error: str, status: { type: "integer", enum: [400, 404, 409, 410, 413, 500] } }),
   };
 }
 export function measurementSchema() {
@@ -80,6 +80,8 @@ export function measurementSchema() {
   // Standalone schema uses $defs rather than OpenAPI components.
   return JSON.parse(JSON.stringify({ $schema: "https://json-schema.org/draft/2020-12/schema", $id: `${ORIGIN}/api/v1/schema/measurement.json`, ...ref("Measurement"), $defs: components }).replaceAll("#/components/schemas/", "#/$defs/"));
 }
+// Operations that name a run, or a publication that may include one, by its identifier.
+const WITHDRAWABLE = new Set(["historicalMeasurements", "rawRun", "benchmark", "field", "fieldRankings"]);
 // Examples are real identifiers from this publication, so every documented example request succeeds.
 export function openapi(ex = {}) {
   const query = (name, description, schema = str, example, required = false) => ({ name, in: "query", required, description, schema, ...(example === undefined ? {} : { example }) });
@@ -91,7 +93,9 @@ export function openapi(ex = {}) {
     "200": { description: "Published evidence. Null means unknown or unavailable; never coerce to zero.", content: { "application/json": { schema: ref(schema) } } },
     ...(parameters.some(p => p.in === "query") ? { "400": { description: "Invalid, empty, repeated or unsupported query parameter, invalid bound, or identical comparison IDs.", content: { "application/json": { schema: ref("Error"), example: { error: "Unknown protocol: invalid", status: 400 } } } } } : {}),
     "404": { description: "Unknown gateway, run or collection.", content: { "application/json": { schema: ref("Error") } } },
-    ...(operationId === "measurements" ? { "413": { description: "One measurement exceeds the 1 MiB response budget. Narrow the metric filter or use summary and raw evidence links.", content: { "application/json": { schema: ref("Error") } } } } : {}),
+    ...(operationId === "gatewayHistory" ? { "409": { description: "The pinned catalog revision is no longer available. Restart traversal without catalog.", content: { "application/json": { schema: ref("Error") } } } } : {}),
+    ...(WITHDRAWABLE.has(operationId) ? { "410": { description: "The run was withdrawn, or the publication includes a withdrawn run.", content: { "application/json": { schema: ref("Error") } } } } : {}),
+    ...(["measurements", "historicalMeasurements"].includes(operationId) ? { "413": { description: "One measurement exceeds the 1 MiB response budget. Narrow the metric filter or use summary and raw evidence links.", content: { "application/json": { schema: ref("Error") } } } } : {}),
     "500": { description: "Publication artifact unavailable.", content: { "application/json": { schema: ref("Error") } } },
   } } });
   return { openapi: "3.1.0", info: { title: "On the Bench", version: "1.3.0", description: `${POLICY.description} Start with /api/v1/summary for bounded retrieval. Full evidence can exceed 4 MB. Actual publication time is unknown when published_at is null; generated_at is build time. Dynamic filters reject unknown and repeated parameters.` }, servers: [{ url: ORIGIN }], components: { schemas: schemas() }, paths: {
@@ -100,7 +104,7 @@ export function openapi(ex = {}) {
     "/api/v1/schema/measurement.json": { get: { operationId: "measurementJsonSchema", description: "JSON Schema 2020-12 with concrete measurement properties and shared $defs.", responses: { "200": { description: "JSON Schema document", content: { "application/json": { schema: { type: "object", required: ["$schema", "$id", "$defs", "$ref"], properties: { "$schema": str, "$id": str, "$ref": str, "$defs": map({ type: "object", additionalProperties: true }) } } } } } } } },
     "/api/v1/definitions/{id}": get("immutableDefinitions", "Immutable definition catalog for a dataset ID referenced by compact CSV", "Definitions", [{ ...path, example: ex.dataset || "dataset-" + "0".repeat(64) }]),
     "/api/v1/definitions": get("definitions", "Shared exact definition strings for compact CSV exports", "Definitions"),
-    "/api/v1/history": get("gatewayHistory", "Historical observations. Changes within inclusive ±5% are roughly unchanged; this is a display tolerance, not a statistical margin of error. Follow revision-pinned next links.", "HistoryPage", [query("family", "Gateway family", str, "bifrost"), ...["ingress","egress","metric","bound","from","to","catalog","a","b"].map(name=>query(name, "History filter; a and b select distinct run IDs",str,name==='metric'?'added_latency_p99_us':name==='ingress'||name==='egress'?'openai':undefined)),query("limit","Maximum runs",{type:"integer",minimum:1,maximum:100},20),query("offset","Zero-based offset",{type:"integer",minimum:0},0)]),
+    "/api/v1/history": get("gatewayHistory", "Historical observations. Changes within inclusive ±5% are roughly unchanged; this is a display tolerance, not a statistical margin of error. Follow revision-pinned next links.", "HistoryPage", [query("family", "Gateway family", str, "bifrost", true), ...["ingress","egress","metric","bound","from","to","catalog","a","b"].map(name=>query(name, "History filter; a and b select distinct run IDs",str,name==='metric'?'added_latency_p99_us':name==='ingress'||name==='egress'?'openai':undefined)),query("limit","Maximum runs",{type:"integer",minimum:1,maximum:100},20),query("offset","Zero-based offset",{type:"integer",minimum:0},0)]),
     "/api/v1/runs/{id}/measurements": get("historicalMeasurements", "Bounded normalized measurements from one immutable raw run", "MeasurementPage", [{ ...path, example: ex.run || path.example },query("limit","Maximum records",{type:"integer",minimum:1,maximum:100},20),query("offset","Zero-based offset",{type:"integer",minimum:0},0)]),
     "/api/v1/fields": get("fields","Immutable published field selections and rosters","FieldPage",[query("cursor","Opaque retained-field pagination cursor; follow next",str),query("limit","Maximum fields",{type:"integer",minimum:1,maximum:100},20)]),
     "/api/v1/fields/{id}/rankings": get("fieldRankings","Rank within the recorded compatible field, never across incompatible engines","FieldRankings",[{ ...path, example: ex.field || path.example },...['ingress','egress','metric','bound'].map(name=>query(name,'Select protocol pair, metric and throughput bound',str))]),

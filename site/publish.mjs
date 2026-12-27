@@ -45,7 +45,7 @@ try {
       try {
         execFileSync(process.execPath, [join(here, "check-live.mjs")], {
           stdio: "inherit",
-          env: { ...process.env, OTB_EXPECTED_DATASET_ID: publication.dataset_id },
+          env: { ...process.env, OTB_EXPECTED_DATASET_ID: publication.dataset_id, OTB_EXPECTED_PUBLISHED_AT: publication.published_at },
         });
         break;
       }

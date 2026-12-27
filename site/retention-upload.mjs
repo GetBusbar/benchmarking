@@ -35,8 +35,10 @@ export function cloudflareRetention({account, namespace, token, fetcher=fetch}) 
   const base=`https://api.cloudflare.com/client/v4/accounts/${account}/storage/kv/namespaces/${namespace}`;
   async function request(path, body) {
     const response=await fetcher(base+path,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
-    const data=await response.json();
-    if (!response.ok || !data.success) throw new Error(`KV inventory failed (${response.status}): ${JSON.stringify(data.errors || [])}`);
+    const text=await response.text();
+    let data=null;
+    try { data=JSON.parse(text); } catch { /* an error page; the status below names it */ }
+    if (!response.ok || !data?.success) throw new Error(`KV inventory failed (${response.status}): ${data ? JSON.stringify(data.errors || []) : text.slice(0,200)}`);
     return data;
   }
   return {

@@ -108,9 +108,9 @@ export const DEFAULT_BOUND_MS = 10;
 // not `false`. It now has exactly one branch, because a measured number always shows.
 export function displayedValue(raw, { absentReason = null } = {}) {
   // A below-resolution absence DISPLAYS as 0: the comparison ran and the difference was too small
-  // for the rig to weigh, which ranks equal-best and renders as "≈0", never as a hole. Every other
-  // absence displays as nothing.
-  if (raw == null) return absentReason === "below_resolution" ? 0 : null;
+  // for the rig to weigh, which ranks equal-best and renders as "≈0", never as a hole. A bound no rung
+  // met ranks as 0 throughput under it (app.js metric()). Every other absence displays as nothing.
+  if (raw == null) return BOUND_ZERO_REASONS.includes(absentReason) ? 0 : null;
   return raw;
 }
 // UNGATED, latency-shaped, on a perf cell.
@@ -125,6 +125,8 @@ export const UNGATED_COST_FIELDS = [
   "cost_window_ok", "cost_window_rps",
   "cost_threads", "cost_nonvol_ctxt_per_request", "cost_majflt",
 ];
+// Derived by gen-data from a cell's default-bound rate and a disclosed price: board readings, not measurements.
+export const DOLLAR_LANES = ["rps_per_dollar", "cost_per_million_usd"];
 // UNGATED, latency/rate-shaped, on a stream record.
 export const UNGATED_STREAM_FIELDS = ["added_ttft_p50_us", "added_ttft_p99_us", "added_gap_p50_us", "added_gap_p99_us"];
 // RSS metrics are sealed BY DISCOVERY, not by a whitelist: ANY RSS-in-MiB field the producer emits is a
@@ -371,7 +373,8 @@ export function sealRungs(sweep) {
     const failed = windows.filter((w) => Number.isFinite(w.fail) && w.fail > 0).length;
     const rates = clean.map((w) => w.rps).sort((a, b) => a - b);
     const tails = clean.map((w) => w.p99_us).filter(Number.isFinite).sort((a, b) => a - b);
-    const med = (xs) => (xs.length ? xs[Math.floor((xs.length - 1) / 2)] : null);
+    // The engine's stats::median: an even count averages the two middle values.
+    const med = (xs) => (xs.length ? (xs[(xs.length - 1) >> 1] + xs[xs.length >> 1]) / 2 : null);
     return {
       conc,
       // A rung whose every window dropped requests has no rate to publish. The reason travels with it

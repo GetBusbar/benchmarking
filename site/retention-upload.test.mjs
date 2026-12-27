@@ -37,3 +37,10 @@ test('metadata-only republication does not rewrite a retained dataset identity',
  const key='datasets/dataset-'+ 'b'.repeat(64);
  assert.deepEqual(await pendingEntries([{key,value:'new generated timestamp'}],{list:async()=>new Map([[key,{}]]),readText:async()=>assert.fail('retain first publication')}),[]);
 });
+
+test('a non-JSON error page still reports the HTTP status',async()=>{
+ const remote=cloudflareRetention({account:'a',namespace:'n',token:'test',fetcher:async()=>new Response('<html>Bad gateway</html>',{status:502})});
+ await assert.rejects(remote.list(),/KV inventory failed \(502\).*Bad gateway/);
+ const truncated=cloudflareRetention({account:'a',namespace:'n',token:'test',fetcher:async()=>new Response('not json')});
+ await assert.rejects(truncated.list(),/KV inventory failed \(200\)/);
+});

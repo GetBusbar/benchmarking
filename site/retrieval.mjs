@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import families from "./gateway-families.json" with { type: "json" };
-import { ORIGIN, POLICY, compactRecords } from "./public-data.mjs";
+import { ORIGIN, POLICY, compactRecords, csvField } from "./public-data.mjs";
 export const PAGE_MAX_BYTES = 1024 * 1024;
 export const DATA_LICENSE = "https://creativecommons.org/licenses/by/4.0/";
 export { METRIC_STATES, CELL_STATES } from "./states.mjs";
@@ -16,8 +16,17 @@ export function measurementPage(rows, { datasetId, generatedAt = null, published
   // UTF-8 bytes (not JS characters or compressed bytes) determine the budget.
   advance(Math.min(limit, rows.length - offset));
   let used = bytes(JSON.stringify(page)) + 1;
+  const seen = new Set();
+  // A compact record carries ids; each definition is charged once, to the first record that uses it.
+  const cost = row => {
+    if (!compact) return bytes(JSON.stringify(row));
+    const { measurements: [slim], definitions } = compactRecords([row]);
+    const fresh = Object.values(definitions).filter(text => !seen.has(text));
+    for (const text of fresh) seen.add(text);
+    return bytes(JSON.stringify(slim)) + bytes(JSON.stringify(fresh));
+  };
   for (const row of rows.slice(offset, offset + limit)) {
-    const size = bytes(JSON.stringify(row)) + (page.measurements.length ? 1 : 0);
+    const size = cost(row) + (page.measurements.length ? 1 : 0);
     if (used + size > maxBytes) break;
     page.measurements.push(row); used += size;
   }
@@ -69,7 +78,6 @@ export function compactCsv(records, allRecords, datasetId) {
     for (const [key, metric] of Object.entries(m.metrics)) row(key, metric, metric.definition);
     for (const f of m.frontier || []) row("throughput_rps", f.rps, m.test.definitions?.["perf.frontier"], f.bound_ms, f.concurrency, f.lower_bound);
   }
-  const quote = value => '"' + String(value ?? "").replace(/^[=+@\-]/, "'$&").replace(/"/g, '""') + '"';
-  return rows.map(row => row.map(quote).join(",")).join("\r\n") + "\r\n";
+  return rows.map(row => row.map(csvField).join(",")).join("\r\n") + "\r\n";
 }
 export const gatewayFamily = id => Object.entries(families).find(([, aliases]) => aliases.includes(id))?.[0] || id;
