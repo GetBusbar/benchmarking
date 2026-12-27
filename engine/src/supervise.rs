@@ -54,6 +54,10 @@ pub struct ProcEntry {
 /// directly.
 const WRAPPER_COMMANDS: [&str; 6] = ["sh", "bash", "dash", "zsh", "ash", "ksh"];
 
+/// Every process, with its whole command line. `-ww` because procps cuts `args` to `$COLUMNS` when that
+/// is exported, piped output included, and a `proc_match` past the cut then matches nothing.
+const PS_ARGS: [&str; 3] = ["-ww", "-Ao", "pid=,ppid=,args="];
+
 /// Every live process, read once. `ps` rather than `pgrep -f`: this way the SUBSTRING match a
 /// manifest means is done here, on text the harness can also inspect for who owns it, instead of
 /// inside `pgrep`, which matches a REGEX (a `proc_match` containing `.` or `+` silently means
@@ -71,10 +75,7 @@ const WRAPPER_COMMANDS: [&str; 6] = ["sh", "bash", "dash", "zsh", "ash", "ksh"];
 /// own fanout log captures it. A run that then reports "no running process found" has a line above it
 /// naming the real cause.
 pub fn process_table() -> Vec<ProcEntry> {
-    let out = match Command::new("ps")
-        .args(["-Ao", "pid=,ppid=,args="])
-        .output()
-    {
+    let out = match Command::new("ps").args(PS_ARGS).output() {
         Ok(out) => out,
         Err(e) => {
             eprintln!(
@@ -261,6 +262,12 @@ pub trait Lifecycle {
     fn signal_kill(&self, runtime: &Runtime);
 }
 
+/// The `docker` arguments that remove a container and its anonymous volumes. Without `-v` an image
+/// that declares a VOLUME, as database images do, leaves its data on the box at every restart.
+pub(crate) fn remove_container_args(name: &str) -> [&str; 4] {
+    ["rm", "-f", "-v", name]
+}
+
 /// The real syscall layer: docker for a container, an explicit pid list for a native process. Kept
 /// thin deliberately; the logic worth testing lives in `stop_and_wait` and `select_matches`.
 pub struct RealLifecycle;
@@ -276,7 +283,7 @@ impl Lifecycle for RealLifecycle {
             // concurrent run's container of the same gateway is not the one removed.
             Runtime::Docker { .. } => {
                 let _ = Command::new("docker")
-                    .args(["rm", "-f", &runtime.identity()])
+                    .args(remove_container_args(&runtime.identity()))
                     .status();
             }
             // Resolved to explicit pids first: `pkill -f` would re-match the pattern against every
@@ -301,7 +308,7 @@ impl Lifecycle for RealLifecycle {
         match runtime {
             Runtime::Docker { .. } => {
                 let _ = Command::new("docker")
-                    .args(["rm", "-f", &runtime.identity()])
+                    .args(remove_container_args(&runtime.identity()))
                     .status();
             }
             Runtime::Native { proc_match } => signal_pids("-KILL", &matching_pids(proc_match)),
@@ -592,6 +599,40 @@ mod tests {
         assert!(
             table.iter().any(|e| e.pid == std::process::id()),
             "the process table did not include the reader itself"
+        );
+    }
+
+    // A CUT COMMAND LINE MATCHES NOTHING, so the gateway read as not running and was never signalled.
+    #[test]
+    fn a_long_command_line_is_read_whole_even_when_columns_is_exported() {
+        let marker = "x".repeat(300);
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", &format!("read _; : {marker}")])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn a real process");
+        let pid = child.id();
+        let out = Command::new("ps")
+            .args(PS_ARGS)
+            .env("COLUMNS", "80")
+            .output()
+            .expect("run ps");
+        let _ = child.kill();
+        let _ = child.wait();
+        let listed = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(parse_ps_line)
+            .find(|e| e.pid == pid)
+            .expect("the child is listed");
+        assert!(listed.cmdline.contains(&marker), "{listed:?}");
+    }
+
+    // A database image's data volume is anonymous, and outlives a removal that does not ask for it.
+    #[test]
+    fn removing_a_container_takes_its_anonymous_volumes_too() {
+        assert_eq!(
+            remove_container_args("gw-run-7"),
+            ["rm", "-f", "-v", "gw-run-7"]
         );
     }
 

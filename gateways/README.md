@@ -1,7 +1,7 @@
 # Gateways — drop-in benchmark targets
 
 A gateway is a directory. Drop it in and it appears everywhere; delete it and it disappears. Nothing
-else in the tree learns its name, and a lint enforces that on every push.
+else in the tree learns its name.
 
 ```
 gateways/<name>/
@@ -47,7 +47,8 @@ starts them in declaration order BEFORE the gateway, waits on each companion's `
 on errors, cold restarts, and signals). Every companion is pinned strictly to the gateway's own
 CPU core set (`--cpuset-cpus`), never to the mock's or load generator's cores, and its memory and
 CPU are summed together with the gateway's process tree so the full operational cost of running
-the entrant is measured. Companions cannot declare cores of their own.
+the entrant is measured. Companions cannot declare cores of their own. A companion's image is pinned
+by digest (`image@sha256:...`), and a `tcp` healthcheck probes the companion's declared `port`.
 
 `runtime` is the gateway's identity, declared **once**. Every memory reader, the readiness check and
 the stop path derive from it, so the thing that gets started, the thing that gets measured and the
@@ -167,8 +168,8 @@ For a literal brace — some config formats use them, and a comment may document
 ## Rules
 
 Your gateway's name must not appear anywhere outside its own directory, **including in comments**.
-`lib/gateway_isolation_test.sh` enforces this and self-tests that it can actually fail. Anything
-outside that needs to know about your gateway discovers it by reading this directory.
+No automated check enforces this, so review has to. Anything outside that needs to know about your
+gateway discovers it by reading this directory.
 
 Its config must be the **bare minimum required to run**. Every setting declared in `config` names
 which of four necessities justifies it, and a setting that merely turns a feature on has no way to be
@@ -179,9 +180,11 @@ declared. That is the point.
 ```
 otb validate gateways/<name>           # everything wrong with your setup, in one pass
 otb validate                           # the whole field
-bash lib/gateway_isolation_test.sh     # your name is not leaking outside this directory
-otb run gateways/<name> <gw> <mock>    # launch it, measure it, stop it
+otb run gateways/<name> <mock ip:port> # launch it, measure it, stop it
 ```
+
+CI runs `otb validate` over the whole field on every pull request (the `verify` workflow), with the
+frozen engine named in `ENGINE_PIN`.
 
 `validate` reports ALL problems at once rather than the first, and every message says what to do
 about it. It catches the mistakes that otherwise show up as a container which starts and immediately
