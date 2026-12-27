@@ -11,21 +11,22 @@ A fair, reproducible benchmark for self-hostable AI gateways. Every gateway runs
 - **Pinned provenance:** Container gateways pin both tag and `@sha256` digest in [`gateways/<name>/definition.json`](gateways/); source-built gateways pin exact commits in `build.sh`. The measured build ref and frozen engine commit are stamped into every snapshot.
 - **Open sponsorship:** On the Bench is built and maintained by the Busbar team, and Busbar is one of the entrants. Fairness is enforced structurally: one shared harness, zero per-gateway special-casing, full raw snapshots committed in the open. Read the code and re-run it yourself.
 
-## The Field (16 Gateways, 207 Measured Cells)
+## The Field (17 Gateways, 227 Declared Cells)
 
 Every gateway is evaluated across an **8x6 protocol matrix**: 48 pairs of what a client speaks against what an upstream speaks. OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini `generateContent`, Cohere Chat and Bedrock Converse are on both axes. AG-UI and the Vercel AI SDK's UI Message Stream are client-only, so they are rows and never columns. Both answer only as a stream, so those rows carry streaming numbers and no request-rate, latency or memory ones. Results taken before these two rows were added cover the first 36 pairs. Unsupported or untestable pairs are recorded without spending a measurement run; every declared supported cell runs the full latency, throughput frontier, CPU cost, streaming, and memory suite.
 
-| Gateway | Language | Distribution | Measured Cells | Manifest |
+| Gateway | Language | Distribution | Declared Cells | Manifest |
 | :--- | :--- | :--- | ---: | :--- |
 | `agentgateway` | Rust | Container (digest-pinned) | 12 | [`gateways/agentgateway/`](gateways/agentgateway/) |
 | `aisix` | Rust | Container (digest-pinned) | 13 | [`gateways/aisix/`](gateways/aisix/) |
 | `apisix` | Other | Container (digest-pinned) | 5 | [`gateways/apisix/`](gateways/apisix/) |
 | `bifrost` | Go | Container (digest-pinned) | 34 | [`gateways/bifrost/`](gateways/bifrost/) |
 | `busbar` | Rust | Container (digest-pinned) | 36 | [`gateways/busbar/`](gateways/busbar/) |
-| `choreolabs` | Go | Source (commit-pinned) | 8 | [`gateways/choreolabs/`](gateways/choreolabs/) |
+| `choreolabs` | Go | Unpacked containers (digest-pinned) | 8 | [`gateways/choreolabs/`](gateways/choreolabs/) |
 | `gomodel` | Go | Container (digest-pinned) | 15 | [`gateways/gomodel/`](gateways/gomodel/) |
 | `helicone` | Rust | Source (commit-pinned) | 5 | [`gateways/helicone/`](gateways/helicone/) |
 | `higress` | Other | Container (digest-pinned) | 13 | [`gateways/higress/`](gateways/higress/) |
+| `kaeso` | Rust | Container (digest-pinned) | 20 | [`gateways/kaeso/`](gateways/kaeso/) |
 | `kong` | Other | Container (digest-pinned) | 7 | [`gateways/kong/`](gateways/kong/) |
 | `litellm-python` | Python | Container (digest-pinned) | 26 | [`gateways/litellm-python/`](gateways/litellm-python/) |
 | `litellm-rust` | Rust | Source (commit-pinned) | 5 | [`gateways/litellm-rust/`](gateways/litellm-rust/) |
@@ -33,13 +34,13 @@ Every gateway is evaluated across an **8x6 protocol matrix**: 48 pairs of what a
 | `plano` | Rust | Container (digest-pinned) | 7 | [`gateways/plano/`](gateways/plano/) |
 | `portkey` | Node | Container (digest-pinned) | 11 | [`gateways/portkey/`](gateways/portkey/) |
 | `tensorzero` | Rust | Container (digest-pinned) | 5 | [`gateways/tensorzero/`](gateways/tensorzero/) |
-| **Total** | | | **207** | |
+| **Total** | | | **227** | |
 
 Add a gateway or update how yours is configured by opening a PR with a [`gateways/<name>/definition.json`](gateways/README.md) manifest.
 
 ## Hardware & Isolation Methodology
 
-Every measurement runs on a dedicated AWS **`m7g.4xlarge`** Graviton3 instance (ARM64, 16 physical cores, no hyperthreading, Ubuntu 24.04). An `ARCH=x86` toggle also supports Intel `m7i.4xlarge`, and the architecture and instance type are stamped into every snapshot so results across architectures are never conflated.
+Every measurement runs on a dedicated AWS **`m7g.4xlarge`** Graviton3 instance (ARM64, 16 physical cores, no hyperthreading, Ubuntu 24.04). `run-on-ec2.sh` can also run on Intel `m7i.4xlarge` (`ARCH=x86`), and the architecture and instance type are stamped into every snapshot so results across architectures are never conflated.
 
 | Core Pin | Component | Enforcement |
 | :--- | :--- | :--- |
@@ -84,8 +85,8 @@ See [`rig/frozen/README.md`](rig/frozen/README.md) for full frozen-rig and AWS S
 
 ### Prerequisites
 
-- **Cloud runs:** Bash 4+, `ssh`, `rsync`, and a Python 3 virtual environment with [`lib/aws-sdk-requirements.txt`](lib/aws-sdk-requirements.txt) installed. Point `OTB_AWS_PYTHON` at that interpreter, set `OTB_AWS_ACCOUNT_ID` explicitly, and authenticate via `OTB_AWS_PROFILE`, standard AWS SDK environment credentials, or an authorized workload role. No credentials belong in the repo.
-- **Local / source runs:** Rust (`cargo`), Docker, Python 3, plus `cmake`, `clang`, and `protobuf-compiler` for source-built gateways (`choreolabs`, `helicone`, `litellm-rust`).
+- **Cloud runs:** Bash 5.1+ (macOS ships 3.2; put a newer one on `PATH`), `ssh`, `rsync`, and a Python 3 virtual environment with [`lib/aws-sdk-requirements.txt`](lib/aws-sdk-requirements.txt) installed. Point `OTB_AWS_PYTHON` at that interpreter, set `OTB_AWS_ACCOUNT_ID` explicitly, and authenticate via `OTB_AWS_PROFILE`, standard AWS SDK environment credentials, or an authorized workload role. No credentials belong in the repo.
+- **Local / source runs:** Rust (`cargo`), Docker and Python 3. `helicone` and `litellm-rust` are built from source and `choreolabs` is unpacked from its two images; their `build.sh` installs the packages it needs with `apt-get`, so those three need Debian or Ubuntu with passwordless `sudo`.
 
 ### 1. Run One Box per Gateway (`run-field.py` / `run-on-ec2.sh`)
 
@@ -98,7 +99,7 @@ export OTB_AWS_ACCOUNT_ID=YOUR_ACCOUNT_ID
 export OTB_AWS_PROFILE=YOUR_PROFILE
 export OTB_AWS_PYTHON=/path/to/venv/bin/python
 
-# Full 16-gateway field (one box per gateway)
+# Full field (one box per gateway)
 "$OTB_AWS_PYTHON" run-field.py --placement same-region \
   --state-dir /path/to/private-state \
   --rig-dir /path/to/verified-rig
@@ -126,7 +127,7 @@ A single gateway serving the whole grid takes several hours sequentially on one 
 # Dry-run the per-cell batch schedule and estimated cost without calling AWS
 python3 run-field.py --placement per-cell --dry-run --quota-vcpus 1024 --hour-usd 0.68
 
-# Run all 207 measured cells across 16 gateways in quota-sized batches
+# Run every gateway's cells in quota-sized batches
 "$OTB_AWS_PYTHON" run-field.py --placement per-cell \
   --state-dir /path/to/private-state \
   --rig-dir /path/to/verified-rig
@@ -139,15 +140,24 @@ python3 run-field.py --placement per-cell --dry-run --quota-vcpus 1024 --hour-us
   --rig-dir /path/to/verified-rig
 ```
 
-To run one cell directly on a standalone worker and merge afterward:
+To re-measure selected cells on one box:
 
 ```sh
+PUBLISH=0 \
 BENCH_RIG_DIR=/path/to/verified-rig \
 OTB_CELLS="openai>openai" \
   ./run-on-ec2.sh busbar
-
-python3 lib/merge_cells.py results/snapshots/result_busbar_*.json -o results/snapshots/result_busbar_merged.json
 ```
+
+`PUBLISH=0` leaves the scoped snapshot uncommitted in `results/snapshots/`: add `"scoped_rerun": true` to it before committing it, because one unmarked partial snapshot makes `site/gen-data.mjs` fail the whole site build. There is nothing to merge: the site layers it over the gateway's newest full run.
+
+`run-field.py` merges the pieces of a per-cell run. To merge a complete set by hand:
+
+```sh
+python3 lib/merge_cells.py --out-dir results/snapshots results/cells/RUN_ID/busbar/*/result_busbar_*.json
+```
+
+The merge refuses an incomplete grid. `--partial` allows one; write that output somewhere other than `results/snapshots/`.
 
 ### 3. Parallel Orchestrator & Fast-Boot Environment Knobs
 
@@ -157,10 +167,10 @@ When fanning out concurrent workers (for example from a CI matrix or parallel ba
 | :--- | :--- | :--- |
 | `BENCH_KEY_NAME` | `gateway-bench-key` | Per-worker EC2 SSH keypair name so parallel boxes never overwrite each other's keypair. Allowed chars: `A-Za-z0-9._-`. |
 | `BENCH_AMI_ID` | Canonical Ubuntu 24.04 SSM AMI | Pin a custom AMI ID (for example a pre-baked ARM64 AMI with Docker and build dependencies preinstalled). |
-| `BENCH_PREBAKED_AMI` | `0` | Set to `1` alongside `BENCH_AMI_ID` to skip `apt` / Docker bootstrap on boot (fails closed if required tools are missing). |
+| `BENCH_PREBAKED_AMI` | `0` | Set to `1` alongside `BENCH_AMI_ID` to skip `apt` / Docker bootstrap on boot. If a required tool is missing on the box, it falls back to full provisioning and says so in the log. |
 | `BENCH_VPC_ID` / `BENCH_SUBNET_ID` | Run-owned VPC per invocation | Place concurrent workers into a pre-created shared VPC and subnet instead of allocating a VPC per box. |
 | `OTB_CELLS` | Unset (all declared cells) | Comma-separated `ingress>egress` cells to execute on this box (e.g. `openai>openai`). |
-| `ARCH` | `arm64` | Target architecture: `arm64` (`m7g.4xlarge`) or `x86` (`m7i.4xlarge`). |
+| `ARCH` | `arm64` | `run-on-ec2.sh` only: `arm64` (`m7g.4xlarge`), `x86` (`m7i.4xlarge`) or `amd` (`m7a.4xlarge`). `run-field.py` always launches `m7g.4xlarge`; do not set `ARCH` for it. |
 
 ## Website, Data & Local Verification
 
@@ -173,18 +183,8 @@ node site/build.mjs "$PWD" /tmp/otb-site
 OTB_TEST_ARTIFACT=/tmp/otb-site node --test site/publishing.test.mjs
 node site/serve.mjs /tmp/otb-site
 
-# Run Python harness and auditor tests
-for t in \
-  bench-audit_test.py \
-  bench-cost_test.py \
-  bench-dashboard_test.py \
-  bench-dashboard_coverage_test.py \
-  verify_tools_test.py \
-  lib/ci_parallel_test.py \
-  lib/merge_cells_test.py \
-  lib/per_cell_test.py; do
-  python3 "$t"
-done
+# Run the Python and shell harness tests, as CI does
+bash lib/run_tests.sh
 ```
 
 ## Contributing & Licenses

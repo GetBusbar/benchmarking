@@ -4,9 +4,9 @@ Status: built as an OPTION (`run-field.py --placement per-cell`); the default fi
 per gateway. Not yet validated by the A/B run below, so a per-cell field is not mixed with
 per-gateway fields in one comparison.
 
-**Not covered yet:** `lib/per_cell.py` and `lib/merge_cells.py` still expand and require the 36
-provider pairs, so a per-cell field leaves out the AG-UI and UI Message Stream rows. The default
-per-gateway field walks all 48.
+**Known gap:** `lib/per_cell.py` reads `definition.json` but not `inbound.json`, so it treats all 12 AG-UI and
+UI Message Stream cells of every gateway as undeclared and gives each its own box, including the ones
+declared `0`. Check the box count with `--dry-run` before buying a field.
 
 ## Why
 
@@ -36,10 +36,9 @@ stay about the same; elapsed time drops.
 ## Design
 
 1. Units. The orchestrator expands each gateway's manifest into units:
-   - one unit per supported cell (`matrix` = 1), with `OTB_CELLS=<ingress>><egress>`;
-   - one unit per gateway for all unsupported/untestable cells together (they are only probed, so they
-     cost seconds).
-2. Scheduling. `run-field.py --per-cell` packs units onto at most `quota_vcpus / 16` concurrent boxes
+   - one unit per probed cell (declared `1`, or undeclared), with `OTB_CELLS=<ingress>><egress>`;
+   - unsupported and untestable cells are never probed, so they ride on the gateway's first unit.
+2. Scheduling. `run-field.py --placement per-cell` packs units onto at most `quota_vcpus / 16` concurrent boxes
    (16 for ap-south-1 today), longest-expected cells first (expected time from the previous field's
    per-cell timings). Raising the regional vCPU quota is what turns this into a speed-up.
 3. Box job. Unchanged `bench_gateway`, except it passes `OTB_CELLS` and names its snapshot
@@ -48,7 +47,8 @@ stay about the same; elapsed time drops.
    addition: when every snapshot of a gateway in the active field is scoped and together they cover
    its whole grid, assemble them into the base instead of requiring one full run. The assembled row
    keeps each cell's own run stamp (`__run`), so provenance stays per cell.
-5. Failure. A failed unit fails the field (fail-fast, as now). A rerun repeats only the failed units.
+5. Failure. A failed unit fails the field (fail-fast, as now). A rerun, including a
+   `--qualify-retries` attempt in another region, buys every unit again.
 
 ## Validation before adoption
 
@@ -58,9 +58,9 @@ explained by the removed carry-over.
 
 ## Cost
 
-About (supported cells x per-cell time) + (boxes x ~10 min boot, image pull, qualification). For 192
-supported cells that is roughly 30 extra box-hours of overhead (~$15 at $0.48/hour), traded for a
-field that finishes in under an hour once the quota allows ~190 boxes at once.
+About (supported cells x per-cell time) + (boxes x ~10 min boot, image pull, qualification). For the
+227 cells declared `1` today that is roughly 38 extra box-hours of overhead (~$18 at $0.48/hour), traded
+for a field that finishes in under an hour once the quota allows ~230 boxes at once.
 
 ## As built
 
@@ -85,12 +85,15 @@ python3 run-field.py --placement per-cell --state-dir <dir> --rig-dir <rig> busb
 - Each box still qualifies against the instrument-matched calibration; `box.json` beside its snapshot
   records instance id, region, attempt and cells. Pieces land in `results/cells/<run>/<gw>/<cell>/`
   (or `results/candidates/...`), never `results/snapshots/`; `harvest` honours the box's `cell` tag.
-- `--qualify-band-pct X` additionally fails a box whose recorded drift is below -X% (`lib/box_band.py`).
+- `--cells` is for candidate checks. Without `--candidate-image` the run buys its boxes and then fails,
+  because the merge into `results/snapshots/` requires the full grid.
+- `--qualify-band-pct X` additionally fails a box whose recorded drift is below -X% or above a fixed
+  +30% (`lib/box_band.py`). Keep X at 8 or less: `site/publish-results.py` refuses drift below -8%.
   The engine's own 20% band is part of the instrument and is unchanged.
 
 ### Merge (`lib/merge_cells.py`)
 
-One snapshot per gateway in `results/snapshots/`, a full 36-cell grid, so the site reads it as a full
+One snapshot per gateway in `results/snapshots/`, a full 48-cell (8x6) grid, so the site reads it as a full
 run (the base), with no site change.
 
 | Field | Rule |

@@ -1,5 +1,5 @@
-# Codecov is INFORMATIONAL here, never a gate. The correctness gate is bench-tests.yml's
-# `engine`/`audit`/`site` jobs; coverage is an observation surfaced on the README badge and as
+# Codecov is INFORMATIONAL here, never a gate. The correctness gate is verify.yml's
+# `website`/`gateways`/`auditors` jobs; coverage is an observation surfaced on the README badge and as
 # per-PR context. So:
 #   * status.*.informational: true  → Codecov posts a check for visibility but it is NEVER "failing",
 #     so it can never block a PR or turn a branch red over a coverage delta.

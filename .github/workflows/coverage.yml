@@ -1,6 +1,6 @@
 name: coverage
 
-# Non-gating Codecov coverage. Separate from bench-tests.yml so it can never
+# Non-gating Codecov coverage. Separate from verify.yml so it can never
 # affect the required checks. Self-contained workspace (engine/ + mock/, no
 # sibling busbar checkout needed). The whole job is continue-on-error and the
 # upload is fail_ci_if_error: false, so a coverage hiccup never blocks a merge.
