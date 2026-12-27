@@ -168,6 +168,13 @@ def main():
     if allp:
         print(f"\nFAIL: {len(allp)} problem(s)")
         return 1
+    if not paths:
+        print("\nSKIP: no snapshots present (empty board) - nothing published, nothing to re-derive")
+        return 0
+    if not total:
+        # A board of TTFT figures alone holds nothing this tool can check, which is no defect.
+        print("\nNOT A PASS: no published added-latency figure was re-derived")
+        return 0 if ttft else 1
     print("\nPASS: every added-latency figure equals the difference of its own published legs")
     return 0
 

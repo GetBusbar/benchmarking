@@ -1,4 +1,5 @@
 import inspect
+import json
 import os
 from pathlib import Path
 import re
@@ -7,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 import aws_sdk
+import bench_network
 from bench_network import cleanup, create
 from bench_placement import select, capacity, live_prices
 from aws_sdk import expected_account, verify_account
@@ -58,6 +60,18 @@ class CloudTests(unittest.TestCase):
         client.describe_instances.return_value={'Reservations':[{'Instances':[{'InstanceId':'i-live'}]}]}
         with self.assertRaises(RuntimeError):cleanup(client,{'vpc_id':'vpc-owned','run_id':'mine'},Path('/unused'))
         client.delete_vpc.assert_not_called()
+    def test_a_retained_network_is_removed_from_its_journal(self):
+        sdk=Mock();client=sdk.client.return_value
+        client.describe_vpcs.return_value={'Vpcs':[{'Tags':bench_network.tags('mine')}]}
+        client.describe_instances.return_value={'Reservations':[]}
+        with tempfile.TemporaryDirectory() as tmp:
+            journal=Path(tmp)/'network-r.json'
+            journal.write_text(json.dumps({'run_id':'mine','region':'r','vpc_id':'vpc-1'}))
+            with patch.object(aws_sdk,'session',return_value=sdk) as session,patch.object(aws_sdk,'verify_account') as verify:
+                bench_network.main(str(journal))
+            self.assertTrue(json.loads(journal.read_text())['deleted'])
+        session.assert_called_once_with('r');verify.assert_called_once_with(sdk)
+        client.delete_vpc.assert_called_once_with(VpcId='vpc-1')
     def test_interrupted_create_deletes_the_half_built_network(self):
         client=Mock();client.meta.region_name='r'
         client.create_vpc.return_value={'Vpc':{'VpcId':'vpc-1'}}

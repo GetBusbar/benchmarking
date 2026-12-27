@@ -16,6 +16,7 @@ with a comparison report against the published result (lib/candidate_report.py).
 --quota-vcpus and --hour-usd it makes no AWS call at all.
 """
 import argparse
+import contextlib
 import datetime
 import functools
 import json
@@ -27,12 +28,13 @@ import sys
 
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT/'lib'))
-from bench_network import create, cleanup, save
+from bench_network import NetworkInUse, create, cleanup, save
 import per_cell
 import merge_cells
 
 INSTANCE_TYPE='m7g.4xlarge'
 BQ_RC_REPLACE=75
+RC_KEPT=77  # run-on-ec2.sh: its only failures are boxes it left up, because they may hold a finished result
 DEFAULT_QUALIFY_BAND_PCT=8.0
 
 
@@ -124,6 +126,8 @@ def main():
         parser.error(f'--qualify-band-pct must be in (0, {DEFAULT_QUALIFY_BAND_PCT:g}]: site/publish-results.py refuses a box further below its calibration')
     if args.qualify_retries < 1:
         parser.error('--qualify-retries must be >= 1')
+    if args.qualify_retries>1 and any(os.environ.get(v,'').strip() for v in ('BENCH_VPC_ID','BENCH_AMI_ID')):
+        parser.error('--qualify-retries moves to another region, where BENCH_VPC_ID and BENCH_AMI_ID do not exist; unset them or drop --qualify-retries')
     gateways=args.gateways or sorted(p.parent.name for p in (ROOT/'gateways').glob('*/definition.json'))
     if not gateways or any(not (ROOT/'gateways'/g/'definition.json').is_file() for g in gateways):parser.error('Unknown gateway')
     cells=[c.strip() for c in args.cells.split(',') if c.strip()] if args.cells else None
@@ -168,10 +172,11 @@ def per_gateway_field(args, gateways):
     save(directory/'plan.json',plan)
     for a in assignments:print(f"{a['gateway']}: {a['region']} {a['zone']} {a['instance_type']} estimated ${a['estimated_hour_usd']:.4f}/hour",flush=True)
     if args.plan_only:return 0
-    networks={};children=[];images={}
+    networks={};children=[];images={};kept_in=set()
     install_interrupt()
     try:
-        for region in sorted({a['region'] for a in assignments}):
+        regions=sorted({a['region'] for a in assignments})
+        for region in regions:
             group=[a for a in assignments if a['region']==region]
             client,image=launch_region(sdk,region)
             if images and image['name'] not in {v['name'] for v in images.values()}:
@@ -191,16 +196,18 @@ def per_gateway_field(args, gateways):
             child=subprocess.Popen(['bash',str(ROOT/'run-on-ec2.sh'),*[a['gateway'] for a in group]],env=env,cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
             log.close();children.append(child)
         failed=0;qualify_failed=0
-        for child in children:
+        for region,child in zip(regions,children):
             rc=child.wait()
             if rc!=0:
                 failed+=1
+                if left_a_box(rc,directory/f'run-{region}.log'):kept_in.add(region)
                 if rc==BQ_RC_REPLACE:qualify_failed+=1
-        if failed and qualify_failed==failed:return BQ_RC_REPLACE
+        if failed and qualify_failed==failed and not kept_in:return BQ_RC_REPLACE
         return 1 if failed else 0
     finally:
-        stop_children(children)
-        cleanup_networks(networks)
+        with signals_ignored():
+            stop_children(children)
+            cleanup_networks(networks,kept_in)
 
 
 def install_interrupt():
@@ -214,6 +221,15 @@ def install_interrupt():
         for s in signals:signal.signal(s,signal.SIG_IGN)
         raise KeyboardInterrupt
     for s in signals:signal.signal(s,interrupt)
+
+
+@contextlib.contextmanager
+def signals_ignored():
+    """For the cleanup: a first Ctrl-C that lands in it must not leave boxes or networks behind."""
+    previous={s:signal.signal(s,signal.SIG_IGN) for s in (signal.SIGTERM,signal.SIGINT,signal.SIGHUP)}
+    try:yield
+    finally:
+        for s,handler in previous.items():signal.signal(s,handler)
 
 
 def child_env(args, state_dir, region, ami, network, run_id, commit, extra=None):
@@ -236,11 +252,25 @@ def stop_children(children):
     for child in live:child.wait()
 
 
-def cleanup_networks(networks):
+def left_a_box(rc, log):
+    """Whether a failed run-on-ec2.sh kept a box up. Its exit code says so only if nothing else went wrong."""
+    return rc==RC_KEPT or 'KEPT RUNNING: ' in log.read_text(errors='replace')
+
+
+def cleanup_networks(networks, kept_in=()):
+    """`kept_in`: the regions where run-on-ec2.sh kept a box, so that its network has to stay."""
     errors=[]
     for region,(client,state,journal) in networks.items():
         try:cleanup(client,state,journal)
-        except Exception as exc:errors.append(f'{region}: {exc}; retain journal {journal}')
+        except Exception as exc:
+            if region in kept_in and isinstance(exc,NetworkInUse):
+                # A name of its own: the next run with this state dir reuses the plain journal name.
+                journal=journal.with_name(f"network-{region}-{state['vpc_id']}.json");save(journal,state)
+                print(f"NETWORK RETAINED: {state['vpc_id']} in {region}, for the kept box. {exc}. "
+                      f"{journal.parent}/run-{region}*.log has the KEPT RUNNING line that says how to rescue its result, and the security group to delete once it is gone. "
+                      f"After that, remove the network: python3 {ROOT}/lib/bench_network.py {journal}",file=sys.stderr,flush=True)
+                continue
+            errors.append(f'{region}: {exc}; retain journal {journal}')
     if errors:raise RuntimeError('Network cleanup incomplete: '+'; '.join(errors))
 
 
@@ -309,6 +339,7 @@ def per_cell_field(args, gateways, cells):
         return 0
     failed_regions=list(exclude_regions)
     args.source_commit=source_commit()  # once, so every batch and retry fetches the same tree
+    args.merged=[];args.listings=[];args.failed=False  # over every attempt
     for attempt in range(1,args.qualify_retries+1):
         rc=run_per_cell(args,sdk,region,units,max_boxes,cells,gateways,hour)
         if rc!=BQ_RC_REPLACE or attempt>=args.qualify_retries:
@@ -340,6 +371,10 @@ def record_merged(snapshot, listing):
     return True
 
 
+def unit_snapshots(out, unit):
+    return sorted((Path(out)/unit['gateway']/per_cell.slug(unit['cells'])).glob(f"result_{unit['gateway']}_*.json"))
+
+
 def run_per_cell(args, sdk, region, units, max_boxes, cells, gateways, hour):
     from bench_placement import capacity
     directory=args.state_dir.resolve()
@@ -369,9 +404,10 @@ def run_per_cell(args, sdk, region, units, max_boxes, cells, gateways, hour):
     save(directory/'plan.json',plan)
     networks={};children=[]
     install_interrupt()
-    # A qualification retry gets the same units back; the ones an earlier attempt measured carry `out`.
-    done_units=[u for u in units if 'out' in u];remaining=[u for u in units if 'out' not in u];merged=[]
-    listing=ROOT/'results'/'box-qualify'/f'measured-files-{run_id}.txt';history_failed=False
+    # A qualification retry gets the same units back; the ones an earlier attempt measured carry `out`, and the
+    # ones whose box was kept carry `kept`, the log that says how to rescue it.
+    done_units=[u for u in units if 'out' in u];remaining=[u for u in units if 'out' not in u and 'kept' not in u]
+    listing=ROOT/'results'/'box-qualify'/f'measured-files-{run_id}.txt';kept_box=False
     try:
         client,image=launch_region(sdk,region)
         if any(u['os_image']!=image['name'] for u in done_units):
@@ -400,41 +436,53 @@ def run_per_cell(args, sdk, region, units, max_boxes, cells, gateways, hour):
             save(directory/'plan.json',plan)
             print(f'batch {n}: {len(batch)} boxes ({len(remaining)-len(batch)} units after it)',flush=True)
             env=child_env(args,directory/region,region,image['ami_id'],state,f'{run_id}-b{n}',args.source_commit,extra)
-            log=(directory/f'run-{region}-b{n}.log').open('w')
+            batch_log=directory/f'run-{region}-b{n}.log';log=batch_log.open('w')
             child=subprocess.Popen(['bash',str(ROOT/'run-on-ec2.sh'),*[f"{u['gateway']}@{','.join(u['cells'])}" for u in batch]],env=env,cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
             log.close();children=[child]
             rc=child.wait()
-            if rc!=0:
+            if rc not in (0,RC_KEPT):
                 # FIRST FAILED BOX JOB ABORTS THE FIELD (run-on-ec2.sh already stopped its own peers).
                 if rc==BQ_RC_REPLACE:
+                    kept_box=kept_box or left_a_box(rc,batch_log)
                     print(f'QUALIFY REJECT: batch {n} failed box_qualify in {region} (rc={rc}); see {directory}/run-{region}-b{n}.log.',file=sys.stderr,flush=True)
                     return BQ_RC_REPLACE
                 print(f'FIELD ABORT: batch {n} failed (rc={rc}); see {directory}/run-{region}-b{n}.log. No further batch is launched.',file=sys.stderr,flush=True)
                 return 1
             batch_ids={id(u) for u in batch}
+            if rc==RC_KEPT:
+                kept_box=args.failed=True
+                for u in batch:
+                    if len(unit_snapshots(out_root,u))==1:continue
+                    u['kept']=str(batch_log)
+                    print(f"KEPT BOX: {u['gateway']}@{','.join(u['cells'])} was not pulled, and its box still runs: it may hold the finished result. Rescue it as the KEPT RUNNING line in {batch_log} says, before the box ends itself. "
+                          f"{u['gateway']} is not merged and this unit is not retried; the field goes on.",file=sys.stderr,flush=True)
+                batch=[u for u in batch if 'kept' not in u]
             for u in batch:u.update(out=str(out_root),os_image=image['name'])
             done_units+=batch;remaining=[u for u in remaining if id(u) not in batch_ids]
             # Merge every gateway whose units are now all measured.
             for g in sorted({u['gateway'] for u in batch}):
-                if any(u['gateway']==g for u in remaining):continue
+                if any(u['gateway']==g and 'out' not in u for u in units):continue
                 target=finish_gateway(g,[u for u in done_units if u['gateway']==g],out_root,run_id,candidate,cells,engine,args)
-                merged.append(target)
-                if not candidate and not record_merged(target,listing):history_failed=True
+                if candidate:continue
+                args.merged.append(target)
+                if str(listing) not in args.listings:args.listings.append(str(listing))
+                if not record_merged(target,listing):args.failed=True
         if not candidate:
-            if history_failed:return 1
-            print(f'merged {len(merged)} gateway snapshot(s); completion list {listing}')
-        return 0
+            print(f"merged {len(args.merged)} gateway snapshot(s); completion list {', '.join(args.listings) or 'none'}")
+        for u in units:
+            if 'kept' in u:print(f"NOT MERGED: {u['gateway']}, because the box of {','.join(u['cells'])} was kept; see {u['kept']}",file=sys.stderr)
+        return 1 if args.failed else 0
     finally:
-        stop_children(children)
-        cleanup_networks(networks)
+        with signals_ignored():
+            stop_children(children)
+            cleanup_networks(networks,{region} if kept_box else ())
 
 
 def finish_gateway(gateway, units, out_root, run_id, candidate, cells, engine, args):
     pieces=[]
     for u in units:
-        d=Path(u['out'])/gateway/per_cell.slug(u['cells'])
-        found=sorted(d.glob(f'result_{gateway}_*.json'))
-        if len(found)!=1:raise RuntimeError(f'{d}: expected exactly one snapshot, found {len(found)}')
+        found=unit_snapshots(u['out'],u)
+        if len(found)!=1:raise RuntimeError(f"{u['out']}/{gateway}/{per_cell.slug(u['cells'])}: expected exactly one snapshot, found {len(found)}")
         pieces.append(merge_cells.load_piece(found[0]))
     expect=None if candidate else merge_cells.full_grid()
     snap=merge_cells.merge(pieces,expect)

@@ -11,7 +11,7 @@ A fair, reproducible benchmark for self-hostable AI gateways. Every gateway runs
 - **Pinned provenance:** Container gateways pin both tag and `@sha256` digest in [`gateways/<name>/definition.json`](gateways/); source-built gateways pin exact commits in `build.sh`. The measured build ref and frozen engine commit are stamped into every snapshot.
 - **Open sponsorship:** On the Bench is built and maintained by the Busbar team, and Busbar is one of the entrants. Fairness is enforced structurally: one shared harness, zero per-gateway special-casing, full raw snapshots committed in the open. Read the code and re-run it yourself.
 
-## The Field (17 Gateways, 227 Declared Cells)
+## The Field (14 Gateways, 208 Declared Cells)
 
 Every gateway is evaluated across an **8x6 protocol matrix**: 48 pairs of what a client speaks against what an upstream speaks. OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini `generateContent`, Cohere Chat and Bedrock Converse are on both axes. AG-UI and the Vercel AI SDK's UI Message Stream are client-only, so they are rows and never columns. Both answer only as a stream, so those rows carry streaming numbers and no request-rate, latency or memory ones. Results taken before these two rows were added cover the first 36 pairs. Unsupported or untestable pairs are recorded without spending a measurement run; every declared supported cell runs the full latency, throughput frontier, CPU cost, streaming, and memory suite.
 
@@ -24,17 +24,16 @@ Every gateway is evaluated across an **8x6 protocol matrix**: 48 pairs of what a
 | `busbar` | Rust | Container (digest-pinned) | 36 | [`gateways/busbar/`](gateways/busbar/) |
 | `choreolabs` | Go | Unpacked containers (digest-pinned) | 8 | [`gateways/choreolabs/`](gateways/choreolabs/) |
 | `gomodel` | Go | Container (digest-pinned) | 15 | [`gateways/gomodel/`](gateways/gomodel/) |
-| `helicone` | Rust | Source (commit-pinned) | 5 | [`gateways/helicone/`](gateways/helicone/) |
 | `higress` | Other | Container (digest-pinned) | 13 | [`gateways/higress/`](gateways/higress/) |
 | `kaeso` | Rust | Container (digest-pinned) | 20 | [`gateways/kaeso/`](gateways/kaeso/) |
 | `kong` | Other | Container (digest-pinned) | 7 | [`gateways/kong/`](gateways/kong/) |
 | `litellm-python` | Python | Container (digest-pinned) | 26 | [`gateways/litellm-python/`](gateways/litellm-python/) |
-| `litellm-rust` | Rust | Source (commit-pinned) | 5 | [`gateways/litellm-rust/`](gateways/litellm-rust/) |
-| `one-api` | Go | Container (digest-pinned) | 5 | [`gateways/one-api/`](gateways/one-api/) |
+| `litellm-rust` | Rust | Source (commit-pinned) | 1 | [`gateways/litellm-rust/`](gateways/litellm-rust/) |
 | `plano` | Rust | Container (digest-pinned) | 7 | [`gateways/plano/`](gateways/plano/) |
 | `portkey` | Node | Container (digest-pinned) | 11 | [`gateways/portkey/`](gateways/portkey/) |
-| `tensorzero` | Rust | Container (digest-pinned) | 5 | [`gateways/tensorzero/`](gateways/tensorzero/) |
-| **Total** | | | **227** | |
+| **Total** | | | **208** | |
+
+`helicone`, `one-api` and `tensorzero` are archived ([`gateways/archived/`](gateways/archived/)): they are not measured again, and their last results stay on [onthebench.ai/gateways/archived](https://onthebench.ai/gateways/archived).
 
 Add a gateway or update how yours is configured by opening a PR with a [`gateways/<name>/definition.json`](gateways/README.md) manifest.
 
@@ -58,7 +57,7 @@ Every served cell records the following, except that the two client-only rows re
 
 - **Protocol capability & translation honesty:** Each ingress/egress pair is probed against the deterministic 6-protocol mock (`mock/`). Any gateway that proxies an ingress path verbatim instead of translating is rejected by the untranslated-passthrough guard. Bedrock endpoints requiring AWS SigV4 that reply `401`/`403` to bearer probes record `"unprobed_auth"` rather than a false negative.
 - **Added latency (us):** `gateway p99 - direct-to-mock p99` at concurrency 1 against a zero-delay mock, reported in microseconds so sub-millisecond overhead stays visible.
-- **Throughput frontier (req/s):** Six monotone tail-latency bounds (**1 ms, 5 ms, 10 ms, 50 ms, 100 ms**, and **unbounded**) extracted from one concurrency sweep. Each bound reports the highest rate achieved while 99% of requests stayed under the bound with zero failed requests, alongside every raw sweep rung and the actual observed tail. Rig-side socket/descriptor limits are detected and discarded rather than blamed on the gateway.
+- **Throughput frontier (req/s):** Six monotone tail-latency bounds (**1 ms, 5 ms, 10 ms, 50 ms, 100 ms**, and **unbounded**) extracted from one concurrency sweep. Each bound reports the highest rate at a concurrency whose p99 stayed under the bound with no failed requests, where each concurrency is read as the median of its windows (so a minority of its windows may have failed requests), alongside every raw sweep rung and the actual observed tail. Rig-side socket/descriptor limits are detected and discarded rather than blamed on the gateway.
 - **CPU cost per request (us CPU/req):** User plus system CPU time across the gateway's full process tree over a matched-concurrency load window, divided by completed requests, published alongside pinned-core utilization. Any window with request failures or major page faults withholds cost rather than publishing misleading numbers.
 - **Streaming overhead:** Against a paced mock stream (64 content deltas at 20 ms intervals) in the upstream provider's own framing, for OpenAI, Anthropic, AG-UI and UI Message Stream clients:
   - **Added TTFT (us):** First-event time minus direct-to-mock at concurrency 1.
@@ -86,7 +85,7 @@ See [`rig/frozen/README.md`](rig/frozen/README.md) for full frozen-rig and AWS S
 ### Prerequisites
 
 - **Cloud runs:** Bash 5.1+ (macOS ships 3.2; put a newer one on `PATH`), `ssh`, `rsync`, and a Python 3 virtual environment with [`lib/aws-sdk-requirements.txt`](lib/aws-sdk-requirements.txt) installed. Point `OTB_AWS_PYTHON` at that interpreter, set `OTB_AWS_ACCOUNT_ID` explicitly, and authenticate via `OTB_AWS_PROFILE`, standard AWS SDK environment credentials, or an authorized workload role. No credentials belong in the repo.
-- **Local / source runs:** Rust (`cargo`), Docker and Python 3. `helicone` and `litellm-rust` are built from source and `choreolabs` is unpacked from its two images; their `build.sh` installs the packages it needs with `apt-get`, so those three need Debian or Ubuntu with passwordless `sudo`.
+- **Local / source runs:** Rust (`cargo`), Docker and Python 3. `litellm-rust` is built from source and `choreolabs` is unpacked from its two images; their `build.sh` installs the packages it needs with `apt-get`, so those two need Debian or Ubuntu with passwordless `sudo`.
 
 ### 1. Run One Box per Gateway (`run-field.py` / `run-on-ec2.sh`)
 
@@ -206,6 +205,7 @@ KV namespace, which retains immutable dataset versions across deployments. Exact
 versions are recovered from Git history and addressed by SHA-256.
 
 The `verify` workflow runs the full site suites against the generated artifact, validates every
-gateway with the frozen native glibc engine and runs the auditors on every push and pull request.
+gateway with the frozen native glibc engine and runs the auditors on every push to `dev`, `qa` or `main`
+and on every pull request.
 The engine itself is built and tested only on request, by the `verify-engine` workflow at an exact
 commit. Production promotion follows the repository's protected-branch approval policy.

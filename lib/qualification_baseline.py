@@ -2,6 +2,7 @@
 """Resolve qualification history only for the exact instrument being launched."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import statistics
 import sys
@@ -16,7 +17,7 @@ def check_floor(value, source, min_rps=MIN_QUALIFY_RPS):
     if value is not None and value < min_rps:
         raise ValueError(
             f'Qualification baseline from {source} is {value:.0f} RPS, below hard direct c=32 '
-            f'floor of {min_rps} RPS (target 400k-500k); refusing to re-baseline a slow rig'
+            f'floor of {min_rps:.0f} RPS (target 400k-500k); refusing to re-baseline a slow rig'
         )
     return value
 
@@ -27,12 +28,14 @@ def median_for(records, engine, mock_sha, instance_type):
         # run-on-ec2.sh stamps "AWS <instance type> (...)"; every amd64 type runs the same mock binary.
         if not str(record.get('hardware') or '').startswith(f'AWS {instance_type} '):
             continue
-        rig=record.get('rig') or {}
-        if (rig.get('engine') or {}).get('commit') != engine or (rig.get('mock') or {}).get('sha256') != mock_sha:
-            continue
-        q=rig.get('box_qualify') or {};value=q.get('observed_rps')
-        if q.get('outcome') in ('pass','seed') and isinstance(value,(int,float)) and not isinstance(value,bool) and value>0:
-            values.append(value)
+        # A merged per-cell snapshot keeps each box's own observation in cell_runs[] (lib/merge_cells.py).
+        for box in record.get('cell_runs') or [record]:
+            rig=box.get('rig') or {}
+            if (rig.get('engine') or {}).get('commit') != engine or (rig.get('mock') or {}).get('sha256') != mock_sha:
+                continue
+            q=rig.get('box_qualify') or {};value=q.get('observed_rps')
+            if q.get('outcome') in ('pass','seed') and isinstance(value,(int,float)) and not isinstance(value,bool) and value>0:
+                values.append(value)
     return statistics.median(values) if values else None
 
 
@@ -78,5 +81,6 @@ def resolve(root, rig_dir, engine, arch, instance_type, min_rps=MIN_QUALIFY_RPS)
     return check_floor(value, 'snapshot history', min_rps=min_rps)
 
 if __name__=='__main__':
-    value=resolve(Path(sys.argv[1]),Path(sys.argv[2]),*sys.argv[3:])
+    # run-on-ec2.sh hands the same floor to the engine on the box.
+    value=resolve(Path(sys.argv[1]),Path(sys.argv[2]),*sys.argv[3:],min_rps=float(os.environ.get('OTB_QUALIFY_MIN_RPS') or MIN_QUALIFY_RPS))
     if value is not None:print(f'{value:.0f}',end='')

@@ -33,11 +33,12 @@ So classify every unbounded reading:
   DISCLOSED FLOOR - nothing above was probed, and `lower_bound` says so.
   TOP       - nothing above was probed and the artifact does NOT disclose it: the one failing exit.
 
-A rung is CLEAN only if every window at its concurrency served cleanly by the engine's own rule
-(`frontier::Rung::served_cleanly`: `ok > 0 and fail == 0`, mirrored by bench-audit.py's
-`rung_served_cleanly`). An absent `fail` is not zero failures - "measured nothing" and "measured no
-failures" are different facts - and a window that completed nothing (`ok == 0`, rate 0) is not a clean
-rung that "served more slowly", which would otherwise prove a turnover out of an empty window.
+A rung is CLEAN by the engine's own rule (`frontier::Rung::served_cleanly`: `ok > 0 and fail == 0`,
+mirrored by bench-audit.py's `rung_served_cleanly`), applied to the median of its windows where the
+snapshot's engine reads medians (lib/frontier_rungs.py), and to every one of its windows otherwise.
+An absent `fail` is not zero failures - "measured nothing" and "measured no failures" are different
+facts - and a window that completed nothing (`ok == 0`, rate 0) is not a clean rung that "served
+more slowly", which would otherwise prove a turnover out of an empty window.
 """
 import json
 import os
@@ -46,6 +47,7 @@ import sys
 # Anchored to this file, not the caller's cwd (bench-audit.py's ledger TOOL-03).
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
+from frontier_rungs import rungs_as_read  # noqa: E402
 from published_snapshots import published_snapshots  # noqa: E402
 
 
@@ -111,11 +113,13 @@ for p, owns in published:
                 continue
             at = f"{gw} {ing}>{eg}"
 
-            # Collapse repeated windows at one concurrency: a rung is clean only if EVERY window at
+            # Collapse repeated windows at one concurrency. An engine that reads medians has one entry per
+            # concurrency here. For any other, a rung is clean only if EVERY window at
             # that concurrency served cleanly (see `window_clean`), and its rate is the best window there.
             # `fails` is the failures counted, for display only - it never decides cleanliness.
             by_c = {}
-            for s in sweep:
+            for s in rungs_as_read(d, [{f: num(s.get(f)) for f in ("conc", "ok", "rps", "p99_us", "fail")}
+                                       for s in sweep]):
                 c = num(s.get("conc"))
                 if c is None:
                     continue

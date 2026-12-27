@@ -56,8 +56,8 @@ explained by the removed carry-over.
 ## Cost
 
 About (supported cells x per-cell time) + (boxes x ~10 min boot, image pull, qualification). For the
-227 cells declared `1` today that is roughly 38 extra box-hours of overhead (~$18 at $0.48/hour), traded
-for a field that finishes in under an hour once the quota allows ~230 boxes at once.
+208 cells declared `1` today that is roughly 35 extra box-hours of overhead (~$17 at $0.48/hour), traded
+for a field that finishes in under an hour once the quota allows ~210 boxes at once.
 
 ## As built
 
@@ -79,6 +79,9 @@ python3 run-field.py --placement per-cell --state-dir <dir> --rig-dir <rig> busb
   re-read before every batch. Gateways are packed first-fit-decreasing, a gateway larger than a batch
   is cut into batch-sized chunks. A batch is one `run-on-ec2.sh` invocation (arguments
   `<gw>@<cells>`); its first failed box job aborts it, and a failed batch aborts the field.
+- A kept box is not such a failure. When ssh to a box is lost, or its finished snapshot cannot be pulled, the
+  box is left running, because it may hold the only copy; it ends itself. Its batch goes on, and exits 77
+  when kept boxes are its only failures. The `KEPT RUNNING` lines name each one and the `harvest` command.
 - Each box still qualifies against the instrument-matched calibration; `box.json` beside its snapshot
   records instance id, region, attempt and cells. Pieces land in `results/cells/<run>/<gw>/<cell>/`
   (or `results/candidates/...`), never `results/snapshots/`; `harvest` honours the box's `cell` tag.

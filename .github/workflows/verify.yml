@@ -46,6 +46,7 @@ jobs:
         with:
           node-version: 22
       - run: node --test gateways/fetch-stars.test.mjs
+      - run: python3 bench-audit.py
       - run: npm ci --prefix site --ignore-scripts
       - run: node site/gen-data.mjs
       - run: node site/check-consistency.mjs site/data.json

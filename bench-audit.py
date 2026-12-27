@@ -35,6 +35,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+from frontier_rungs import rungs_as_read  # noqa: E402
+
 # ── where the board lives ─────────────────────────────────────────────────────────────────────────
 #
 # ANCHORED TO THIS FILE, NOT TO THE INVOKER'S CWD (ledger TOOL-03). `glob.glob("results/snapshots/…")`
@@ -277,13 +280,19 @@ METRIC_FIELDS = frozenset(
 RSS_FIELD_RE = re.compile(r"_rss_(?:[a-z0-9]+_)*mib$")
 
 
+# GATEWAY_BROKE_PROBE in site/snapshots.mjs: "untestable" because the gateway gave the probe no usable answer.
+GATEWAY_BROKE_PROBE_RE = re.compile(r"^(?:the gateway accepted the connection and "
+                                    r"(?:never answered|closed it without answering)|unparseable response:)")
+
+
 def _rig_lost(cell):
     """Did this run learn nothing about the cell, by the rig's fault alone? The same rule as 'rigLost' in
-    site/snapshots.mjs: one number, or one reason that may be the gateway's, is a finding."""
+    site/snapshots.mjs: one number, one reason that may be the gateway's, or a probe the gateway broke, is
+    a finding."""
     if not isinstance(cell, dict):
         return False
     if cell.get("served") == "untestable":
-        return True
+        return not any(GATEWAY_BROKE_PROBE_RE.search(str(cell.get(k) or "")) for k in ("reason", "verdict_note"))
     if cell.get("served") is not True:
         return False
 
@@ -1177,7 +1186,7 @@ def check_frontier_rates_are_monotone_in_the_bound(name, c):
         prev_rps, prev_key = rps, key
 
 
-def check_frontier_is_rederivable_from_its_sweep(name, c, ok_known=True):
+def check_frontier_is_rederivable_from_its_sweep(name, c, ok_known=True, snapshot=None):
     """Recompute every reading from `sweep_max_proxy` and demand the published one matches.
 
     THE STRONGEST CHECK IN THIS FILE, and the only one that verifies the engine's ARITHMETIC rather than
@@ -1205,11 +1214,14 @@ def check_frontier_is_rederivable_from_its_sweep(name, c, ok_known=True):
     when `ok` is absent, which is wider than the engine's rule rather than narrower, so its residual
     error is a missed catch and never a false alarm. With that in place the re-derivation runs on every
     board, exactly or approximately, and `ok_known` only records WHICH it was so the run can say so.
+
+    `snapshot` says which engine wrote the cell, and so whether a rung is a window or the median of one
+    concurrency's windows (lib/frontier_rungs.py). Without it, every window is a rung.
 """
     fr = frontier_of(c)
     if not fr:
         return
-    rungs = sweep_rungs(c)
+    rungs = rungs_as_read(snapshot or {}, sweep_rungs(c))
     if not rungs:
         # A frontier with no rungs under it is a summary with its evidence deleted. The engine cannot
         # produce it - no rungs means every reading is an absence - so a published rate here is a number
@@ -1277,8 +1289,9 @@ def check_frontier_is_rederivable_from_its_sweep(name, c, ok_known=True):
         # range while this bound still held, which is why `first_disqualified_conc` is the one reading
         # field the engine deliberately keeps OUT of the absences map (see `CellPerf::absences`).
         #
-        # RE-DERIVED PER CONCURRENCY, NOT PER RUNG. Rungs are per WINDOW - each concurrency appears
-        # WINDOWS_PER_RUNG times - so taking the min over any single non-qualifying rung let ONE
+        # RE-DERIVED PER CONCURRENCY, NOT PER RUNG. Where the engine reads the best window, rungs are
+        # per WINDOW - each concurrency appears WINDOWS_PER_RUNG times - so taking the min over any
+        # single non-qualifying rung let ONE
         # unlucky window disqualify its whole concurrency. helicone openai>openai in the 2026-08-01
         # run is the case: c=128 qualified in 1 of its 3 windows and failed the other two, so the old
         # rule called 128 the boundary while the gateway had demonstrably held it; c=256 qualified in
@@ -1981,7 +1994,7 @@ def main():
                 elif check is check_frontier_is_complete:
                     kw = {"frontier_known": frontier_known}
                 elif check is check_frontier_is_rederivable_from_its_sweep:
-                    kw = {"ok_known": ok_known}
+                    kw = {"ok_known": ok_known, "snapshot": d}
                 for v in check(f"{gw} {name}", c, **kw):
                     violations[check.__name__].append(v)
         for v in check_declaration_matches_what_we_measured(gw):

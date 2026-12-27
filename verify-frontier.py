@@ -20,6 +20,9 @@
 # one reading with no latency bound at all. Monotone non-decreasing across the bounds, because
 # relaxing a bound only ADDS rungs to the set the maximum is taken over.
 #
+# A rung is what the snapshot's own engine read: each window, or the median of one concurrency's windows.
+# lib/frontier_rungs.py decides which, for this tool, verify-turnover.py and bench-audit.py.
+#
 # WHERE THIS IS LESS PRECISE THAN THE ENGINE, and why that is safe: `SweepPoint` publishes `ok` now,
 # and where a rung carries it "served cleanly" is spelled exactly as the engine spells it, `ok > 0 and
 # fail == 0`. Snapshots measured before the field existed have no `ok`, and there it is approximated
@@ -35,6 +38,7 @@ import sys
 # from anywhere but the repo root, a cwd-relative glob found nothing and the tool printed PASS.
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
+from frontier_rungs import rungs_as_read  # noqa: E402
 from published_snapshots import every_cell, published_snapshots  # noqa: E402
 
 # Mirrors frontier::P99_BOUNDS_US. Parsed from the engine rather than hardcoded, so this cannot
@@ -151,7 +155,8 @@ def derive(rungs, bound_us, stopped=None):
     # the whole tool down mid-board. Treating an absent rate as the lowest candidate keeps the rung
     # eligible (which is the point of admitting it) without letting it win a maximum it cannot state.
     best = min(ok, key=lambda r: (-(r["rps"] if r["rps"] is not None else 0.0), r["conc"]))
-    # A CONCURRENCY IS DISQUALIFIED, NOT A RUNG. Rungs are recorded PER WINDOW (WINDOWS_PER_RUNG=3),
+    # A CONCURRENCY IS DISQUALIFIED, NOT A RUNG. Where the engine reads the best window, rungs are PER
+    # WINDOW (WINDOWS_PER_RUNG=3),
     # so every concurrency appears three times and one unlucky window is not a verdict on the level.
     # Asking "is there any failing rung above best" condemned concurrencies that two of their three
     # windows carried cleanly - the engine and bench-audit.py were both corrected to ask instead
@@ -200,7 +205,7 @@ def check(path, bounds_us, verbose, owns=every_cell):
             got_bounds = [r.get("p99_bound_us") for r in fr]
             if got_bounds != want_bounds:
                 problems.append(f"{at}: bounds {got_bounds} != declared {want_bounds}")
-            rungs = rungs_of(perf)
+            rungs = rungs_as_read(d, rungs_of(perf))
             if not rungs:
                 # Every reading absent beside an empty sweep is how a client-only protocol, or a sweep the
                 # rig stopped before its first window, is published. Only a rate needs a rung behind it.

@@ -417,6 +417,46 @@ def engine_shape_tests(failures):
             failures.append(f"a box 7% below baseline was rejected: {got}")
 
 
+def window_rule_tests(failures):
+    """The re-derivation reads repeated windows as the snapshot's own engine did: best window, or median."""
+    # At c=32 one window of three was clean, and it is the fastest on the ladder.
+    windows = [{"conc": conc, "rps": rps, "p99_us": p99, "fail": fail, "ok": rps} for conc, rps, p99, fail in (
+        (8, 100, 900, 0), (8, 104, 950, 0), (8, 102, 800, 0),
+        (16, 130, 1_500, 0), (16, 118, 1_400, 0), (16, 120, 6_000, 0),
+        (32, 150, 2_500, 0), (32, 90, 2_400, 1), (32, 95, 2_600, 2),
+        (64, 80, 3_000, 3), (64, 81, 3_100, 3), (64, 82, 3_200, 3))]
+    pair = [w for w in windows if (w["conc"], w["rps"]) != (32, 95)]
+
+    def published(rungs, one_ms, others):
+        """A cell over `rungs`; a reading is (rps, concurrency, p99_us, first_disqualified_conc)."""
+        fields = ("rps", "concurrency", "p99_us", "first_disqualified_conc")
+        return cell(perf__sweep_max_proxy=rungs, perf__frontier=[
+            {"p99_bound_us": r["p99_bound_us"], "lower_bound": False,
+             **dict(zip(fields, one_ms if r["p99_bound_us"] == 1_000 else others))} for r in _BASE_FRONTIER])
+
+    best = published(windows, (104, 8, 950, 16), (150, 32, 2_500, 64))
+    medians = published(windows, (102, 8, 900, 16), (120, 16, 1_500, 32))
+    # Two windows have two middles: p99 and failures take the lower one in the engines known by commit only,
+    # the higher one in an engine that states the rule.
+    lower = published(pair, (102, 8, 900, 16), (120, 16, 1_500, 64))
+    upper = published(pair, (102, 8, 900, 16), (120, 16, 1_500, 32))
+    wrong = published(windows, (102, 8, 900, 16), (121, 16, 1_500, 32))
+    stated = {"perf.frontier": "At one bound, each concurrency is read as the median of its windows. More text."}
+    for engine, sha, definitions, accepts, rejects in (
+            ("d240badd", "d240badd966933fa19eec0606b2d1f3945f18ad2", {}, [best], [medians, wrong]),
+            ("91f139a7", "91f139a7c1ea84eaa93f57a7d582d477d70c932f", {}, [medians, lower], [best, upper, wrong]),
+            ("4b52e696", "4b52e696d248f911580fe1bee710c10546d38309", {}, [medians, lower], [best, upper, wrong]),
+            ("a later engine", ENGINE_SHA, stated, [medians, upper], [best, lower, wrong])):
+        for wanted, cells in ((True, accepts), (False, rejects)):
+            for c in cells:
+                last = c["perf"]["frontier"][-1]
+                with isolated(failures, f"window rule of {engine}: {last}"):
+                    doc = {**snapshot("gw", {"openai": c}, sha), "definitions": definitions}
+                    _rc, out = run_main({"result_gw_2026-12-27T00-00-00Z.json": doc})
+                    if ("check_frontier_is_rederivable_from_its_sweep\n" not in out) != wanted:
+                        failures.append(f"{engine}: wanted accepted={wanted} for {last}, got:\n{out}")
+
+
 def layering_tests(failures):
     """A scoped re-run must leave the audit looking at the cells the site publishes (site/snapshots.mjs)."""
     with isolated(failures, "METRIC_FIELDS matches site/seal.mjs"):
@@ -425,6 +465,12 @@ def layering_tests(failures):
         fields = {name for body in lists for name in re.findall(r'"(\w+)"', body)}
         if len(lists) != 5 or fields != audit.METRIC_FIELDS:
             failures.append(f"METRIC_FIELDS differs from site/seal.mjs: {sorted(fields ^ audit.METRIC_FIELDS)}")
+
+    with isolated(failures, "GATEWAY_BROKE_PROBE_RE matches site/snapshots.mjs"):
+        with open(os.path.join(HERE, "site", "snapshots.mjs")) as fh:
+            site = re.search(r"const GATEWAY_BROKE_PROBE = /(.*)/;", fh.read()).group(1)
+        if audit.GATEWAY_BROKE_PROBE_RE.pattern != site:
+            failures.append(f"GATEWAY_BROKE_PROBE_RE differs from site/snapshots.mjs: {site}")
 
     def blank(*reasons, **over):
         """A served cell on which nothing was measured."""
@@ -436,6 +482,13 @@ def layering_tests(failures):
     for what, was, scoped, kept in (
             ("untestable over a measured cell", base, lost, True),
             ("untestable over an untestable cell", dict(lost, reason="harness_error"), lost, False),
+            ("a probe the gateway never answered", base,
+             dict(lost, reason="the gateway accepted the connection and never answered"), False),
+            ("a probe the gateway hung up on", base,
+             dict(lost, verdict_note="the gateway accepted the connection and closed it without answering: eof"), False),
+            ("a probe answered with garbage", base, dict(lost, reason="unparseable response: bad status line"), False),
+            ("a probe the rig could not send", base,
+             dict(lost, reason="harness_error", verdict_note="connect: refused (not an unparseable response: none came)"), True),
             ("a gateway failure over a measured cell", base, {"served": "failed"}, False),
             ("every absence the rig's", base, blank("harness_error", "rig_limited", "untestable"), True),
             ("one absence that may be the gateway's", base, blank("harness_error", "not_measured"), False),
@@ -676,6 +729,7 @@ def main():
 
     wedge_boundary_tests(failures)
     engine_shape_tests(failures)
+    window_rule_tests(failures)
     layering_tests(failures)
 
     # The other side of the two new definition-of-done checks: an absence WITH its reason, and a
@@ -1161,12 +1215,8 @@ def main():
             failures.append("snapshot_paths() returned a relative path - it will re-resolve against cwd")
 
     # The per-gateway invariant is driven off real definitions, since its subject is what the repo
-    # actually declares. Pre-declared so the final summary can still read `declared_and_untestable`
-    # even if this block's isolated() catches a raise partway through.
-    declared_and_untestable = []
-    bifrost_clean = []
+    # actually declares.
     with isolated(failures, "per-gateway: declaration vs. untestable"):
-        declared_and_untestable = list(audit.check_declaration_matches_what_we_measured("one-api"))
         bifrost_clean = list(audit.check_declaration_matches_what_we_measured("bifrost"))
         if bifrost_clean:
             failures.append(f"bifrost declares nothing it marks untestable, but the check fired: {bifrost_clean}")
@@ -1227,8 +1277,6 @@ def main():
     if failures:
         return 1
     print(f"PASS: {len(REJECTS)} checks each reject their own violation and accept a clean cell.")
-    if declared_and_untestable:
-        print(f"note: one-api still declares {len(declared_and_untestable)} cell(s) it marks untestable")
     return 0
 
 

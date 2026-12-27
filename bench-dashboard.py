@@ -174,7 +174,7 @@ UNIT_CELLS_RE = re.compile(r"\] launched \S+ for cells (\S+)")
 # The last line run-on-ec2.sh (or lib/ssh_trust.py) logs for a job that ends without DONE or INCOMPLETE.
 FAILED_RE = re.compile(r"\] (REFUSING: |run-instances FAILED|could not write \S+box\.json|wait running FAILED|"
                        r"ssh never came up|PROVISION FAILED|FETCH FAILED|CANDIDATE: archive upload failed|"
-                       r"SKIPPED - )|could not authenticate the SSH key")
+                       r"RIG COPY FAILED|SKIPPED - )|could not authenticate the SSH key")
 
 # A CELL IS SERVED ONLY IF THE ENGINE SAID SO. This used to count anything whose verdict was not a
 # known skip, which is fail-open: a new line shaped like `[cell N/M] <id>: <anything>` silently became a
@@ -274,7 +274,7 @@ def local_state(path):
         elif "INCOMPLETE" in ln:
             st["terminal"] = "INCOMPLETE"
         elif "launching a replacement box" in ln:
-            st.update(ip=None, measuring=None)  # both described the box that was just rejected
+            st.update(ip=None, measuring=None, terminal=None, why=None)  # all described the box just rejected
         elif FAILED_RE.search(ln):
             st["terminal"], st["why"] = "FAILED", ln[FAILED_RE.search(ln).start():].lstrip("] ")
     return st

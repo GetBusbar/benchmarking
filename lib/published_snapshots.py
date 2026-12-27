@@ -27,18 +27,21 @@ def published_snapshots(here):
     and missing names the files the board publishes that are not on disk.
 
     site/data.json names a gateway's base run in snapshot_file; a cell layered in from a newer scoped run
-    names its own file in __run. When the board names no run, every file it could publish is returned:
+    names its own file in __run. An archived gateway names its final run the same way, unless that run was
+    withdrawn. When no gateway on the board names a run, every file it could publish is returned:
     all but withdrawn runs and candidate checks."""
     every = sorted(glob.glob(os.path.join(here, "results", "snapshots", "*.json")))
     try:
         with open(os.path.join(here, "site", "data.json")) as f:
-            gateways = json.load(f).get("gateways") or []
+            board = json.load(f)
     except (OSError, ValueError):
-        gateways = []
+        board = {}
+    gateways = [g for g in board.get("gateways") or [] if g.get("snapshot_file")]
+    if gateways:
+        gateways += [g for g in board.get("archived_gateways") or []
+                     if g.get("snapshot_file") and not g.get("withdrawn")]
     owners = {}
     for g in gateways:
-        if not g.get("snapshot_file"):
-            continue
         base = os.path.basename(g["snapshot_file"])
         layered = {}
         for egress, up in ((g.get("matrix") or {}).get("upstreams") or {}).items():

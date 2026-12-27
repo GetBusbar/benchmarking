@@ -136,6 +136,7 @@ with tempfile.TemporaryDirectory() as td:
                   "[10:00:00] [x] ssh never came up",
                   "[10:00:00] [x] PROVISION FAILED (deps did not install; see above) - tearing down this box",
                   "[10:00:00] [x] FETCH FAILED (rc=1) - harness incomplete; refusing to measure a partial tree",
+                  "[10:00:00] [x] RIG COPY FAILED: the rig on the box did not pass its checksums or could not be set up",
                   "[10:00:00] [x] CANDIDATE: archive upload failed",
                   "[10:00:00] [x] SKIPPED - 3 boxes in a row failed box qualification; NOT publishing x this run"):
         with open(p, "w") as f:
@@ -144,6 +145,7 @@ with tempfile.TemporaryDirectory() as td:
         check(f"row_for: '{_line[:44]}...' ends the job as bad", (_row["done"], _row["bad"]), (False, True))
     with open(p, "w") as f:
         f.write("[10:00:00] [x] ip=1.2.3.4 - authenticating\n[10:05:00] [x] running x now\n"
+                "[10:05:59] [x] INCOMPLETE (the run crashed, measured nothing, or failed to pull)\n"
                 "[10:06:00] [x] box FAILED qualification on attempt 1/3 - terminated it, "
                 "launching a replacement box\n")
     st = bd.local_state(p)
