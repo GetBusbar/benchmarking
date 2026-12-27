@@ -2228,6 +2228,58 @@
     "f33ab405e1e3320b04c6d207e0d48da369ad61390abd0ca745605162c0bf4363": {
       "gateway": "choreolabs",
       "reason": "Superseded field otb-20261110T173446Z on engine d240badd (history line for 2026-12-01T23:24:37Z); replaced by field otb-20261226T063701Z on 91f139a7."
+    },
+    "2611ed75911c2793894770ad87636b3e996a8f376c6e38519577625de6d83c9a": {
+      "gateway": "agentgateway",
+      "reason": "Superseded field otb-20261226T063701Z on engine 91f139a7 (6x6 matrix); replaced by the 8x6+companions glibc field on 4b52e696. Raw file retained in Git."
+    },
+    "44fcbb3fb7f95cf84eefc58a019f585e22cae6dbe286ad303fc053381e9c62e6": {
+      "gateway": "aisix",
+      "reason": "Superseded field otb-20261226T063701Z on engine 91f139a7 (6x6 matrix); replaced by the 8x6+companions glibc field on 4b52e696. Raw file retained in Git."
+    },
+    "6b6c195457cd3ddf566380d82cdc120019c0ce8c108370a44a9ea547da2429b6": {
+      "gateway": "apisix",
+      "reason": "Superseded field otb-20261226T063701Z on engine 91f139a7 (6x6 matrix); replaced by the 8x6+companions glibc field on 4b52e696. Raw file retained in Git."
+    },
+    "31205f02d2baaa44bcbdf1903a777337bc164a0d2fe3297dd327c2abcfb5bcce": {
+      "gateway": "bifrost",
+      "reason": "Superseded field otb-20261226T063701Z on engine 91f139a7 (6x6 matrix); replaced by the 8x6+companions glibc field on 4b52e696. Raw file retained in Git."
+    },
+    "ced3257fdc6711cf56b59b95d12b0bfad4695ec9a883be1fed768d76260f7858": {
+      "gateway": "busbar",
+      "reason": "Superseded field otb-20261226T063701Z on engine 91f139a7 (6x6 matrix); replaced by the 8x6+companions glibc field on 4b52e696. Raw file retained in Git."
+    },
+    "faada2da1c9db2bdea3a1e3e8a00760ae91525b54003377f53a5b1e5a809a7c7": {
+      "gateway": "choreolabs",
+      "reason": "Superseded field otb-20261226T063701Z on engine 91f139a7 (6x6 matrix); replaced by the 8x6+companions glibc field on 4b52e696. Raw file retained in Git."
+    },
+    "f81948f6df90ca8ee52b036e5a51ba4bab3478a3f9bdf29638e22509c200ba3d": {
+      "gateway": "gomodel",
+      "reason": "Superseded field otb-20261226T063701Z on engine 91f139a7 (6x6 matrix); replaced by the 8x6+companions glibc field on 4b52e696. Raw file retained in Git."
+    },
+    "a41a273d2bcc17ab80382d7d87790e4dc4683716c991af7963629ba53cafd3b0": {
+      "gateway": "higress",
+      "reason": "Superseded field otb-20261226T063701Z on engine 91f139a7 (6x6 matrix); replaced by the 8x6+companions glibc field on 4b52e696. Raw file retained in Git."
+    },
+    "6c1b8891a0b9a2d56071c9ccaa6632a18ecf7e98244d605abf07a8426452125d": {
+      "gateway": "kong",
+      "reason": "Superseded field otb-20261226T063701Z on engine 91f139a7 (6x6 matrix); replaced by the 8x6+companions glibc field on 4b52e696. Raw file retained in Git."
+    },
+    "78a50ba8fcbb7f726951e2a69942d1033e1faebe7db62d49adddd83fd4452e50": {
+      "gateway": "litellm-python",
+      "reason": "Superseded field otb-20261226T063701Z on engine 91f139a7 (6x6 matrix); replaced by the 8x6+companions glibc field on 4b52e696. Raw file retained in Git."
+    },
+    "f5c24aa49707abbfbb82bba31fdf64d0a9bd5362c94c1edb79b02329d32b4ed2": {
+      "gateway": "litellm-rust",
+      "reason": "Superseded field otb-20261226T063701Z on engine 91f139a7 (6x6 matrix); replaced by the 8x6+companions glibc field on 4b52e696. Raw file retained in Git."
+    },
+    "6e0566df05bed59d91d9fa0088c7366727824450edd98e66b5d13be9cd0a00df": {
+      "gateway": "plano",
+      "reason": "Superseded field otb-20261226T063701Z on engine 91f139a7 (6x6 matrix); replaced by the 8x6+companions glibc field on 4b52e696. Raw file retained in Git."
+    },
+    "72bb3df264253f4cca7f1373126075c3b1edc806d0439a5c02afebeda44454f9": {
+      "gateway": "portkey",
+      "reason": "Superseded field otb-20261226T063701Z on engine 91f139a7 (6x6 matrix); replaced by the 8x6+companions glibc field on 4b52e696. Raw file retained in Git."
     }
   }
 }
