@@ -2267,8 +2267,10 @@ mod tests {
 
     #[test]
     fn companion_early_exit_aborts_immediately_with_logs_and_cleans_up_earlier_companions() {
-        let mut runner = FakeCompanionRunner::default();
-        runner.exit_early_on = Some("cache".into());
+        let mut runner = FakeCompanionRunner {
+            exit_early_on: Some("cache".into()),
+            ..Default::default()
+        };
         runner
             .logs_by_name
             .insert("cache".into(), "segfault on boot".into());
@@ -2321,8 +2323,10 @@ mod tests {
 
     #[test]
     fn stop_companions_continues_stopping_remaining_companions_when_one_fails() {
-        let mut runner = FakeCompanionRunner::default();
-        runner.stop_fail_on = Some("cache".into());
+        let mut runner = FakeCompanionRunner {
+            stop_fail_on: Some("cache".into()),
+            ..Default::default()
+        };
         let specs = vec![
             companion("db", "gw-db-bench", Some(5432), "0-3"),
             companion("cache", "gw-cache-bench", Some(6379), "0-3"),
