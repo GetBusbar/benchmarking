@@ -91,7 +91,10 @@ def request(operation, options):
         elif key == 'instance-market-options':
             if len(values) != 1:
                 raise ValueError('instance-market-options requires one value')
-            result['InstanceMarketOptions'] = _parse_market_options(values[0])
+            mo = _parse_market_options(values[0])
+            if not isinstance(mo, dict) or mo.get('MarketType') != 'spot':
+                raise ValueError('instance-market-options only supports MarketType=spot')
+            result['InstanceMarketOptions'] = mo
         elif key == 'latest':
             if values: raise ValueError('latest takes no value')
             result['Latest'] = True

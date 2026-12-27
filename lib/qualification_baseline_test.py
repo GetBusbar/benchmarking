@@ -1,6 +1,11 @@
-import hashlib, json, tempfile, unittest
+import hashlib
+import json
+import os
+import tempfile
+import unittest
 from pathlib import Path
-from qualification_baseline import calibration_file, median_for
+from qualification_baseline import MIN_QUALIFY_RPS, calibration_file, median_for, resolve
+
 
 class BaselineTests(unittest.TestCase):
     def record(self,engine='new',mock='mock',rate=100,outcome='pass',instance='m7a.4xlarge'):
@@ -17,26 +22,62 @@ class BaselineTests(unittest.TestCase):
     def test_absence_is_not_zero_or_a_valid_reference(self):
         self.assertIsNone(median_for([self.record(rate=None),self.record(rate=True),self.record(rate=0)],'new','mock','m7a.4xlarge'))
     def test_calibration_file_prefers_newest_matching_calibration(self):
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as td:
             root = Path(td)
             (root / 'results' / 'calibrations').mkdir(parents=True)
-            rig = root / 'rig'; rig.mkdir()
-            (rig / 'mock-arm64').write_bytes(b'm'); (rig / 'otb-arm64').write_bytes(b'o')
-            msha = hashlib.sha256(b'm').hexdigest(); osha = hashlib.sha256(b'o').hexdigest()
+            rig = root / 'rig'
+            rig.mkdir()
+            (rig / 'mock-arm64').write_bytes(b'm')
+            (rig / 'otb-arm64').write_bytes(b'o')
+            msha = hashlib.sha256(b'm').hexdigest()
+            osha = hashlib.sha256(b'o').hexdigest()
             base = {'engine_commit': 'eng1', 'mock_sha256': msha, 'load_generator_sha256': osha, 'instance_type': 'm7g.4xlarge'}
-            (root / 'results' / 'calibrations' / '2026-11-10-eng1-arm64.json').write_text(json.dumps({**base, 'observations': [{'rps': 96199, 'fail': 0}]}))
-            (root / 'results' / 'calibrations' / '2026-12-22-eng1-arm64.json').write_text(json.dumps({**base, 'observations': [{'rps': 105000, 'fail': 0}]}))
+            (root / 'results' / 'calibrations' / '2026-11-10-eng1-arm64.json').write_text(json.dumps({**base, 'observations': [{'rps': 450000, 'fail': 0}]}))
+            (root / 'results' / 'calibrations' / '2026-12-22-eng1-arm64.json').write_text(json.dumps({**base, 'observations': [{'rps': 485000, 'fail': 0}]}))
             picked = calibration_file(root, rig, 'eng1', 'arm64', 'm7g.4xlarge')
             self.assertEqual(picked.name, '2026-12-22-eng1-arm64.json')
+
     def test_x86_and_m7a_calibration_file_lookup(self):
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as td:
             root = Path(td)
             (root / 'results' / 'calibrations').mkdir(parents=True)
-            rig = root / 'rig'; rig.mkdir()
-            (rig / 'mock-x86').write_bytes(b'mx'); (rig / 'otb-x86').write_bytes(b'ox')
-            msha = hashlib.sha256(b'mx').hexdigest(); osha = hashlib.sha256(b'ox').hexdigest()
+            rig = root / 'rig'
+            rig.mkdir()
+            (rig / 'mock-x86').write_bytes(b'mx')
+            (rig / 'otb-x86').write_bytes(b'ox')
+            msha = hashlib.sha256(b'mx').hexdigest()
+            osha = hashlib.sha256(b'ox').hexdigest()
             base = {'engine_commit': 'eng1', 'mock_sha256': msha, 'load_generator_sha256': osha, 'instance_type': 'm7a.4xlarge'}
             (root / 'results' / 'calibrations' / '2026-12-26-eng1-m7a.json').write_text(json.dumps({**base, 'observations': [{'rps': 410000, 'fail': 0}]}))
             picked = calibration_file(root, rig, 'eng1', 'x86', 'm7a.4xlarge')
             self.assertEqual(picked.name, '2026-12-26-eng1-m7a.json')
-if __name__=='__main__':unittest.main()
+
+    def test_resolve_rejects_calibration_below_hard_floor(self):
+        with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
+            root = Path(tmp)
+            rig_dir = root / 'rig'
+            cal_dir = root / 'results' / 'calibrations'
+            rig_dir.mkdir(parents=True)
+            cal_dir.mkdir(parents=True)
+            mock_bytes = b'mock-bin'
+            otb_bytes = b'otb-bin'
+            (rig_dir / 'mock-arm64').write_bytes(mock_bytes)
+            (rig_dir / 'otb-arm64').write_bytes(otb_bytes)
+            cal = {
+                'engine_commit': 'a' * 40,
+                'mock_sha256': hashlib.sha256(mock_bytes).hexdigest(),
+                'load_generator_sha256': hashlib.sha256(otb_bytes).hexdigest(),
+                'instance_type': 'm7g.4xlarge',
+                'observations': [{'rps': 94_000, 'fail': 0}, {'rps': 95_000, 'fail': 0}],
+            }
+            (cal_dir / 'slow.json').write_text(json.dumps(cal))
+            with self.assertRaisesRegex(ValueError, str(MIN_QUALIFY_RPS)):
+                resolve(root, rig_dir, 'a' * 40, 'arm64', 'm7g.4xlarge')
+
+            cal['observations'] = [{'rps': 460_000, 'fail': 0}, {'rps': 480_000, 'fail': 0}]
+            (cal_dir / 'slow.json').write_text(json.dumps(cal))
+            self.assertEqual(resolve(root, rig_dir, 'a' * 40, 'arm64', 'm7g.4xlarge'), 470_000)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -20,6 +20,7 @@ awsRegion  boot      # local.rs: \"bedrock requires aws_region\" - boot fails wi
 AWS_ACCESS_KEY_ID     boot   # the bedrock provider signs SigV4 from the AWS env; absent = no egress
 AWS_SECRET_ACCESS_KEY boot
 AWS_REGION            boot
+AGENTGATEWAY_BEDROCK_RUNTIME_CONVERSE upstream # v1.8.0+ defaults Bedrock Runtime to InvokeModel native endpoints; keep Converse wire for the matrix's Bedrock column
 
 custom     upstream  # v1.7.0 public custom-provider schema describes the mock upstream API formats
 formats    upstream  # Chat and Responses aliases select distinct matrix wires; no scheduler/cache/retry change

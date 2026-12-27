@@ -27,7 +27,7 @@
   "lang": "Rust",
   "launch": {
     "args": [],
-    "image": "katanemo/plano:0.4.40@sha256:789a769902402664c3a851827b9c58d018a54dfc6ff476103b302e5adaaf5bc9",
+    "image": "katanemo/plano:0.4.40@sha256:9eb6643b281771703083715c747b591beb71838e2cbad3e31a033d11dcb9479c",
     "kind": "docker",
     "mounts": [
       {

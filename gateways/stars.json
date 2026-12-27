@@ -34,11 +34,6 @@
   "first_commit": "2025-12-13",
   "as_of": "2026-12-27"
  },
- "helicone": {
-  "stars": 655,
-  "first_commit": "2025-04-01",
-  "as_of": "2026-12-27"
- },
  "higress": {
   "stars": 10040,
   "first_commit": "2022-10-27",
@@ -64,11 +59,6 @@
   "first_commit": "2023-07-27",
   "as_of": "2026-12-27"
  },
- "one-api": {
-  "stars": 37629,
-  "first_commit": "2023-04-22",
-  "as_of": "2026-12-27"
- },
  "plano": {
   "stars": 7161,
   "first_commit": "2024-07-09",
@@ -77,11 +67,6 @@
  "portkey": {
   "stars": 13571,
   "first_commit": "2023-08-23",
-  "as_of": "2026-12-27"
- },
- "tensorzero": {
-  "stars": 11705,
-  "first_commit": "2024-07-16",
   "as_of": "2026-12-27"
  }
 }

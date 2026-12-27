@@ -1,0 +1,42 @@
+{
+  "policy": "A gateway is moved to Archived Gateways when its upstream repository is archived on GitHub or has had no upstream commits for 365+ days. Archived gateways are no longer re-benchmarked on new engine revisions; their final recorded measurements remain preserved with the exact engine commit and run date that produced them.",
+  "gateways": [
+    {
+      "key": "helicone",
+      "display": "Helicone",
+      "lang": "Rust",
+      "repo": "https://github.com/Helicone/ai-gateway",
+      "version": "v0.2.0-beta.30",
+      "archived_at": "2026-12-26",
+      "last_commit_date": "2025-11-21",
+      "last_code_commit_date": "2025-07-30",
+      "github_archived": false,
+      "reason": "No upstream commits in 365+ days (last commit 2025-11-21, last code commit 2025-07-30; project acquired by Experiential Labs).",
+      "snapshot_file": "result_helicone_2026-11-10T17-39-37Z.json"
+    },
+    {
+      "key": "one-api",
+      "display": "One-API",
+      "lang": "Go",
+      "repo": "https://github.com/songquanpeng/one-api",
+      "version": "v0.6.10",
+      "archived_at": "2026-12-26",
+      "last_commit_date": "2025-02-21",
+      "github_archived": false,
+      "reason": "No upstream commits in 365+ days (last commit 2025-02-21; final release v0.6.10 on 2025-02-02).",
+      "snapshot_file": "result_one-api_2026-11-10T17-39-58Z.json"
+    },
+    {
+      "key": "tensorzero",
+      "display": "TensorZero",
+      "lang": "Rust",
+      "repo": "https://github.com/tensorzero/tensorzero",
+      "version": "2026.6.0",
+      "archived_at": "2026-12-26",
+      "last_commit_date": "2026-06-04",
+      "github_archived": true,
+      "reason": "Upstream repository archived on GitHub on 2026-06-11 (last commit 2026-06-04, final release 2026.6.0).",
+      "snapshot_file": "result_tensorzero_2026-11-10T17-40-04Z.json"
+    }
+  ]
+}

@@ -193,3 +193,19 @@ bash lib/run_tests.sh
 - **Security disclosures:** See [`SECURITY.md`](SECURITY.md).
 - **Code license:** [`LICENSE`](LICENSE) (Apache 2.0).
 - **Benchmark dataset license:** [`DATA-LICENSE.md`](DATA-LICENSE.md).
+
+## Production & Publication
+
+Production is built from `main`, including its committed results and full Git history.
+The `deploy-website` GitHub workflow publishes it on every push to `main` that changes results,
+gateways or the site, nightly (which also refreshes the GitHub star counts), and on demand. It
+checks out `main`, runs the checks, and invokes `site/publish.mjs`. The publisher deploys a Worker with static assets
+on `onthebench.ai/*`; it does not deploy a JavaScript-only Pages shell. The existing analytics
+relay routes remain separate. `site/wrangler.jsonc` declares the route and the `PUBLICATIONS`
+KV namespace, which retains immutable dataset versions across deployments. Exact raw run
+versions are recovered from Git history and addressed by SHA-256.
+
+The `verify` workflow runs the full site suites against the generated artifact, validates every
+gateway with the frozen native glibc engine and runs the auditors on every push and pull request.
+The engine itself is built and tested only on request, by the `verify-engine` workflow at an exact
+commit. Production promotion follows the repository's protected-branch approval policy.
