@@ -1179,11 +1179,50 @@ bench_gateway_once() {
   if [ "${BENCH_SPOT:-0}" = 1 ]; then
     _spot_args=(--instance-market-options 'MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}')
   fi
+  local _prebaked="${BENCH_PREBAKED_AMI:-0}"
+  case "$_prebaked" in 0|1) ;; *) _prebaked=0 ;; esac
+  # 0 only when git finds no mention of cargo in this gateway's directory, or no build script declared in its
+  # manifest (nothing runs an undeclared one); an error counts as needing it.
+  local _needs_cargo=1; git -C "$HERE" grep -qw cargo "$BENCH_COMMIT" -- "gateways/$gw" || { [ $? -ne 1 ] || _needs_cargo=0; }
+  git -C "$HERE" grep -q '"build"' "$BENCH_COMMIT" -- "gateways/$gw/definition.json" || { [ $? -ne 1 ] || _needs_cargo=0; }
+  local _needs_build=1; git -C "$HERE" grep -q '"build"' "$BENCH_COMMIT" -- "gateways/$gw/definition.json" || { [ $? -ne 1 ] || _needs_build=0; }
+  local _ud_extra_pkgs=""
+  [ "$_needs_build" = 1 ] && _ud_extra_pkgs=" git build-essential"
+  # Overlap bare-box base package installation with the ~42-64s EC2 boot + console host-key wait.
+  # shutdown -h runs FIRST so the leaked-box cost safety net is always armed even if apt fails.
+  local _user_data
+  _user_data="$(cat <<EOF
+#!/bin/bash
+shutdown -h +${BENCH_MAX_MIN}
+exec >>/var/log/otb-userdata.log 2>&1
+if [ "${_prebaked}" = 1 ] \\
+  && command -v docker >/dev/null \\
+  && command -v curl >/dev/null \\
+  && command -v jq >/dev/null \\
+  && python3 -c "import psutil" 2>/dev/null \\
+  && grep -q "1048576" /etc/docker/daemon.json 2>/dev/null; then
+  exit 0
+fi
+for _ in 1 2 3; do
+  NEEDRESTART_MODE=l apt-get -o DPkg::Lock::Timeout=60 update -q && break
+  sleep 5
+done
+for _ in 1 2 3; do
+  NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y -q docker.io curl ca-certificates jq python3-psutil${_ud_extra_pkgs} && break
+  sleep 5
+done
+usermod -aG docker ubuntu 2>/dev/null || true
+mkdir -p /etc/docker
+printf '%s\n' '{ "default-ulimits": { "nofile": { "Name": "nofile", "Hard": 1048576, "Soft": 1048576 } } }' > /etc/docker/daemon.json
+systemctl enable --now docker >/dev/null 2>&1 || true
+systemctl restart docker >/dev/null 2>&1 || service docker restart >/dev/null 2>&1 || true
+EOF
+)"
   _placed=$(bench-aws ec2 run-instances --image-id "$AMI" --instance-type "$ITYPE" --key-name "$KEYNAME" \
     --security-group-ids "$SG" ${BENCH_SUBNET_ID:+--subnet-id "$BENCH_SUBNET_ID"} \
     "${_spot_args[@]}" \
     --instance-initiated-shutdown-behavior terminate \
-    --user-data "$(printf '#!/bin/bash\nshutdown -h +%s\n' "$BENCH_MAX_MIN")" \
+    --user-data "$_user_data" \
     --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":200,"VolumeType":"gp3","Encrypted":true,"DeleteOnTermination":true}}]' \
     --tag-specifications '[{"ResourceType":"instance","Tags":[{"Key":"Name","Value":"'"$tag"'"},{"Key":"purpose","Value":"gateway-bench"},{"Key":"run","Value":"'"$RUN_ID"'"}'"$celltag"']}]' \
     --query 'Instances[0].[InstanceId,Placement.AvailabilityZone]' --output text 2>>"$glog") || { glog_echo "run-instances FAILED: $(tail -1 "$glog" | sed 's/.*: //' | cut -c1-140)"; return 1; }
@@ -1216,8 +1255,8 @@ bench_gateway_once() {
   local ok=0; for _ in $(seq 1 40); do ssh "${SSHOPT[@]}" ubuntu@"$ip" true 2>/dev/null && { ok=1; break; } || sleep 8; done
   [[ $ok == 1 ]] || { glog_echo "ssh never came up"; return 1; }
 
-  glog_echo "installing deps (bare base: docker + psutil; the rig is a prebuilt download, and each"
-  glog_echo "gateway installs its OWN prereqs via gw_prereqs - no blanket build toolchain on every box)"
+  glog_echo "verifying deps (user-data base: docker + curl + jq + python3-psutil; build=${_needs_build} cargo=${_needs_cargo};"
+  glog_echo "the rig is a prebuilt download, and source-built gateways install their own prereqs)"
   # RETRIED ON A CONNECTION FAILURE, because one timed-out connect must not cost a healthy box.
   #
   # On 2026-07-31 three gateways died here to `ssh: connect to host ...: Operation timed out` - a
@@ -1230,55 +1269,60 @@ bench_gateway_once() {
   # same way more slowly while hiding the real reason. The provisioning block is idempotent (every
   # step is a wait, an install, or a retry loop), so repeating it after a lost connection is safe.
   local prov_rc=0
-  local _prebaked="${BENCH_PREBAKED_AMI:-0}"
-  case "$_prebaked" in 0|1) ;; *) _prebaked=0 ;; esac
-  # 0 only when git finds no mention of cargo in this gateway's directory, or no build script declared in its
-  # manifest (nothing runs an undeclared one); an error counts as needing it.
-  local _needs_cargo=1; git -C "$HERE" grep -qw cargo "$BENCH_COMMIT" -- "gateways/$gw" || { [ $? -ne 1 ] || _needs_cargo=0; }
-  git -C "$HERE" grep -q '"build"' "$BENCH_COMMIT" -- "gateways/$gw/definition.json" || { [ $? -ne 1 ] || _needs_cargo=0; }
   for _try in 1 2 3; do
-  ssh "${SSHOPT[@]}" ubuntu@"$ip" "export BENCH_PREBAKED_AMI=${_prebaked} NEEDS_CARGO=${_needs_cargo};" 'set -e
+  ssh "${SSHOPT[@]}" ubuntu@"$ip" "export BENCH_PREBAKED_AMI=${_prebaked} NEEDS_BUILD=${_needs_build} NEEDS_CARGO=${_needs_cargo};" 'set -e
     # WAIT FOR THE BOX TO FINISH BOOTING BEFORE ASKING IT FOR ROOT.
     #
     # sshd accepts connections before cloud-init has finished writing the sudoers drop-in that gives
-    # `ubuntu` passwordless sudo. `sudo -n` does not wait - it fails immediately - so a box that is
-    # still provisioning loses every apt step, ends up with no docker, and then reports each gateway
-    # as "failed to run docker: No such file or directory", which reads as a broken ENTRANT rather
-    # than a box that never finished coming up. It is a race, so it takes a random subset of the
-    # field each run: one of fourteen lost it on 2026-07-27.
-    #
-    # Same class as the un-retried ssh liveness probe (58293c3): a one-shot operation against a
-    # machine that is still settling, treated as though its first answer were final.
+    # `ubuntu` passwordless sudo and before EC2 user-data finishes installing base packages. Waiting
+    # for cloud-init here overlaps user-data with boot + SSH host-key auth without double-installing.
     cloud-init status --wait >/dev/null 2>&1 || true
     # Belt and braces: cloud-init may be absent or already done, so confirm sudo actually works
     # before relying on it, rather than discovering it three commands later.
     for _ in 1 2 3 4 5 6 7 8 9 10; do sudo -n true 2>/dev/null && break; sleep 3; done
     sudo -n true 2>/dev/null || { echo "PROVISION FAILED: passwordless sudo never became available"; exit 1; }
 
-    # Pre-baked AMI fast path (fail closed): skip apt/rustup/pip only when every required tool,
-    # daemon setting (nofile=1048576), psutil, and responsive dockerd are already verified on box.
-    _prebaked_ok=0
-    if [ "${BENCH_PREBAKED_AMI:-0}" = 1 ]; then
-      export PATH="$HOME/.cargo/bin:$PATH"
-      if command -v docker >/dev/null \
+    have_cargo() { command -v cargo >/dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; }
+    base_pkgs_ready() {
+      command -v docker >/dev/null \
         && command -v curl >/dev/null \
         && command -v jq >/dev/null \
-        && command -v git >/dev/null \
-        && command -v gcc >/dev/null \
-        && command -v cargo >/dev/null \
         && python3 -c "import psutil" 2>/dev/null \
-        && grep -q "1048576" /etc/docker/daemon.json 2>/dev/null; then
-        for _ in 1 2 3 4 5 6 7 8 9 10; do
-          if sudo -n docker info >/dev/null 2>&1; then _prebaked_ok=1; break; fi
-          sudo -n systemctl start docker >/dev/null 2>&1 || true
-          sleep 2
-        done
-      fi
-      if [ "$_prebaked_ok" = 1 ]; then
-        echo "pre-baked AMI verified (docker, jq, git, gcc, cargo, psutil, nofile=1048576 ready)"
+        && { [ "${NEEDS_BUILD:-0}" = 0 ] || (command -v git >/dev/null && command -v gcc >/dev/null); }
+    }
+    docker_ready() {
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        if sudo -n docker info >/dev/null 2>&1; then return 0; fi
+        sudo -n systemctl start docker >/dev/null 2>&1 || true
+        sleep 2
+      done
+      return 1
+    }
+
+    # Pre-baked AMI fast path (fail closed): skip apt/rustup only when every required tool,
+    # daemon setting (nofile=1048576), psutil, and responsive dockerd are already verified on box.
+    export PATH="$HOME/.cargo/bin:$PATH"
+    if [ "${BENCH_PREBAKED_AMI:-0}" = 1 ]; then
+      if base_pkgs_ready \
+        && { [ "${NEEDS_CARGO:-0}" = 0 ] || have_cargo; } \
+        && grep -q "1048576" /etc/docker/daemon.json 2>/dev/null \
+        && docker_ready; then
+        echo "pre-baked AMI verified (docker, curl, jq, psutil, nofile=1048576 ready; build=${NEEDS_BUILD:-0} cargo=${NEEDS_CARGO:-0})"
         exit 0
       fi
       echo "pre-baked AMI check incomplete; falling back to full provisioning"
+    else
+      # Bare-box user-data fast path (idempotent verify): EC2 user-data already installed base
+      # packages, wrote /etc/docker/daemon.json, and restarted docker during boot + SSH auth.
+      if base_pkgs_ready \
+        && { [ "${NEEDS_CARGO:-0}" = 0 ] || have_cargo; } \
+        && grep -q "1048576" /etc/docker/daemon.json 2>/dev/null \
+        && docker_ready; then
+        sudo -n usermod -aG docker ubuntu >/dev/null 2>&1 || true
+        echo "user-data provisioning verified (docker, curl, jq, psutil, nofile=1048576 ready; build=${NEEDS_BUILD:-0} cargo=${NEEDS_CARGO:-0})"
+        exit 0
+      fi
+      echo "user-data provisioning incomplete or cargo needed; finishing remaining setup"
     fi
 
     # SUDO HERE IS INTERMITTENT, NOT MERELY LATE - AND A ONE-SHOT WAIT DOES NOT COVER THAT.
@@ -1303,70 +1347,70 @@ bench_gateway_once() {
       echo "RIG: sudo -n $1 failed 8 times over ~16s (passwordless sudo is flapping on this box)" >&2
       return 1
     }
-    # And do not race the thing that is most likely mutating sudo: let unattended-upgrades finish
-    # before we start, rather than discovering it through a sudo that fails for no visible reason.
-    # Bounded, because a box that never settles should be lost here rather than measured on.
-    for _ in $(seq 1 40); do
-      systemctl is-active --quiet unattended-upgrades.service 2>/dev/null || break
-      sleep 3
-    done
-    for _ in $(seq 1 40); do
-      sudo -n fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || break
-      sleep 3
-    done
-    # apt itself is contended at boot (unattended-upgrades holds the dpkg lock), so retry rather
-    # than fail the whole box on a lock we only had to wait for.
-    # NEEDRESTART MUST NOT RESTART SERVICES UNDER A RUNNING PROVISION. Ubuntu 24.04 ships needrestart
-    # hooked into apt, and on 2026-07-30 it restarted polkit, dbus and ssh on all fourteen boxes
-    # mid-install - after which every sudo in this block failed for a password and the entire field
-    # was lost. `l` (list only) lets it report what would need a restart without restarting anything
-    # under the session we are provisioning through. It is passed INLINE on each apt call below (it is
-    # not exported), so any new apt/dpkg call must carry it too; gateways/*/build.sh do the same.
-    for _ in 1 2 3; do sudoq NEEDRESTART_MODE=l apt-get update -q && break; sleep 10; done
-    # Base packages: docker (for the image gateways), curl (fetch the prebuilt rig), jq, python3 + psutil
-    # (the memory suite reads RSS), plus git and build-essential, which every box gets so that the box
-    # image is the same whether or not its gateway builds from source (rustup is installed below for
-    # the same reason). The engine and mock are NOT built here - they are prebuilt binaries pulled
-    # from the rig release; the source-built gateways (gateways/*/build.sh) add their own packages.
-    # RETRIED, for the same reason `apt-get update` above is: the install contends with
-    # unattended-upgrades for the dpkg lock, and a single attempt turns a lock we only had to wait for
-    # into a lost box. Without `set -e` tripping on the first two tries.
-    for _ in 1 2 3; do
-      sudoq NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io curl ca-certificates jq python3-pip git build-essential && break
-      sleep 10
-    done
-    # A box that came up without docker cannot measure most entrants, and every launch on it fails
-    # with "failed to run docker: No such file or directory", which reads as a broken gateway rather
-    # than a box that never finished provisioning. Better to lose the box here than to publish its
-    # verdicts.
-    #
-    # RECOVER BEFORE GIVING UP. If the binary is absent after three attempts, the dpkg state is the
-    # usual reason (a half-finished install from unattended-upgrades leaves the lock released but the
-    # package unconfigured, and further `apt-get install` calls then no-op while returning 0 - which is
-    # how a box reaches the measurement phase with no docker and a provisioning step that reported
-    # success). `--fix-broken` and `dpkg --configure -a` are the two repairs that address exactly that,
-    # so try them once rather than losing the box to a condition that is routinely fixable.
-    if ! command -v docker >/dev/null; then
-      echo "docker missing after install; attempting dpkg repair"
-      sudoq NEEDRESTART_MODE=l dpkg --configure -a >/dev/null 2>&1 || true
-      sudoq NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -q --fix-broken >/dev/null 2>&1 || true
-      sudoq NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -q --reinstall docker.io >/dev/null 2>&1 || true
+    if ! base_pkgs_ready; then
+      # And do not race the thing that is most likely mutating sudo: let unattended-upgrades finish
+      # before we start, rather than discovering it through a sudo that fails for no visible reason.
+      # Bounded, because a box that never settles should be lost here rather than measured on.
+      for _ in $(seq 1 40); do
+        systemctl is-active --quiet unattended-upgrades.service 2>/dev/null || break
+        sleep 3
+      done
+      for _ in $(seq 1 40); do
+        sudo -n fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || break
+        sleep 3
+      done
+      # apt itself is contended at boot (unattended-upgrades holds the dpkg lock), so retry rather
+      # than fail the whole box on a lock we only had to wait for.
+      # NEEDRESTART MUST NOT RESTART SERVICES UNDER A RUNNING PROVISION. Ubuntu 24.04 ships needrestart
+      # hooked into apt, and on 2026-07-30 it restarted polkit, dbus and ssh on all fourteen boxes
+      # mid-install - after which every sudo in this block failed for a password and the entire field
+      # was lost. `l` (list only) lets it report what would need a restart without restarting anything
+      # under the session we are provisioning through. It is passed INLINE on each apt call below (it is
+      # not exported), so any new apt/dpkg call must carry it too; gateways/*/build.sh do the same.
+      for _ in 1 2 3; do sudoq NEEDRESTART_MODE=l apt-get update -q && break; sleep 10; done
+      # Base packages: docker (for the image gateways), curl (fetch the prebuilt rig), jq, and
+      # python3-psutil (the memory suite reads RSS). Only gateways declaring a native build get git
+      # and build-essential; Docker-only boxes never install build-essential, python3-pip, or rustup.
+      _extra_pkgs=""
+      [ "${NEEDS_BUILD:-0}" != 0 ] && _extra_pkgs=" git build-essential"
+      for _ in 1 2 3; do
+        sudoq NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io curl ca-certificates jq python3-psutil $_extra_pkgs && break
+        sleep 10
+      done
+      # A box that came up without docker cannot measure most entrants, and every launch on it fails
+      # with "failed to run docker: No such file or directory", which reads as a broken gateway rather
+      # than a box that never finished provisioning. Better to lose the box here than to publish its
+      # verdicts.
+      #
+      # RECOVER BEFORE GIVING UP. If the binary is absent after three attempts, the dpkg state is the
+      # usual reason (a half-finished install from unattended-upgrades leaves the lock released but the
+      # package unconfigured, and further `apt-get install` calls then no-op while returning 0 - which is
+      # how a box reaches the measurement phase with no docker and a provisioning step that reported
+      # success). `--fix-broken` and `dpkg --configure -a` are the two repairs that address exactly that,
+      # so try them once rather than losing the box to a condition that is routinely fixable.
+      if ! command -v docker >/dev/null; then
+        echo "docker missing after install; attempting dpkg repair"
+        sudoq NEEDRESTART_MODE=l dpkg --configure -a >/dev/null 2>&1 || true
+        sudoq NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -q --fix-broken >/dev/null 2>&1 || true
+        sudoq NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -q --reinstall docker.io >/dev/null 2>&1 || true
+      fi
     fi
     command -v docker >/dev/null || { echo "PROVISION FAILED: docker did not install on this box (after retry and dpkg repair)"; exit 1; }
-    # The Rust toolchain is for the SOURCE-BUILT GATEWAYS (gateways/*/build.sh run cargo), installed
-    # on every box so every box is the same image. The engine is not built here: it is the prebuilt
-    # otb from the rig release, verified against BENCH_ENGINE_COMMIT in the run script below.
+    # The Rust toolchain is for the SOURCE-BUILT GATEWAYS (gateways/*/build.sh run cargo) ONLY.
+    # The engine is not built here: it is the prebuilt otb from the rig release, verified against
+    # BENCH_ENGINE_COMMIT in the run script below.
     # Installed at provision time so no toolchain work happens inside a measurement window.
-    # A failed download fed sh an empty script, which succeeds: without this check the box went on with no
-    # cargo and the source-built gateway was blamed for not starting. The others never use it.
+    # Docker-only gateways (NEEDS_CARGO=0) skip rustup completely rather than pulling ~300 MB.
     have_cargo() { command -v cargo >/dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; }
-    for _ in 1 2 3; do
-      have_cargo && break
-      (set -o pipefail; curl -sSf https://sh.rustup.rs | sh -s -- -y -q >/dev/null 2>&1) || sleep 10
-    done
-    if ! have_cargo; then
-      if [ "${NEEDS_CARGO:-1}" != 0 ]; then echo "PROVISION FAILED: the Rust toolchain did not install (rustup, 3 attempts)"; exit 1; fi
-      echo "WARNING: the Rust toolchain did not install (rustup, 3 attempts); this gateway does not build with cargo, so the box goes on"
+    if [ "${NEEDS_CARGO:-1}" != 0 ]; then
+      for _ in 1 2 3; do
+        have_cargo && break
+        (set -o pipefail; curl -sSf https://sh.rustup.rs | sh -s -- -y -q >/dev/null 2>&1) || sleep 10
+      done
+      if ! have_cargo; then
+        echo "PROVISION FAILED: the Rust toolchain did not install (rustup, 3 attempts)"
+        exit 1
+      fi
     fi
     # PASSWORDLESS SUDO CAN LAPSE MID-PROVISION, AND IT TOOK THE WHOLE FIELD ON 2026-07-30.
     #
@@ -1397,8 +1441,10 @@ bench_gateway_once() {
     # hits EMFILE and collapses at exactly c=1024. The native side (loadgen, mock, native gateways)
     # is raised to match in the remote run script below - it used to be the job of perf/run.sh, and when
     # that was retired the raise went with it while this comment kept citing it.
-    echo "{ \"default-ulimits\": { \"nofile\": { \"Name\": \"nofile\", \"Hard\": 1048576, \"Soft\": 1048576 } } }" | sudoq tee /etc/docker/daemon.json >/dev/null
-    sudoq systemctl restart docker || sudoq service docker restart || true
+    if ! grep -q "1048576" /etc/docker/daemon.json 2>/dev/null; then
+      echo "{ \"default-ulimits\": { \"nofile\": { \"Name\": \"nofile\", \"Hard\": 1048576, \"Soft\": 1048576 } } }" | sudoq tee /etc/docker/daemon.json >/dev/null
+      sudoq systemctl restart docker || sudoq service docker restart || true
+    fi
     # THE BINARY EXISTING IS NOT EVIDENCE THE DAEMON WILL ANSWER, and it was the daemon that was
     # missing when this last bit.
     #
@@ -1450,7 +1496,7 @@ bench_gateway_once() {
       echo "  last journal  : $(sudo -n journalctl -u docker -n 5 --no-pager 2>&1 | tail -5)"
       exit 1
     fi
-    python3 -m pip install --user -q --break-system-packages psutil 2>/dev/null || pip3 install -q psutil || true' >>"$glog" 2>&1
+    python3 -c "import psutil" 2>/dev/null || { echo "PROVISION FAILED: python3-psutil did not install on this box"; exit 1; }' >>"$glog" 2>&1
   prov_rc=$?
   [ "$prov_rc" -ne 255 ] && break
   glog_echo "ssh could not establish a session for provisioning (rc=255, attempt $_try/3) - retrying rather than losing the box"
@@ -2082,10 +2128,10 @@ REMOTE
   # grid (see run.rs's grid walk); that stream lands in .run.log on the box but, until now, nothing
   # ever read it back here. Without it the fanout log goes silent from "running" to "DONE"/"INCOMPLETE"
   # with no way to tell a box that is 30/36 cells in from one that is wedged. Surface only the latest
-  # line, and only when it changes, so a 30s poll doesn't spam a duplicate cell every tick.
+  # line, and only when it changes, so a 5s poll doesn't spam a duplicate cell every tick.
   local _last_cell="" _last_progress=0
   # ONE ssh per poll answers all three questions - is the sentinel there, is the run script still
-  # alive, what is the latest cell - instead of three sessions every 30 s on the box being measured.
+  # alive, what is the latest cell - instead of three sessions every 5 s on the box being measured.
   # A separate liveness probe runs only when that one ssh fails.
   #
   # A RUN THAT DIED WITHOUT A SENTINEL ENDS THE WAIT. The box stays reachable after its run script is
@@ -2169,7 +2215,7 @@ REMOTE
         elif [ "$_held" = 1 ]; then reachable=0; fi
       fi
       if [ -n "$_limit" ]; then glog_echo "$_limit"; break; fi
-      sleep 30
+      sleep 5
     done
   fi
   # FROM HERE UNTIL ITS SNAPSHOT IS ON THIS DISK, NOTHING HERE MAY TERMINATE A FINISHED BOX: not a failing log,

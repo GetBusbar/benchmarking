@@ -50,6 +50,38 @@ class CiParallelSupportTests(unittest.TestCase):
         self.assertIn('pre-baked AMI verified', src)
         self.assertIn('pre-baked AMI check incomplete; falling back to full provisioning', src)
 
+    def test_userdata_provisioning_and_fast_poll(self):
+        src = (ROOT / 'run-on-ec2.sh').read_text()
+        # EC2 user-data arms shutdown first, then installs minimal Docker base + daemon.json + docker restart
+        ud_match = re.search(r'_user_data="\$\(cat <<EOF\n(.*?)\nEOF\n\)"', src, re.S)
+        self.assertIsNotNone(ud_match, 'EC2 _user_data heredoc not found in run-on-ec2.sh')
+        ud = ud_match.group(1)
+        self.assertTrue(ud.startswith('#!/bin/bash\nshutdown -h +${BENCH_MAX_MIN}\n'))
+        self.assertIn('NEEDRESTART_MODE=l apt-get', ud)
+        self.assertIn('docker.io curl ca-certificates jq python3-psutil${_ud_extra_pkgs}', ud)
+        self.assertIn('/etc/docker/daemon.json', ud)
+        self.assertIn('1048576', ud)
+        self.assertIn('systemctl restart docker', ud)
+        # Docker-only boxes must never install python3-pip or pip-install psutil
+        code_lines = '\n'.join(l for l in src.splitlines() if not l.lstrip().startswith('#'))
+        self.assertNotIn('python3-pip', code_lines)
+        self.assertNotIn('pip install', code_lines)
+        self.assertNotIn('pip3 install', code_lines)
+        # Bare-box user-data verification fast path exists
+        self.assertIn('user-data provisioning verified', src)
+        # .run-done poll interval is 5s (no 30s sleep in the incremental pull loop)
+        poll_loop = re.search(r'# ── incremental pull loop:.*?# FROM HERE UNTIL ITS SNAPSHOT', src, re.S)
+        self.assertIsNotNone(poll_loop)
+        self.assertIn('sleep 5', poll_loop.group(0))
+        self.assertNotIn('sleep 30', poll_loop.group(0))
+
+    def test_higress_prefetch_syntax_and_executable(self):
+        prefetch = ROOT / 'gateways' / 'higress' / 'prefetch.sh'
+        self.assertTrue(prefetch.is_file())
+        self.assertTrue(os.access(prefetch, os.X_OK), 'gateways/higress/prefetch.sh must be executable')
+        res = subprocess.run(['bash', '-n', str(prefetch)], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
     def test_spot_opt_in_flag_default_off_and_on_demand_safe(self):
         src = (ROOT / 'run-on-ec2.sh').read_text()
         self.assertIn('if [ "${BENCH_SPOT:-0}" = 1 ]; then', src)

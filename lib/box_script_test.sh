@@ -46,12 +46,15 @@ if PATH="$bin:/usr/bin:/bin" command -v cargo >/dev/null; then echo "skip - this
     rustup "$how"
     check "a toolchain that never installs ($how) fails the provision as itself" "$rc|$(grep -c '^PROVISION FAILED: the Rust toolchain' "$work/out")" "1|1"
     needs=0 rustup "$how"
-    check "a gateway that builds nothing with cargo goes on without it ($how), with a warning" "$rc|$(grep -c '^WARNING: the Rust toolchain' "$work/out")|$(tail -1 "$work/out")" "0|1|provisioned"
+    check "a gateway that builds nothing with cargo skips rustup completely ($how)" "$rc|$(wc -l < "$work/curl.n" | tr -d ' ')|$(tail -1 "$work/out")" "0|0|provisioned"
   done
 fi
 rm "$bin/curl"
 needs_cargo(){ # gw commit
   ( HERE="$ROOT" BENCH_COMMIT="$2" gw="$1"; eval "$(grep '_needs_cargo=' "$SRC" | sed 's/^ *local //')" 2>/dev/null; echo "${_needs_cargo:-}" )
+}
+needs_build(){ # gw commit
+  ( HERE="$ROOT" BENCH_COMMIT="$2" gw="$1"; eval "$(grep '_needs_build=' "$SRC" | sed 's/^ *local //')" 2>/dev/null; echo "${_needs_build:-}" )
 }
 needing="$(for g in "$ROOT"/gateways/*/; do g="$(basename "$g")"; [ "$(needs_cargo "$g" HEAD)" != 1 ] || echo "$g"; done | tr '\n' ' ')"
 at_head(){ git -C "$ROOT" show "HEAD:gateways/$1" 2>/dev/null; }
@@ -61,6 +64,11 @@ builds="$(for g in "$ROOT"/gateways/*/; do g="$(basename "$g")"
 check "the gateways that need cargo are the ones whose manifest declares a build that runs it" "$needing" "$builds"
 check "there is at least one" "$([ -n "$builds" ] && echo yes)" yes
 check "a commit git cannot read counts as needing it" "$(needs_cargo kong nosuchcommit)" 1
+needing_build="$(for g in "$ROOT"/gateways/*/; do g="$(basename "$g")"; [ "$(needs_build "$g" HEAD)" != 1 ] || echo "$g"; done | tr '\n' ' ')"
+declared_build="$(for g in "$ROOT"/gateways/*/; do g="$(basename "$g")"
+  at_head "$g/definition.json" | python3 -c 'import json, sys; sys.exit(not json.load(sys.stdin)["launch"].get("build"))' 2>/dev/null && echo "$g"; done | tr '\n' ' ')"
+check "the gateways that need build-essential are exactly the ones whose manifest declares a build" "$needing_build" "$declared_build"
+check "a commit git cannot read counts as needing build tools" "$(needs_build kong nosuchcommit)" 1
 
 # ── the rig, under every name lib/verify_rig.py accepts ───────────────────────────────────────────
 awk '/^  local _rig_arch=/{p=1} /# A candidate built locally/{exit} p' "$SRC" > "$work/rig.sh"
