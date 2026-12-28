@@ -124,3 +124,28 @@ Writes `results/candidates/<gw>/<run>/`: the pieces, a merged snapshot stamped `
 those cells. The verdict is mechanical: same engine commit, mock sha256, calibration file, protocol
 pair and metric-definition section, else it names which differs. `site/gen-data.mjs` reads only
 `results/snapshots/` and also ignores any snapshot stamped `candidate: true`.
+
+### Follow-up: heavy-cell metric split (requires next `ENGINE_PIN`)
+
+In the frozen `b4ae8e7d` rig, `otb run` has no metric-subset flag: `run_suite` (`engine/src/suite.rs`)
+always passes the full static `crate::metric::METRICS` slice (`throughput`, `memory`, `streaming`,
+`added_latency`, `streams_sustained`, `cost` in `engine/src/metric.rs`) to `run_suite_with`. The
+heaviest single cells (`est_s > 1200s`, up to ~33 min for `agentgateway openai>anthropic`) therefore
+cannot be split across parallel boxes without bumping `ENGINE_PIN` and re-measuring the board.
+
+When the next `ENGINE_PIN` bump is scheduled, the minimal engine addition is:
+
+1. **Engine (`engine/src/metric.rs`, `engine/src/bin/otb.rs`, `engine/src/suite.rs`):**
+   Parse an optional `OTB_METRICS` comma-separated list of group names from `METRICS` (unset or blank
+   means all six groups; unknown, empty, or duplicate group names exit `2`, matching `OTB_DIALECTS`
+   and `OTB_CELLS`), filter `METRICS` in canonical order, and pass that slice to `run_suite_with`
+   (which already accepts `&[&dyn Metric]`). Record `rig.metrics_scope` when narrowed so partial-cell
+   pieces cannot be mistaken for complete cells.
+2. **Placement & merge (`lib/per_cell.py`, `lib/merge_cells.py`):**
+   For heavy cells (`est_s > 1200s`), split into two parallel Spot units covering disjoint groups:
+   `OTB_METRICS=streams_sustained` on box A and `OTB_METRICS=throughput,memory,streaming,added_latency,cost`
+   on box B (zero methodology change: `memory` already cold-restarts the gateway, and `streams_sustained`
+   is an independent streaming gate search). Extend `lib/merge_cells.py` to merge two disjoint
+   `metrics_scope` pieces for the same cell coordinate only when their metric groups partition all
+   six `METRICS` with zero overlap and identical gateway/rig/calibration metadata.
+

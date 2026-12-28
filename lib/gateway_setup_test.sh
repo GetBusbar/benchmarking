@@ -128,5 +128,46 @@ for gw in aisix litellm-rust; do
 done
 
 reset
+# ── higress: prefetch.sh retries transient Alibaba Cloud pull timeouts with exponential backoff ────
+mkdir -p "$TMP/higress-bin"
+cat > "$TMP/higress-bin/docker" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  info) exit 0 ;;
+  image)
+    [ -e "$TMP/higress.cached" ] && { echo "sha256:cached"; exit 0; }
+    exit 1 ;;
+  pull)
+    n=$(( $(cat "$TMP/higress.pulls" 2>/dev/null || echo 0) + 1 ))
+    echo "$n" > "$TMP/higress.pulls"
+    fail_n="$(cat "$TMP/higress.fail_n" 2>/dev/null || echo 0)"
+    if [ "$n" -le "$fail_n" ]; then
+      echo "Error response from daemon: Get \"https://higress-registry.cn-hangzhou.cr.aliyuncs.com/v2/\": dial tcp 121.40.213.69:443: i/o timeout" >&2
+      exit 1
+    fi
+    exit 0 ;;
+esac
+exit 0
+STUB
+cat > "$TMP/higress-bin/sleep" <<'STUB'
+#!/usr/bin/env bash
+echo "$1" >> "$TMP/higress.sleeps"
+STUB
+chmod +x "$TMP/higress-bin/"*
+higress_prefetch() {
+  rm -f "$TMP/higress.pulls" "$TMP/higress.sleeps" "$TMP/higress.cached" "$TMP/higress.fail_n"
+  [ "${1:-}" = cached ] && touch "$TMP/higress.cached"
+  [ -n "${2:-}" ] && echo "$2" > "$TMP/higress.fail_n"
+  PATH="$TMP/higress-bin:$PATH" bash "$ROOT/gateways/higress/prefetch.sh" > "$TMP/out" 2>&1; RC=$?
+}
+higress_prefetch cached
+check "higress prefetch: already-cached image skips docker pull" "$RC|$(cat "$TMP/higress.pulls" 2>/dev/null || echo 0)" "0|0"
+higress_prefetch "" 2
+check "higress prefetch: recovers from transient pull timeouts with exponential backoff" \
+  "$RC|$(cat "$TMP/higress.pulls" 2>/dev/null)|$(tr '\n' ',' < "$TMP/higress.sleeps")" "0|3|5,10,"
+higress_prefetch "" 99
+check "higress prefetch: fails loudly after 5 pull attempts with exponential backoff" \
+  "$(nonzero "$RC")|$(cat "$TMP/higress.pulls" 2>/dev/null)|$(tr '\n' ',' < "$TMP/higress.sleeps")|$(grep -c 'failed after 5 attempts' "$TMP/out")" "yes|5|5,10,20,40,|1"
+
 if [ "$fail" -eq 0 ]; then echo "gateway_setup_test.sh: PASS"; else echo "gateway_setup_test.sh: FAIL"; fi
 exit "$fail"
