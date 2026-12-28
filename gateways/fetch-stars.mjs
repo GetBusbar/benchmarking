@@ -12,12 +12,13 @@
 // Reads each gateways/*/definition.json manifest's repo, hits the GitHub API
 // (set GITHUB_TOKEN to use authenticated rate limits; falls back to unauthenticated
 // if a repo-scoped Actions token receives 401/403 on an external public repo), and
-// writes { "<gateway-key>": { "stars": N, "first_commit": "YYYY-MM-DD", "as_of": "YYYY-MM-DD" } }.
+// writes { "<gateway-key>": { "repo": "owner/name", "stars": N, "first_commit": "YYYY-MM-DD", "as_of": "YYYY-MM-DD" } }.
 // Two gateways may share one upstream repo; each still gets that repo's count under its
 // OWN key, so gen-data stays a plain key lookup.
 //
-// Immutable first_commit dates already present in gateways/stars.json are preserved so
-// nightly runs only query /repos/<slug> (1 call per unique repo, 0 /commits calls).
+// Immutable first_commit dates already present in gateways/stars.json are preserved while the
+// entry's repo is still the manifest's (an entry without a repo counts as unchanged), so nightly
+// runs only query /repos/<slug> (1 call per unique repo, 0 /commits calls).
 // Pass --refresh-first-commit to re-query root commit dates for every gateway.
 
 import { readdirSync, readFileSync, realpathSync, statSync, existsSync, writeFileSync } from "node:fs";
@@ -132,7 +133,8 @@ export async function refreshStars({
     }
     if (!refreshFirstCommit) {
       const prior = existing[key]?.first_commit;
-      if (typeof prior === "string" && ISO_DATE_RE.test(prior) && !firstCommitBySlug.has(slug)) {
+      const sameRepo = (existing[key]?.repo ?? slug) === slug;
+      if (sameRepo && typeof prior === "string" && ISO_DATE_RE.test(prior) && !firstCommitBySlug.has(slug)) {
         firstCommitBySlug.set(slug, prior);
       }
     }
@@ -153,7 +155,7 @@ export async function refreshStars({
     if (!firstCommitBySlug.has(slug)) {
       firstCommitBySlug.set(slug, await firstCommitDate(slug, fetchOpts));
     }
-    out[key] = { stars: starsBySlug.get(slug), first_commit: firstCommitBySlug.get(slug), as_of: asOf };
+    out[key] = { repo: slug, stars: starsBySlug.get(slug), first_commit: firstCommitBySlug.get(slug), as_of: asOf };
     console.log(`${key}: ${out[key].stars} stars, since ${out[key].first_commit} (${slug})`);
   }
 

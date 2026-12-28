@@ -1,0 +1,7 @@
+{
+  "matrix": {
+    "ag-ui": "000000",
+    "ui-message-stream": "000000"
+  },
+  "note": "The pinned release 1.5.5 has neither endpoint. Busbar 1.6.0 adds POST /v1/ag-ui/{pool} and POST /v1/ui-message-stream/{pool}, each translated to all six upstream protocols; both rows change to 111111 with the image pin that moves to 1.6.0."
+}

@@ -1,0 +1,16 @@
+{
+  "unit_id": "higress-openai--gemini",
+  "gateway": "higress",
+  "cells": "openai>gemini",
+  "snapshot": "result_higress_2026-12-28T02-52-05Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "ap-southeast-4",
+      "reason": "pass",
+      "snapshot": "result_higress_2026-12-28T02-52-05Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}

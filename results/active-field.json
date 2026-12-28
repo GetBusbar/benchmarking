@@ -1,7 +1,7 @@
 {
-  "id": "otb-20261226T063701Z",
-  "engine_commit": "91f139a7c1ea84eaa93f57a7d582d477d70c932f",
-  "started_at": "2026-12-26T06:37:01Z",
+  "id": "otb-20261227T231500Z",
+  "engine_commit": "b4ae8e7dd7d5ce00a5e877269ca4a548fc1f460c",
+  "started_at": "2026-12-27T23:15:00Z",
   "gateways": [
     "agentgateway",
     "aisix",
@@ -11,6 +11,7 @@
     "choreolabs",
     "gomodel",
     "higress",
+    "kaeso",
     "kong",
     "litellm-python",
     "litellm-rust",

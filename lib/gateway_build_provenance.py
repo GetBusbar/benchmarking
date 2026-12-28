@@ -13,9 +13,9 @@ import tempfile
 def collect(source, binary):
     def git(*args):
         return subprocess.check_output(["git", "-C", str(source), *args], text=True).strip()
-    lock = source / "Cargo.lock"
-    if not lock.exists() and (source / "litellm-rust/Cargo.lock").exists():
-        lock = source / "litellm-rust/Cargo.lock"
+    # The workspace that built the binary may sit below the checkout root: take the nearest lockfile above it.
+    inside = [d for d in binary.parents if d == source or source in d.parents]
+    lock = next((d / "Cargo.lock" for d in inside if (d / "Cargo.lock").exists()), source / "Cargo.lock")
     with binary.open("rb") as artifact:
         binary_digest = hashlib.file_digest(artifact, "sha256").hexdigest()
     return {

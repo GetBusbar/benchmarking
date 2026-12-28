@@ -405,6 +405,7 @@ pub trait Launcher {
 /// drift `manifest.rs`'s single-identity rule exists to rule out, so there is one, set by the binary
 /// before the first command runs and never changed after.
 static COMMANDS_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+static COMMANDS_ENV: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
 
 /// Declare the directory every `commands` line runs in. Set once, by the binary, before any command
 /// runs; a second call is ignored, so a later caller cannot quietly move the ground under a replay.
@@ -412,10 +413,22 @@ pub fn set_commands_dir(dir: std::path::PathBuf) {
     let _ = COMMANDS_DIR.set(dir);
 }
 
+/// Declare extra environment variables handed to every `commands` line (such as the run-scoped
+/// gateway container name and companion container names). Set once, by the binary, before any
+/// command runs, so replays during `restart_to_rest` see the identical environment.
+pub fn set_commands_env(env: Vec<(String, String)>) {
+    let _ = COMMANDS_ENV.set(env);
+}
+
 /// Where `run_line` will run. `None` until the binary declares one, which keeps the library's
 /// behaviour explicit rather than inventing a directory of its own.
 pub fn commands_dir() -> Option<&'static std::path::Path> {
     COMMANDS_DIR.get().map(std::path::PathBuf::as_path)
+}
+
+/// Extra environment variables handed to `run_line`, if declared.
+pub fn commands_env() -> &'static [(String, String)] {
+    COMMANDS_ENV.get().map(Vec::as_slice).unwrap_or(&[])
 }
 
 /// Run ONE line from a gateway's `commands` file, through a shell, with a hard timeout, in the
@@ -425,7 +438,13 @@ pub fn commands_dir() -> Option<&'static std::path::Path> {
 /// and those instructions use pipes, quoting and redirection. The alternative is a bespoke argv
 /// encoding that every author would have to learn in order to transcribe a documented curl.
 pub fn run_line(line: &str, timeout: Duration) -> Result<(), String> {
-    run_line_in(commands_dir(), line, timeout)
+    run_with_timeout_env(
+        commands_dir(),
+        commands_env(),
+        "/bin/sh",
+        &["-c".to_string(), line.to_string()],
+        timeout,
+    )
 }
 
 /// The same, with the directory passed explicitly. `None` means the inherited cwd, which is only
@@ -456,10 +475,23 @@ fn run_with_timeout_in(
     args: &[String],
     timeout: Duration,
 ) -> Result<(), String> {
+    run_with_timeout_env(dir, &[], command, args, timeout)
+}
+
+fn run_with_timeout_env(
+    dir: Option<&std::path::Path>,
+    env: &[(String, String)],
+    command: &str,
+    args: &[String],
+    timeout: Duration,
+) -> Result<(), String> {
     let mut cmd = Command::new(command);
     cmd.args(args).stdin(Stdio::null());
     if let Some(dir) = dir {
         cmd.current_dir(dir);
+    }
+    if !env.is_empty() {
+        cmd.envs(env.iter().cloned());
     }
     let mut child = cmd.spawn().map_err(|e| format!("failed to start: {e}"))?;
 
@@ -539,18 +571,58 @@ fn signal_tree(signal: &str, pids: &[u32]) {
 }
 
 /// Collects a native gateway's `Child`, if there is one, so the OS releases its process table entry
-/// instead of leaving a zombie behind. `blocking`: `stop()` calls this only once the process is
-/// already confirmed dead (or the kill budget gave up), so a `wait` there reaps instantly rather than
-/// hanging; `spawn()`'s own backstop cleanup uses `try_wait` instead, since a stale child there might
-/// genuinely still be alive and must never block a fresh spawn.
-fn reap_native_child(slot: &mut Option<std::process::Child>, blocking: bool) {
+/// instead of leaving a zombie behind. `must_be_gone`: the caller has just stopped it, so a child that
+/// is somehow still running is killed before it is waited on. Without it (`spawn()`'s backstop) a child
+/// still running is left alone.
+fn reap_native_child(slot: &mut Option<std::process::Child>, must_be_gone: bool) {
     if let Some(mut child) = slot.take() {
-        if blocking {
+        // The stop judges by command line and port, and a child showing neither passes for stopped;
+        // a bare `wait` on it would never return.
+        if matches!(child.try_wait(), Ok(None)) && must_be_gone {
+            kill_descendants(child.id());
+            let _ = child.kill();
             let _ = child.wait();
-        } else {
-            let _ = child.try_wait();
         }
     }
+}
+
+/// The process a native `Invocation` describes. REMOVED BEFORE ADDED: on `Command` the last call for a
+/// name wins, and a name both unset and set (an inherited value replaced, or a thread count the
+/// harness pins) must end up set.
+fn native_command(inv: &Invocation) -> Command {
+    let mut cmd = Command::new(&inv.program);
+    cmd.args(&inv.args);
+    for name in &inv.env_unset {
+        cmd.env_remove(name);
+    }
+    cmd.envs(inv.env.iter().cloned());
+    cmd
+}
+
+/// The last lines a container printed. The tail only: a whole log would bury the reason it is being
+/// read for. Sixty lines rather than twenty because a gateway that boots, prints a banner and a page
+/// of startup warnings, and only then fails, pushed the actual error out of a shorter window: one
+/// entrant's capture was twenty lines of nginx warnings and no error at all.
+fn container_log_tail(name: &str) -> Option<String> {
+    let out = Command::new("docker")
+        .args(["logs", "--tail", "60", name])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    logged_text(&out)
+}
+
+/// What a `docker logs` call returned, both streams, because a container that died at startup usually
+/// says why on stderr. `None` when the call itself failed: its stderr is then docker's complaint that
+/// there is no such container, which must not replace what an earlier attempt really said.
+fn logged_text(out: &std::process::Output) -> Option<String> {
+    if !out.status.success() {
+        return None;
+    }
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    let text = text.trim().to_string();
+    (!text.is_empty()).then_some(text)
 }
 
 /// The real syscall layer: shells out via `std::process` exactly as the docker/taskset invocations
@@ -560,11 +632,11 @@ fn reap_native_child(slot: &mut Option<std::process::Child>, blocking: bool) {
 /// `native_child` holds the `Child` handle for a native (non-docker) spawn. A docker launch has
 /// nothing to hold here (`docker run -d` is already waited on synchronously in `spawn`, and `stop`
 /// goes through `docker rm -f`); a native gateway IS the child, spawned once and left running for the
-/// whole measurement, and only THIS PROCESS (its real parent) can ever reap it. `stop`'s `pkill -f`
-/// kills it, but a `pkill` from another process cannot collect the exit status: the kernel leaves a
-/// zombie entry until the actual parent calls `wait`. Discarding the `Child` instead of holding it
-/// would leave `stop()`'s `pkill` killing the process without ever reaping it, an unbounded number of
-/// zombies over an eight-hour run with retries on every flaky boot.
+/// whole measurement, and only THIS PROCESS (its real parent) can ever reap it. `stop` signals the
+/// pids it matched, and a signal does not collect the exit status: the kernel leaves a zombie entry
+/// until the actual parent calls `wait`. Discarding the `Child` instead of holding it would leave
+/// `stop()` killing the process without ever reaping it, an unbounded number of zombies over an
+/// eight-hour run with retries on every flaky boot.
 #[derive(Default)]
 pub struct RealLauncher {
     native_child: Option<std::process::Child>,
@@ -574,9 +646,8 @@ impl RealLauncher {
     /// Collect whatever native child this launcher already holds. Exists for `restart_to_rest`,
     /// which stops and restarts a gateway through the SAME `RealLauncher` for every cell rather than
     /// a fresh one per call, so the `Child` a previous restart spawned is still here to be waited on
-    /// before the next one replaces it. Callers must confirm the process is actually gone first (a
-    /// `supervise::stop_and_wait` that returned `Ok`) - as `stop()` does above - so the blocking
-    /// `wait()` here always reaps instantly rather than risking a hang on a live process.
+    /// before the next one replaces it. Callers stop the gateway first (`supervise::stop_and_wait`); a
+    /// child that stop did not see is killed here, never waited on alive.
     pub(crate) fn reap_previous_native_child(&mut self) {
         reap_native_child(&mut self.native_child, true);
     }
@@ -632,18 +703,11 @@ impl Launcher for RealLauncher {
             }
             return Ok(());
         }
-        let mut cmd = Command::new(&inv.program);
-        cmd.args(&inv.args).envs(inv.env.iter().cloned());
-        // REMOVED BEFORE ADDED, and before the process exists: an inherited variable the target
-        // rejects has to be gone, not overwritten.
-        for name in &inv.env_unset {
-            cmd.env_remove(name);
-        }
         // Reap whatever this launcher's own last native attempt left behind before replacing it. In
         // the normal retry loop `stop()` already did this, so this is normally a no-op; it exists as
         // a backstop for any caller that spawns again without an intervening `stop()`.
         reap_native_child(&mut self.native_child, false);
-        let child = cmd
+        let child = native_command(&inv)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -670,8 +734,6 @@ impl Launcher for RealLauncher {
                 spec.runtime.identity()
             );
         }
-        // `stop_and_wait` above already confirmed the process is no longer alive (or gave up trying),
-        // so a blocking `wait` here reaps a zombie rather than hanging on a live one.
         reap_native_child(&mut self.native_child, true);
     }
 
@@ -679,24 +741,11 @@ impl Launcher for RealLauncher {
         supervise::port_state(spec.port)
     }
 
-    /// Read back what the container printed. The tail only: a whole log would bury the reason it is
-    /// being read for. Sixty lines rather than twenty because a gateway that boots, prints a banner
-    /// and a page of startup warnings, and only then fails, pushed the actual error out of a shorter
-    /// window: one entrant's capture was twenty lines of nginx warnings and no error at all.
     fn diagnostics(&mut self, spec: &LaunchSpec) -> Option<String> {
         if !spec.runtime.is_docker() {
             return None;
         }
-        let out = Command::new("docker")
-            .args(["logs", "--tail", "60", &spec.runtime.identity()])
-            .stdin(Stdio::null())
-            .output()
-            .ok()?;
-        // A container that died at startup usually says why on stderr, so both streams are kept.
-        let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-        text.push_str(&String::from_utf8_lossy(&out.stderr));
-        let text = text.trim().to_string();
-        (!text.is_empty()).then_some(text)
+        container_log_tail(&spec.runtime.identity())
     }
 }
 
@@ -805,6 +854,576 @@ pub fn launch_with(
     })
 }
 
+// ── companion containers ──────────────────────────────────────────────────────────────────────────
+//
+// Some gateways require stateful companion services (such as a database or cache) to boot and serve
+// requests. The fairness rule is strict: every companion MUST run inside the gateway's own CPU core
+// set (`--cpuset-cpus <gw_cores>`), never unpinned and never on the mock's or load generator's
+// cores. Companions start in declaration order BEFORE the gateway, wait on their declared
+// healthchecks, and stop in reverse order AFTER the gateway (including on any error or unwind).
+
+/// How the harness judges whether a companion container is ready to serve the gateway.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompanionHealthcheckSpec {
+    /// Execute a command directly inside the container via `docker exec <container> <cmd...>`.
+    Exec {
+        cmd: Vec<String>,
+        interval: Duration,
+        timeout: Duration,
+        retries: u32,
+    },
+    /// Poll TCP connect on `127.0.0.1:<port>` until held.
+    Tcp {
+        port: u16,
+        interval: Duration,
+        retries: u32,
+    },
+    /// Poll Docker's built-in container health status (`{{.State.Health.Status}}`).
+    DockerHealth { interval: Duration, retries: u32 },
+}
+
+/// Everything needed to launch, check health of, and stop one companion container.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompanionSpec {
+    /// Short stable name within the gateway manifest (e.g. `"postgres"`, `"valkey"`).
+    pub name: String,
+    /// The owning gateway's declared identity, stamped onto `--label otb.gateway=...`.
+    pub gateway_identity: String,
+    /// Run-scoped Docker identity (`Runtime::Docker`) shared by launcher, memory/CPU readers, and
+    /// stop path.
+    pub runtime: Runtime,
+    /// Digest-pinned OCI image reference.
+    pub image: String,
+    /// CPU list inherited strictly from the gateway's own `gw_cores` (never optional).
+    pub cores: String,
+    /// Optional TCP port the companion listens on (checked free before spawn and released on stop).
+    pub port: Option<u16>,
+    /// Environment passed via `-e KEY=VALUE` (with harness parallelism limits appended last).
+    pub env: Vec<(String, String)>,
+    /// Bind mounts relative to the gateway directory, resolved to canonical host paths.
+    pub mounts: Vec<Mount>,
+    /// Optional container arguments appended after the image.
+    pub command: Vec<String>,
+    /// Healthcheck polled after spawn before starting the next companion or the gateway.
+    pub healthcheck: CompanionHealthcheckSpec,
+}
+
+impl CompanionSpec {
+    /// Refuse to build or spawn a companion missing mandatory core pinning or identity fields.
+    pub fn validate(&self) -> Result<(), SpecError> {
+        if self.cores.trim().is_empty() {
+            return Err(SpecError::NoCpuPinning);
+        }
+        if self.name.trim().is_empty() {
+            return Err(SpecError::Empty("companion name"));
+        }
+        if !self.runtime.is_docker() || self.runtime.identity().trim().is_empty() {
+            return Err(SpecError::Empty("companion runtime identity"));
+        }
+        if self.image.trim().is_empty() {
+            return Err(SpecError::Empty("companion image"));
+        }
+        if let Some(0) = self.port {
+            return Err(SpecError::BadPort);
+        }
+        match &self.healthcheck {
+            CompanionHealthcheckSpec::Exec { cmd, retries, .. } => {
+                if cmd.is_empty() || cmd.first().is_none_or(|c| c.trim().is_empty()) {
+                    return Err(SpecError::Empty("companion healthcheck cmd"));
+                }
+                if *retries == 0 {
+                    return Err(SpecError::Empty("companion healthcheck retries"));
+                }
+            }
+            CompanionHealthcheckSpec::Tcp { port, retries, .. } => {
+                if *port == 0 {
+                    return Err(SpecError::BadPort);
+                }
+                if *retries == 0 {
+                    return Err(SpecError::Empty("companion healthcheck retries"));
+                }
+            }
+            CompanionHealthcheckSpec::DockerHealth { retries, .. } => {
+                if *retries == 0 {
+                    return Err(SpecError::Empty("companion healthcheck retries"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Build the exact `docker run` invocation for a companion container, pinned strictly to
+/// `spec.cores` (the gateway's own core set) on host networking. Pure and side-effect free.
+pub fn build_companion_invocation(spec: &CompanionSpec) -> Invocation {
+    let name = spec.runtime.identity();
+    let mut args = vec![
+        "run".to_string(),
+        "-d".to_string(),
+        "--name".to_string(),
+        name,
+        "--label".to_string(),
+        format!("otb.gateway={}", spec.gateway_identity),
+        "--label".to_string(),
+        format!("otb.companion={}", spec.name),
+        "--label".to_string(),
+        "otb.role=companion".to_string(),
+    ];
+    if let Some(scope) = spec.runtime.run_scope() {
+        args.push("--label".to_string());
+        args.push(format!("otb.run={scope}"));
+    }
+    args.push("--network".to_string());
+    args.push("host".to_string());
+    args.push("--cpuset-cpus".to_string());
+    args.push(spec.cores.clone());
+    for (k, v) in &spec.env {
+        args.push("-e".to_string());
+        args.push(format!("{k}={v}"));
+    }
+    for m in &spec.mounts {
+        args.push("-v".to_string());
+        let mode = if m.read_only { "ro" } else { "rw" };
+        args.push(format!("{}:{}:{}", m.host_path, m.container_path, mode));
+    }
+    args.push(spec.image.clone());
+    args.extend(spec.command.iter().cloned());
+    Invocation {
+        program: "docker".to_string(),
+        args,
+        env: Vec::new(),
+        env_unset: Vec::new(),
+    }
+}
+
+/// Why starting a companion set failed. Every failure tears down all previously started companions
+/// in reverse order before returning this error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompanionError {
+    InvalidSpec {
+        name: String,
+        error: SpecError,
+    },
+    PortHeld {
+        name: String,
+        port: u16,
+    },
+    SpawnFailed {
+        name: String,
+        reason: String,
+    },
+    ExitedEarly {
+        name: String,
+        logs: Option<String>,
+    },
+    NotHealthy {
+        name: String,
+        attempts: u32,
+        last_reason: String,
+        logs: Option<String>,
+    },
+}
+
+impl fmt::Display for CompanionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CompanionError::InvalidSpec { name, error } => {
+                write!(f, "companion {name:?} spec invalid: {error}")
+            }
+            CompanionError::PortHeld { name, port } => write!(
+                f,
+                "companion {name:?} port {port} was already held before spawn; refusing to start onto an existing listener"
+            ),
+            CompanionError::SpawnFailed { name, reason } => {
+                write!(f, "companion {name:?} failed to start: {reason}")
+            }
+            CompanionError::ExitedEarly { name, logs } => match logs {
+                Some(l) if !l.trim().is_empty() => write!(
+                    f,
+                    "companion {name:?} exited before becoming healthy; logs: {}",
+                    l.trim()
+                ),
+                _ => write!(f, "companion {name:?} exited before becoming healthy"),
+            },
+            CompanionError::NotHealthy {
+                name,
+                attempts,
+                last_reason,
+                logs,
+            } => match logs {
+                Some(l) if !l.trim().is_empty() => write!(
+                    f,
+                    "companion {name:?} never became healthy after {attempts} check(s) ({last_reason}); logs: {}",
+                    l.trim()
+                ),
+                _ => write!(
+                    f,
+                    "companion {name:?} never became healthy after {attempts} check(s) ({last_reason})"
+                ),
+            },
+        }
+    }
+}
+
+impl std::error::Error for CompanionError {}
+
+/// Seam between companion startup/readiness/teardown logic and the container runtime.
+pub trait CompanionRunner {
+    fn port_snapshot(&mut self, port: u16) -> PortState;
+    fn spawn(&mut self, spec: &CompanionSpec) -> Result<(), String>;
+    fn is_running(&mut self, spec: &CompanionSpec) -> bool;
+    /// Probe the companion's healthcheck once. `Ok(true)` = healthy, `Ok(false)` = not yet ready,
+    /// `Err(why)` = probe reported an error (retried until budget exhausts unless container exits).
+    fn probe_health(&mut self, spec: &CompanionSpec) -> Result<bool, String>;
+    fn diagnostics(&mut self, spec: &CompanionSpec) -> Option<String>;
+    fn stop(&mut self, spec: &CompanionSpec) -> Result<(), String>;
+}
+
+/// Real Docker-backed companion runner.
+#[derive(Default)]
+pub struct RealCompanionRunner;
+
+impl CompanionRunner for RealCompanionRunner {
+    fn port_snapshot(&mut self, port: u16) -> PortState {
+        supervise::port_state(port)
+    }
+
+    fn spawn(&mut self, spec: &CompanionSpec) -> Result<(), String> {
+        let inv = build_companion_invocation(spec);
+        let out = Command::new(&inv.program)
+            .args(&inv.args)
+            .output()
+            .map_err(|e| format!("failed to run {}: {e}", inv.program))?;
+        if !out.status.success() {
+            let why = String::from_utf8_lossy(&out.stderr);
+            let why = why.trim();
+            return Err(if why.is_empty() {
+                format!("{} exited with {}", inv.program, out.status)
+            } else {
+                why.to_string()
+            });
+        }
+        Ok(())
+    }
+
+    fn is_running(&mut self, spec: &CompanionSpec) -> bool {
+        Command::new("docker")
+            .args([
+                "inspect",
+                "-f",
+                "{{.State.Running}}",
+                &spec.runtime.identity(),
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "true")
+            .unwrap_or(false)
+    }
+
+    fn probe_health(&mut self, spec: &CompanionSpec) -> Result<bool, String> {
+        match &spec.healthcheck {
+            CompanionHealthcheckSpec::Exec { cmd, timeout, .. } => {
+                let mut args = Vec::with_capacity(cmd.len() + 2);
+                args.push("exec".to_string());
+                args.push(spec.runtime.identity());
+                args.extend(cmd.iter().cloned());
+                match run_with_timeout_in(None, "docker", &args, *timeout) {
+                    Ok(()) => Ok(true),
+                    Err(why) => Err(why),
+                }
+            }
+            CompanionHealthcheckSpec::Tcp { port, .. } => match supervise::port_state(*port) {
+                PortState::Held => Ok(true),
+                PortState::Free => Ok(false),
+                PortState::Unknown => Err(format!("port {port} probe state unknown")),
+            },
+            CompanionHealthcheckSpec::DockerHealth { .. } => {
+                let out = Command::new("docker")
+                    .args([
+                        "inspect",
+                        "-f",
+                        "{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}",
+                        &spec.runtime.identity(),
+                    ])
+                    .stdin(Stdio::null())
+                    .output()
+                    .map_err(|e| format!("failed to run docker inspect: {e}"))?;
+                if !out.status.success() {
+                    return Err(format!(
+                        "docker inspect failed: {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    ));
+                }
+                match String::from_utf8_lossy(&out.stdout).trim() {
+                    "healthy" => Ok(true),
+                    "starting" => Ok(false),
+                    other => Err(format!("docker health status: {other}")),
+                }
+            }
+        }
+    }
+
+    fn diagnostics(&mut self, spec: &CompanionSpec) -> Option<String> {
+        container_log_tail(&spec.runtime.identity())
+    }
+
+    fn stop(&mut self, spec: &CompanionSpec) -> Result<(), String> {
+        if let Some(port) = spec.port {
+            supervise::stop_and_wait(&spec.runtime, port, Duration::from_secs(15))
+                .map_err(|e| e.to_string())
+        } else {
+            let out = Command::new("docker")
+                .args(supervise::remove_container_args(&spec.runtime.identity()))
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|e| format!("failed to run docker rm -f: {e}"))?;
+            if out.status.success() {
+                return Ok(());
+            }
+            let why = String::from_utf8_lossy(&out.stderr);
+            if why.contains("No such container") {
+                return Ok(());
+            }
+            Err(format!("docker rm -f failed: {}", why.trim()))
+        }
+    }
+}
+
+/// Start all companions in declaration order, waiting for each companion's healthcheck before
+/// starting the next. If any spawn or healthcheck fails, that companion and every already-started
+/// one are stopped in reverse order before returning the error.
+pub fn start_companions_with<R: CompanionRunner>(
+    runner: &mut R,
+    specs: &[CompanionSpec],
+    mut sleep: impl FnMut(Duration),
+) -> Result<Vec<CompanionSpec>, CompanionError> {
+    for spec in specs {
+        spec.validate()
+            .map_err(|error| CompanionError::InvalidSpec {
+                name: spec.name.clone(),
+                error,
+            })?;
+    }
+
+    let mut started: Vec<CompanionSpec> = Vec::with_capacity(specs.len());
+    for spec in specs {
+        if let Some(port) = spec.port {
+            if runner.port_snapshot(port) == PortState::Held {
+                let _ = stop_companions_with(runner, &started);
+                return Err(CompanionError::PortHeld {
+                    name: spec.name.clone(),
+                    port,
+                });
+            }
+        }
+        if let Err(reason) = runner.spawn(spec) {
+            // `docker run` can create the container and then fail to start it, which leaves the
+            // name taken for every later run in this scope.
+            let _ = runner.stop(spec);
+            let _ = stop_companions_with(runner, &started);
+            return Err(CompanionError::SpawnFailed {
+                name: spec.name.clone(),
+                reason,
+            });
+        }
+        started.push(spec.clone());
+
+        let (interval, retries) = match &spec.healthcheck {
+            CompanionHealthcheckSpec::Exec {
+                interval, retries, ..
+            }
+            | CompanionHealthcheckSpec::Tcp {
+                interval, retries, ..
+            }
+            | CompanionHealthcheckSpec::DockerHealth { interval, retries } => (*interval, *retries),
+        };
+        let bounded = retries.max(1);
+        let mut last_reason = "healthcheck returned not ready".to_string();
+        let mut healthy = false;
+        for attempt in 1..=bounded {
+            if !runner.is_running(spec) {
+                let logs = runner.diagnostics(spec);
+                let _ = stop_companions_with(runner, &started);
+                return Err(CompanionError::ExitedEarly {
+                    name: spec.name.clone(),
+                    logs,
+                });
+            }
+            match runner.probe_health(spec) {
+                Ok(true) => {
+                    healthy = true;
+                    break;
+                }
+                Ok(false) => {
+                    last_reason = "healthcheck returned not ready".to_string();
+                }
+                Err(why) => {
+                    last_reason = why;
+                }
+            }
+            if attempt < bounded {
+                sleep(interval);
+            }
+        }
+        if !healthy {
+            let logs = runner.diagnostics(spec);
+            let _ = stop_companions_with(runner, &started);
+            return Err(CompanionError::NotHealthy {
+                name: spec.name.clone(),
+                attempts: bounded,
+                last_reason,
+                logs,
+            });
+        }
+    }
+    Ok(started)
+}
+
+/// Stop companions in reverse startup order, continuing through all of them even if one fails.
+/// Returns a list of `(companion_name, error_message)` for every companion that failed to stop.
+pub fn stop_companions_with<R: CompanionRunner>(
+    runner: &mut R,
+    specs: &[CompanionSpec],
+) -> Vec<(String, String)> {
+    let mut failures = Vec::new();
+    for spec in specs.iter().rev() {
+        if let Err(why) = runner.stop(spec) {
+            failures.push((spec.name.clone(), why));
+        }
+    }
+    failures
+}
+
+/// Start companions on the real Docker daemon.
+pub fn start_companions(specs: &[CompanionSpec]) -> Result<Vec<CompanionSpec>, CompanionError> {
+    let mut runner = RealCompanionRunner;
+    start_companions_with(&mut runner, specs, std::thread::sleep)
+}
+
+/// Stop companions in reverse order on the real Docker daemon.
+pub fn stop_companions(specs: &[CompanionSpec]) -> Vec<(String, String)> {
+    let mut runner = RealCompanionRunner;
+    stop_companions_with(&mut runner, specs)
+}
+
+/// RAII guard for started companion containers. Calling `stop_all()` explicitly returns any stop
+/// errors so the caller can fail the run loudly; dropping the guard without calling `stop_all()`
+/// still tears down all companions in reverse order on early returns. Not on a panic: the release
+/// profile aborts, so nothing is dropped, and `otb cleanup <run_scope>` is what removes them then.
+#[derive(Debug, Default)]
+pub struct CompanionGuard {
+    specs: Vec<CompanionSpec>,
+    stopped: bool,
+}
+
+impl CompanionGuard {
+    /// Start all companions and wrap them in a guard. On failure, already-started companions have
+    /// already been stopped by `start_companions`.
+    pub fn start(specs: &[CompanionSpec]) -> Result<Self, CompanionError> {
+        let started = start_companions(specs)?;
+        Ok(Self {
+            specs: started,
+            stopped: false,
+        })
+    }
+
+    /// Stop all guarded companions in reverse order. Idempotent.
+    pub fn stop_all(&mut self) -> Vec<(String, String)> {
+        if self.stopped || self.specs.is_empty() {
+            self.stopped = true;
+            return Vec::new();
+        }
+        self.stopped = true;
+        stop_companions(&self.specs)
+    }
+
+    pub fn specs(&self) -> &[CompanionSpec] {
+        &self.specs
+    }
+}
+
+impl Drop for CompanionGuard {
+    fn drop(&mut self) {
+        if !self.stopped && !self.specs.is_empty() {
+            for (name, why) in self.stop_all() {
+                eprintln!("companion {name:?}: cleanup on drop failed: {why}");
+            }
+        }
+    }
+}
+
+/// The `docker ps` filter for one run's containers. The scope is reduced exactly as the label's was
+/// (`Runtime::scoped_to_run`), so a run id with a character neither accepts still finds its own.
+fn run_label_filter(scope: &str) -> Option<String> {
+    crate::manifest::sanitize_run_scope(scope).map(|s| format!("label=otb.run={s}"))
+}
+
+/// Remove every container labelled `otb.run=<scope>`, stopping non-companion (gateway) containers
+/// first and `otb.role=companion` containers second. Used by `otb cleanup <scope>` and box-level
+/// signal traps so an abrupt SIGTERM/SIGINT never leaves orphaned gateway or companion containers.
+pub fn cleanup_run_containers(scope: &str) -> Result<Vec<String>, String> {
+    let filter = run_label_filter(scope).ok_or_else(|| {
+        format!(
+            "run scope {scope:?} has no character a container name accepts, so no container is \
+             labelled with it"
+        )
+    })?;
+    let out = Command::new("docker")
+        .args([
+            "ps",
+            "-a",
+            "--filter",
+            &filter,
+            "--format",
+            "{{.Names}}\t{{.Label \"otb.role\"}}",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("failed to list containers for run {scope:?}: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "docker ps failed for run {scope:?}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let mut gateways = Vec::new();
+    let mut companions = Vec::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (name, role) = line.split_once('\t').unwrap_or((line, ""));
+        if role.trim() == "companion" {
+            companions.push(name.trim().to_string());
+        } else {
+            gateways.push(name.trim().to_string());
+        }
+    }
+    let mut removed = Vec::new();
+    let mut errors = Vec::new();
+    for name in gateways.into_iter().chain(companions) {
+        match Command::new("docker")
+            .args(supervise::remove_container_args(&name))
+            .stdin(Stdio::null())
+            .output()
+        {
+            Ok(o) if o.status.success() => removed.push(name),
+            Ok(o) => {
+                let why = String::from_utf8_lossy(&o.stderr);
+                if !why.contains("No such container") {
+                    errors.push(format!("{name}: {}", why.trim()));
+                }
+            }
+            Err(e) => errors.push(format!("{name}: {e}")),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.join("; "));
+    }
+    Ok(removed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -899,6 +1518,82 @@ mod tests {
             "the zombie must be gone from the process table after reaping, ps state was {:?}",
             ps_state(pid)
         );
+    }
+
+    // THE STOP CAN MISS A LIVE CHILD: one whose command line does not match and which never bound the
+    // port reads as stopped, and a bare `wait` on it then never returned.
+    #[test]
+    fn reaping_a_child_the_stop_missed_kills_it_instead_of_waiting_forever() {
+        let child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .spawn()
+            .expect("spawn a real process");
+        let pid = child.id();
+        let mut slot = Some(child);
+        let started = Instant::now();
+        reap_native_child(&mut slot, true);
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "it waited the child out instead of ending it"
+        );
+        assert!(slot.is_none(), "the slot must be cleared once reaped");
+        assert!(ps_state(pid).is_empty(), "the child must be gone");
+    }
+
+    // ---- the environment and the log of a launch ---------------------------------------------------
+
+    // A NAME BOTH REMOVED AND SET ENDS UP SET. Removal used to run last, so an env file replacing an
+    // inherited PORT started the gateway with none, and one could strip the pinned thread counts.
+    #[test]
+    fn a_variable_both_removed_and_set_reaches_the_child_set() {
+        let mut spec = native_spec();
+        spec.kind = LaunchKind::Native {
+            binary: "/opt/gw/bin/gw-native".into(),
+            args: vec![],
+            env: vec![("PORT".into(), "8080".into())],
+            env_unset: vec!["PORT".into(), "INHERITED".into()],
+        };
+        let cmd = native_command(&build_invocation(&spec));
+        let vars: Vec<(String, Option<String>)> = cmd
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert!(
+            vars.contains(&("PORT".to_string(), Some("8080".to_string()))),
+            "{vars:?}"
+        );
+        assert!(
+            vars.contains(&("INHERITED".to_string(), None)),
+            "a name only removed stays removed: {vars:?}"
+        );
+    }
+
+    // DOCKER'S OWN COMPLAINT IS NOT THE GATEWAY'S LOG. Returned as text, "No such container" replaced
+    // the config error an earlier attempt had printed.
+    #[test]
+    fn a_failed_docker_logs_call_yields_no_diagnostics() {
+        let sh = |script: &str| {
+            Command::new("/bin/sh")
+                .args(["-c", script])
+                .output()
+                .expect("run a real shell")
+        };
+        assert_eq!(
+            logged_text(&sh("echo 'No such container: gw' >&2; exit 1")),
+            None
+        );
+        assert_eq!(
+            logged_text(&sh("echo booting; echo 'bad config' >&2")),
+            Some("booting\nbad config".to_string()),
+            "both streams of a log that was read"
+        );
+        assert_eq!(logged_text(&sh("true")), None, "an empty log says nothing");
     }
 
     // ---- commands run in the gateway's own directory -----------------------------------------------
@@ -1041,6 +1736,40 @@ mod tests {
             .args
             .windows(2)
             .any(|w| w == ["--label".to_string(), "otb.gateway=gw-bench".to_string()]));
+    }
+
+    // THE CLEANUP FILTER AND THE LABEL ARE ONE STRING. Containers are labelled with the reduced run id;
+    // filtering on the raw one matched nothing and reported success with everything still running.
+    #[test]
+    fn cleanup_filters_on_the_label_the_containers_were_given() {
+        for run_id in [
+            "20260729-101500-4242",
+            "nightly/8x6",
+            "pr#37",
+            " run-7 ",
+            "-x-",
+        ] {
+            let mut spec = docker_spec();
+            spec.runtime = spec.runtime.scoped_to_run(run_id);
+            let args = build_invocation(&spec).args;
+            let label = args
+                .iter()
+                .find(|a| a.starts_with("otb.run="))
+                .expect("a scoped container carries its run label");
+            assert_eq!(
+                run_label_filter(run_id),
+                Some(format!("label={label}")),
+                "{run_id:?}"
+            );
+        }
+        // An id that reduces to nothing labels nothing, and is refused before docker is asked.
+        for run_id in ["", "  ", "///", "--"] {
+            let err = cleanup_run_containers(run_id).expect_err("it names no run");
+            assert!(
+                err.contains("no container is labelled"),
+                "{run_id:?}: {err}"
+            );
+        }
     }
 
     #[test]
@@ -1438,5 +2167,335 @@ mod tests {
             format!("{err}").contains("unknown field"),
             "and it must reach the operator in the rendered message"
         );
+    }
+
+    // ---- companion containers: strict core pinning, ordering, healthchecks, reverse teardown ----
+
+    fn companion(name: &str, container: &str, port: Option<u16>, cores: &str) -> CompanionSpec {
+        CompanionSpec {
+            name: name.into(),
+            gateway_identity: "gw-bench".into(),
+            runtime: Runtime::Docker {
+                container: container.into(),
+                run_scope: Some("run42".into()),
+            },
+            image: format!("{name}:1.0@sha256:deadbeef"),
+            cores: cores.into(),
+            port,
+            env: vec![("FOO".into(), "bar".into())],
+            mounts: vec![],
+            command: vec![],
+            healthcheck: CompanionHealthcheckSpec::Exec {
+                cmd: vec!["true".into()],
+                interval: Duration::from_secs(1),
+                timeout: Duration::from_secs(5),
+                retries: 3,
+            },
+        }
+    }
+
+    #[test]
+    fn companion_invocation_pins_strictly_to_gateway_cores_and_labels_run_scope() {
+        let spec = companion("db", "gw-db-bench", Some(5432), "0-3");
+        let inv = build_companion_invocation(&spec);
+        assert_eq!(inv.program, "docker");
+        assert!(
+            inv.args.windows(2).any(|w| w == ["--cpuset-cpus", "0-3"]),
+            "companion must be pinned to the gateway's cores: {:?}",
+            inv.args
+        );
+        assert!(
+            inv.args.windows(2).any(|w| w == ["--network", "host"]),
+            "companion must use host networking: {:?}",
+            inv.args
+        );
+        assert!(
+            inv.args
+                .windows(2)
+                .any(|w| w == ["--name", "gw-db-bench-run42"]),
+            "companion name must be run-scoped: {:?}",
+            inv.args
+        );
+        assert!(
+            inv.args
+                .windows(2)
+                .any(|w| w == ["--label", "otb.gateway=gw-bench"]),
+            "{:?}",
+            inv.args
+        );
+        assert!(
+            inv.args
+                .windows(2)
+                .any(|w| w == ["--label", "otb.companion=db"]),
+            "{:?}",
+            inv.args
+        );
+        assert!(
+            inv.args
+                .windows(2)
+                .any(|w| w == ["--label", "otb.role=companion"]),
+            "{:?}",
+            inv.args
+        );
+        assert!(
+            inv.args
+                .windows(2)
+                .any(|w| w == ["--label", "otb.run=run42"]),
+            "{:?}",
+            inv.args
+        );
+    }
+
+    #[test]
+    fn companion_without_cpu_pinning_is_refused_before_spawn() {
+        let mut runner = FakeCompanionRunner::default();
+        let specs = vec![companion("db", "gw-db-bench", Some(5432), "  ")];
+        let err = start_companions_with(&mut runner, &specs, |_| {})
+            .expect_err("unpinned companion must fail");
+        assert_eq!(
+            err,
+            CompanionError::InvalidSpec {
+                name: "db".into(),
+                error: SpecError::NoCpuPinning,
+            }
+        );
+        assert!(
+            runner.events.is_empty(),
+            "nothing may be spawned when pinning is absent"
+        );
+    }
+
+    #[derive(Default)]
+    struct FakeCompanionRunner {
+        events: Vec<String>,
+        held_ports: Vec<u16>,
+        spawn_fail_on: Option<String>,
+        exit_early_on: Option<String>,
+        health_script: std::collections::BTreeMap<String, Vec<Result<bool, String>>>,
+        stop_fail_on: Option<String>,
+        logs_by_name: std::collections::BTreeMap<String, String>,
+    }
+
+    impl CompanionRunner for FakeCompanionRunner {
+        fn port_snapshot(&mut self, port: u16) -> PortState {
+            if self.held_ports.contains(&port) {
+                PortState::Held
+            } else {
+                PortState::Free
+            }
+        }
+        fn spawn(&mut self, spec: &CompanionSpec) -> Result<(), String> {
+            self.events
+                .push(format!("spawn:{}:{}", spec.name, spec.cores));
+            if self.spawn_fail_on.as_deref() == Some(spec.name.as_str()) {
+                return Err("daemon refused".into());
+            }
+            Ok(())
+        }
+        fn is_running(&mut self, spec: &CompanionSpec) -> bool {
+            self.exit_early_on.as_deref() != Some(spec.name.as_str())
+        }
+        fn probe_health(&mut self, spec: &CompanionSpec) -> Result<bool, String> {
+            self.events.push(format!("health:{}", spec.name));
+            if let Some(script) = self.health_script.get_mut(&spec.name) {
+                if !script.is_empty() {
+                    return script.remove(0);
+                }
+            }
+            Ok(true)
+        }
+        fn diagnostics(&mut self, spec: &CompanionSpec) -> Option<String> {
+            self.logs_by_name.get(&spec.name).cloned()
+        }
+        fn stop(&mut self, spec: &CompanionSpec) -> Result<(), String> {
+            self.events.push(format!("stop:{}", spec.name));
+            if self.stop_fail_on.as_deref() == Some(spec.name.as_str()) {
+                return Err("still running".into());
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn companions_start_in_order_wait_for_health_and_stop_in_reverse_order() {
+        let mut runner = FakeCompanionRunner::default();
+        runner.health_script.insert(
+            "db".into(),
+            vec![Ok(false), Err("starting up".into()), Ok(true)],
+        );
+        runner.health_script.insert("cache".into(), vec![Ok(true)]);
+        let specs = vec![
+            companion("db", "gw-db-bench", Some(5432), "0-3"),
+            companion("cache", "gw-cache-bench", Some(6379), "0-3"),
+        ];
+        let mut sleeps = 0u32;
+        let started =
+            start_companions_with(&mut runner, &specs, |_| sleeps += 1).expect("both healthy");
+        assert_eq!(started.len(), 2);
+        assert_eq!(sleeps, 2, "two sleeps between three db health probes");
+        assert_eq!(
+            runner.events,
+            vec![
+                "spawn:db:0-3",
+                "health:db",
+                "health:db",
+                "health:db",
+                "spawn:cache:0-3",
+                "health:cache",
+            ]
+        );
+
+        runner.events.clear();
+        let errs = stop_companions_with(&mut runner, &started);
+        assert!(errs.is_empty());
+        assert_eq!(runner.events, vec!["stop:cache", "stop:db"]);
+    }
+
+    #[test]
+    fn second_companion_health_failure_tears_down_both_in_reverse_order() {
+        let mut runner = FakeCompanionRunner::default();
+        runner.health_script.insert("db".into(), vec![Ok(true)]);
+        runner.health_script.insert(
+            "cache".into(),
+            vec![
+                Err("connection refused".into()),
+                Err("connection refused".into()),
+                Err("connection refused".into()),
+            ],
+        );
+        runner
+            .logs_by_name
+            .insert("cache".into(), "fatal: bad config".into());
+        let specs = vec![
+            companion("db", "gw-db-bench", Some(5432), "0-3"),
+            companion("cache", "gw-cache-bench", Some(6379), "0-3"),
+        ];
+        let err = start_companions_with(&mut runner, &specs, |_| {})
+            .expect_err("cache never becomes healthy");
+        assert_eq!(
+            err,
+            CompanionError::NotHealthy {
+                name: "cache".into(),
+                attempts: 3,
+                last_reason: "connection refused".into(),
+                logs: Some("fatal: bad config".into()),
+            }
+        );
+        assert_eq!(
+            runner.events,
+            vec![
+                "spawn:db:0-3",
+                "health:db",
+                "spawn:cache:0-3",
+                "health:cache",
+                "health:cache",
+                "health:cache",
+                "stop:cache",
+                "stop:db",
+            ]
+        );
+    }
+
+    #[test]
+    fn companion_early_exit_aborts_immediately_with_logs_and_cleans_up_earlier_companions() {
+        let mut runner = FakeCompanionRunner {
+            exit_early_on: Some("cache".into()),
+            ..Default::default()
+        };
+        runner
+            .logs_by_name
+            .insert("cache".into(), "segfault on boot".into());
+        let specs = vec![
+            companion("db", "gw-db-bench", Some(5432), "0-3"),
+            companion("cache", "gw-cache-bench", Some(6379), "0-3"),
+        ];
+        let mut sleeps = 0u32;
+        let err = start_companions_with(&mut runner, &specs, |_| sleeps += 1)
+            .expect_err("exited companion must fail immediately");
+        assert_eq!(sleeps, 0, "early exit must not sleep through retry budget");
+        assert_eq!(
+            err,
+            CompanionError::ExitedEarly {
+                name: "cache".into(),
+                logs: Some("segfault on boot".into()),
+            }
+        );
+        assert_eq!(
+            runner.events,
+            vec![
+                "spawn:db:0-3",
+                "health:db",
+                "spawn:cache:0-3",
+                "stop:cache",
+                "stop:db"
+            ]
+        );
+    }
+
+    #[test]
+    fn held_companion_port_refuses_spawn_and_stops_earlier_companions() {
+        let mut runner = FakeCompanionRunner::default();
+        runner.held_ports.push(6379);
+        let specs = vec![
+            companion("db", "gw-db-bench", Some(5432), "0-3"),
+            companion("cache", "gw-cache-bench", Some(6379), "0-3"),
+        ];
+        let err =
+            start_companions_with(&mut runner, &specs, |_| {}).expect_err("held port must fail");
+        assert_eq!(
+            err,
+            CompanionError::PortHeld {
+                name: "cache".into(),
+                port: 6379,
+            }
+        );
+        assert_eq!(runner.events, vec!["spawn:db:0-3", "health:db", "stop:db"]);
+    }
+
+    // A FAILED `docker run` CAN LEAVE ITS CONTAINER BEHIND, created but never started, holding the name.
+    #[test]
+    fn a_companion_that_fails_to_spawn_is_removed_along_with_the_earlier_ones() {
+        let mut runner = FakeCompanionRunner {
+            spawn_fail_on: Some("cache".into()),
+            ..Default::default()
+        };
+        let specs = vec![
+            companion("db", "gw-db-bench", Some(5432), "0-3"),
+            companion("cache", "gw-cache-bench", Some(6379), "0-3"),
+        ];
+        let err = start_companions_with(&mut runner, &specs, |_| {})
+            .expect_err("a refused spawn must fail");
+        assert_eq!(
+            err,
+            CompanionError::SpawnFailed {
+                name: "cache".into(),
+                reason: "daemon refused".into(),
+            }
+        );
+        assert_eq!(
+            runner.events,
+            vec![
+                "spawn:db:0-3",
+                "health:db",
+                "spawn:cache:0-3",
+                "stop:cache",
+                "stop:db"
+            ]
+        );
+    }
+
+    #[test]
+    fn stop_companions_continues_stopping_remaining_companions_when_one_fails() {
+        let mut runner = FakeCompanionRunner {
+            stop_fail_on: Some("cache".into()),
+            ..Default::default()
+        };
+        let specs = vec![
+            companion("db", "gw-db-bench", Some(5432), "0-3"),
+            companion("cache", "gw-cache-bench", Some(6379), "0-3"),
+        ];
+        let errs = stop_companions_with(&mut runner, &specs);
+        assert_eq!(errs, vec![("cache".into(), "still running".into())]);
+        assert_eq!(runner.events, vec!["stop:cache", "stop:db"]);
     }
 }

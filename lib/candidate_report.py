@@ -14,6 +14,8 @@ from pathlib import Path
 import statistics
 import sys
 
+from published_snapshots import published_snapshots
+
 SECTIONS = ('perf', 'stream', 'memory')
 
 
@@ -85,7 +87,8 @@ def calibration_for(root, snap):
         if (c.get('engine_commit'), c.get('mock_sha256')) != (engine, mock):
             continue
         obs = [o.get('rps') for o in c.get('observations') or [] if isinstance(o.get('rps'), (int, float))]
-        if obs and baseline is not None and statistics.median(obs) == baseline:
+        # The baseline is the median as qualification_baseline.py prints it: rounded to a whole number.
+        if obs and baseline is not None and f'{statistics.median(obs):.0f}' == f'{baseline:.0f}':
             return path.name
     return None
 
@@ -185,10 +188,13 @@ def markdown(report):
 
 
 def published_for(root, gateway, cells):
-    """The newest published snapshot of this gateway that carries every named cell and is not withdrawn."""
+    """The run the board takes every named cell from: a newer re-run that lost one to the rig is not it. If the
+    board names no such run, the newest snapshot that carries them all and is not withdrawn."""
+    named = [Path(path) for path, owns in published_snapshots(root)[0] if all(owns(*c.split('>')) for c in cells)]
     withdrawn_path = Path(root) / 'results/withdrawn-runs.json'
     withdrawn = json.loads(withdrawn_path.read_text()).get('runs', {}) if withdrawn_path.exists() else {}
-    for path in sorted((Path(root) / 'results/snapshots').glob(f'result_{gateway}_*.json'), reverse=True):
+    every = sorted((Path(root) / 'results/snapshots').glob(f'result_{gateway}_*.json'), reverse=True)
+    for path in [p for p in every if p in named] + every:
         raw = path.read_bytes()
         if hashlib.sha256(raw).hexdigest() in withdrawn:
             continue

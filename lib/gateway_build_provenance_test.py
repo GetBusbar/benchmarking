@@ -30,4 +30,15 @@ class BuiltGatewayTests(unittest.TestCase):
             self.assertEqual(proof["cargo_lock_sha256"], hashlib.sha256((src / "Cargo.lock").read_bytes()).hexdigest())
             self.assertEqual(proof["compiler"], "rustc test compiler")
 
+    def test_a_nested_workspace_records_the_lockfile_it_was_built_from(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"; workspace = src / "litellm/rust"; binary = workspace / "target/release/gateway"
+            binary.parent.mkdir(parents=True); binary.write_bytes(b"compiled bytes")
+            (Path(tmp) / "Cargo.lock").write_bytes(b"outside the checkout")
+            with patch.object(mod.subprocess, "check_output", return_value=""):
+                self.assertIsNone(mod.collect(src, binary)["cargo_lock_sha256"])
+                (src / "Cargo.lock").write_bytes(b"another workspace")
+                (workspace / "Cargo.lock").write_bytes(b"locked crates")
+                self.assertEqual(mod.collect(src, binary)["cargo_lock_sha256"], hashlib.sha256(b"locked crates").hexdigest())
+
 if __name__ == "__main__": unittest.main()

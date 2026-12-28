@@ -89,17 +89,34 @@ fn end_of_run_stop_failure(
     ))
 }
 
-fn usage() -> ExitCode {
-    eprintln!(
-        "otb {}\n\nSamples arrive on stdin as \"<t_s> <mib>\" per line, matching the shell's series files.\n\n\
-         \x20 plateau-check <trend_pct> <range_pct>   prints 1 for steady, 0 otherwise (mirrors plateau_check)\n\
-         \x20 growth-rate                             prints MiB/min to 3dp, or nothing (mirrors plateau_growth_rate)\n\
-         \x20 window <window_s>                       prints the trailing window (mirrors plateau_window)\n\
+/// How `otb run` is called. One string, because the two places that print it had drifted apart.
+const RUN_USAGE: &str = "usage: otb run <gateway dir> <mock ip:port> [results_dir] [sweep_s]\n\
+     \x20 the gateway's own address comes from its definition; OTB_GATEWAY_ADDR overrides it";
+
+fn usage_text() -> String {
+    format!(
+        "otb {}\n\n\
+         \x20 run <gateway dir> <mock ip:port> [results_dir] [sweep_s]\n\
+         \x20                                         launch a gateway, measure it, write the snapshot, stop it\n\
+         \x20 validate [gateway dir ...]              report everything wrong with a gateway's setup (default: gateways/*)\n\
+         \x20 cleanup <run_scope>                     remove every container the run with that OTB_RUN_ID left behind\n\
+         \x20 smoke <gateway ip:port> <mock ip:port> [model]\n\
+         \x20                                         measure a small grid on a gateway that is already running\n\
+         \x20 loadgen <ip:port> <path> <concurrency> <duration_s> [body]\n\
+         \x20                                         drive one load window and print its stats line\n\
          \x20 engine-commit                           the instrument commit this binary was built from (-dirty/-unverified when not clean)\n\
          \x20 build-commit                            the git HEAD of the tree this binary was built from\n\
-         \x20 version\n",
+         \x20 version\n\n\
+         These read samples on stdin as \"<t_s> <mib>\" per line, matching the shell's series files:\n\n\
+         \x20 plateau-check <trend_pct> <range_pct>   prints 1 for steady, 0 otherwise (mirrors plateau_check)\n\
+         \x20 growth-rate                             prints MiB/min to 3dp, or nothing (mirrors plateau_growth_rate)\n\
+         \x20 window <window_s>                       prints the trailing window (mirrors plateau_window)\n",
         env!("CARGO_PKG_VERSION")
-    );
+    )
+}
+
+fn usage() -> ExitCode {
+    eprintln!("{}", usage_text());
     ExitCode::from(2)
 }
 
@@ -138,6 +155,11 @@ fn utc_stamp() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    stamp_at(secs)
+}
+
+/// `secs` since the Unix epoch as a UTC date and time.
+fn stamp_at(secs: u64) -> String {
     let (days, rem) = (secs / 86_400, secs % 86_400);
     let (h, m, sec) = (rem / 3600, (rem % 3600) / 60, rem % 60);
     // Civil-from-days, so the stamp is a real date rather than an epoch count.
@@ -186,6 +208,48 @@ fn parse_or<T: std::str::FromStr>(raw: Option<&str>, default: T) -> Result<T, St
         None => Ok(default),
         Some(v) => v.parse().map_err(|_| v.to_string()),
     }
+}
+
+/// An optional setting. Blank is unset: the orchestrator exports unset settings as empty strings.
+fn non_blank(raw: Option<String>) -> Option<String> {
+    raw.filter(|v| !v.trim().is_empty())
+}
+
+/// The window length a run sweeps with. A fraction is refused rather than cut off, or 1.9 would
+/// publish 1-second windows as the run that was asked for.
+fn whole_seconds(s: f64) -> Result<u64, String> {
+    if s.is_finite() && s >= 1.0 && s.fract() == 0.0 {
+        Ok(s as u64)
+    } else {
+        Err(format!(
+            "sweep_s {s} is not a usable window length (whole seconds, at least 1)"
+        ))
+    }
+}
+
+/// The gateway's own directory, from an argument naming it or its definition.json, made absolute:
+/// `{GW_DIR}` is documented as absolute, and a relative one stops resolving in a process that changes
+/// directory. One that cannot be resolved is used as given, and said so.
+fn gateway_dir(arg: &str) -> std::path::PathBuf {
+    let p = std::path::Path::new(arg);
+    let dir = if p.is_dir() {
+        p
+    } else {
+        p.parent().unwrap_or(p)
+    };
+    // A bare file name has the parent "", which means here but does not canonicalize.
+    let dir = if dir.as_os_str().is_empty() {
+        std::path::Path::new(".")
+    } else {
+        dir
+    };
+    std::fs::canonicalize(dir).unwrap_or_else(|e| {
+        eprintln!(
+            "cannot resolve {} to an absolute path ({e}); using it as given",
+            dir.display()
+        );
+        dir.to_path_buf()
+    })
 }
 
 fn main() -> ExitCode {
@@ -283,7 +347,7 @@ fn main() -> ExitCode {
                 dialects: vec![Dialect::Openai, Dialect::Anthropic, Dialect::Gemini],
                 sweep_duration_s: 2,
                 probe_timeout: Duration::from_secs(10),
-                load_cores: std::env::var("LOADCORES").ok(),
+                load_cores: non_blank(std::env::var("LOADCORES").ok()),
                 // `smoke` drives an ALREADY-RUNNING gateway that this process did not pin, so there
                 // is no core list it can honestly claim. Empty means the cost window reports
                 // utilisation as absent rather than measuring some other process's cores and
@@ -299,6 +363,7 @@ fn main() -> ExitCode {
                 runtime: otb_engine::manifest::Runtime::Native {
                     proc_match: String::new(),
                 },
+                companion_runtimes: Vec::new(),
                 // `smoke` runs against a target someone else started, so the harness does not own
                 // its lifetime and must never restart it.
                 // `smoke` drives a target at whatever path the dialect defines; it takes no manifest.
@@ -308,9 +373,11 @@ fn main() -> ExitCode {
                 // every cell is probed, exactly as before this field existed.
                 matrix: Vec::new(),
                 matrix_note: String::new(),
+                inbound_note: String::new(),
                 untestable_cells: Vec::new(),
                 untestable_note: String::new(),
                 relaunch: None,
+                relaunch_companions: Vec::new(),
                 relaunch_commands: Vec::new(),
                 relaunch_launcher: Default::default(),
             };
@@ -348,22 +415,12 @@ fn main() -> ExitCode {
             use otb_engine::manifest::Manifest;
             use otb_engine::suite::{run_suite, SuiteConfig};
             let Some(manifest_path) = args.get(1) else {
-                eprintln!(
-                    "usage: otb run <manifest.json> <gateway ip:port> <mock ip:port> [results_dir]"
-                );
-                return ExitCode::from(2);
+                return usage_error(RUN_USAGE);
             };
             // A gateway is a DIRECTORY, not a file: definition.json plus whatever sidecars it has.
             // Passing the definition itself still works, so an operator can point at the file they
             // were reading a moment ago and get the same thing.
-            let dir = {
-                let p = std::path::Path::new(manifest_path);
-                if p.is_dir() {
-                    p.to_path_buf()
-                } else {
-                    p.parent().unwrap_or(p).to_path_buf()
-                }
-            };
+            let dir = gateway_dir(manifest_path);
             let mut manifest: Manifest = match Manifest::load(&dir) {
                 Ok(m) => m,
                 Err(e) => {
@@ -376,7 +433,7 @@ fn main() -> ExitCode {
             // box, so a second run's boot-retry `docker rm -f` deletes the FIRST run's container in
             // the middle of its measurement. `OTB_RUN_ID` lets the orchestrator use the same run id
             // it tags its boxes with; a bare pid is enough to separate two runs on one box.
-            manifest.runtime = manifest.runtime.scoped_to_run(&run_scope());
+            manifest.scope_to_run(&run_scope());
             if let Err(e) = manifest.validate() {
                 eprintln!("manifest {manifest_path} is incomplete: {e}");
                 return ExitCode::FAILURE;
@@ -407,9 +464,7 @@ fn main() -> ExitCode {
                 .get(2)
                 .and_then(|a| a.parse::<std::net::SocketAddr>().ok())
             else {
-                eprintln!("usage: otb run <gateway dir> <mock ip:port> [results_dir] [sweep_s]");
-                eprintln!("  the gateway's own address comes from its definition; OTB_GATEWAY_ADDR overrides it");
-                return ExitCode::from(2);
+                return usage_error(RUN_USAGE);
             };
             let gw: std::net::SocketAddr = match std::env::var("OTB_GATEWAY_ADDR") {
                 Ok(a) => match a.parse() {
@@ -439,8 +494,8 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             // The grid and the search range are overridable, not only for convenience: the full
-            // default run is 36 cells x a peak search x a pinned child per rung, and an end-to-end
-            // run that cannot be shrunk cannot be tested. Passing nothing here gets the same
+            // default run is 48 cells (8 ingress x 6 egress) x a peak search x a pinned child per rung,
+            // and an end-to-end run that cannot be shrunk cannot be tested. Passing nothing here gets the same
             // defaults a field run uses.
             let raw_dialects = std::env::var("OTB_DIALECTS").ok();
             let dialects = match otb_engine::ingress::dialects_from(raw_dialects.as_deref()) {
@@ -482,19 +537,14 @@ fn main() -> ExitCode {
                 (Ok(lo), Ok(hi)) => (lo, hi),
                 (Err(e), _) | (_, Err(e)) => return usage_error(&e),
             };
-            let sweep_duration_s = match arg_or::<f64>(&args, 4, 6.0) {
-                Ok(s) if s.is_finite() && s >= 1.0 => s as u64,
-                Ok(s) => {
-                    return usage_error(&format!(
-                        "sweep_s {s} is not a usable window length (whole seconds, at least 1)"
-                    ))
-                }
+            let sweep_duration_s = match arg_or::<f64>(&args, 4, 6.0).and_then(whole_seconds) {
+                Ok(s) => s,
                 Err(e) => return usage_error(&e),
             };
             let gw_dir = dir.clone();
             let gw_cores = std::env::var("OTB_GW_CORES").unwrap_or_else(|_| "0-3".into());
 
-            // RENDER THE CONFIG BEFORE LAUNCHING. Seven of the containers mount a file the harness
+            // RENDER THE CONFIG BEFORE LAUNCHING. Most of the containers mount a file the harness
             // writes and every source build points at one; launching before it exists produces a
             // gateway that starts and dies, which reads as the gateway being broken.
             match manifest.render_configs(&gw_cores, mk.port(), &gw_dir) {
@@ -517,40 +567,16 @@ fn main() -> ExitCode {
                 results_dir: results_dir.into(),
                 dialects,
                 sweep_duration_s,
-                load_cores: std::env::var("LOADCORES").ok(),
-                // THE ENGINE'S OWN DEFAULT, not an orchestrator setting: a real field run must
-                // search wide enough to find ANY gateway's true peak, and a caller forgetting to
-                // export an override should get the wide range, not a narrow one silently clipping
-                // a fast gateway's ceiling. [512] was too narrow to find one entrant's true peak on
-                // the box that measured the field with it unset - the search reported "still rising
-                // at the top of the range" rather than a number, for a gateway fast enough to have a
-                // real answer.
+                load_cores: non_blank(std::env::var("LOADCORES").ok()),
+                // THE CEILING IS READ FROM THE HOST, not chosen as a constant, and a run that sets
+                // neither OTB_MIN_CONC nor OTB_MAX_CONC gets all of it: a narrow default silently
+                // clips a fast gateway's peak.
                 //
-                // 65536 went the other way and is WRONG: `gen.rs::run` spawns one real OS thread per
-                // unit of concurrency (`std::thread::Builder::spawn_scoped`, one per worker), pinned
-                // by `taskset` to LOADCORES' handful of cores. A search ramping toward 65536 asks
-                // that process to hold tens of thousands of native threads on ~6 cores, which is not
-                // a measurement of the gateway - a live field run hit exactly this and sat at a
-                // 1-minute load average over 24,000 for 45+ minutes, never converging, because the
-                // rig's own scheduler thrashing was drowning out any real signal from the target. The
-                // search's doubling ramp has no way to tell "the gateway is still faster" apart from
-                // "the harness's own instrument just collapsed", so it kept climbing.
-                // 4096 stays 8x wider than the too-narrow 512 (real headroom above any ceiling this
-                // field has shown so far) while staying an order of magnitude below where thread
-                // count alone becomes the bottleneck. OTB_MIN_CONC/OTB_MAX_CONC stay as the escape
-                // hatch for narrowing a debug run (matches OTB_DIALECTS's own "unset means real run"
-                // convention below), and for widening it again once the generator is no longer
-                // thread-per-connection.
-                // THE CEILING IS READ FROM THE HOST, not chosen as a constant.
-                //
-                // 4096 was picked when the load generator was thread-per-connection, and raising it
-                // to a bigger constant only moved the arbitrary number. The real bound is physical: a
-                // TCP connection needs a unique (src ip, src port, dst ip, dst port), and every
-                // window here drives ONE destination, so simultaneous connections cannot exceed this
-                // host's ephemeral source ports. On a default Linux that is about 28,000 - already
-                // below the 65536 a wider constant would ask for - and asking past it raises
-                // EADDRNOTAVAIL, which is the rig running out and used to be counted as the gateway
-                // refusing.
+                // The real bound is physical: a TCP connection needs a unique (src ip, src port,
+                // dst ip, dst port), and every window here drives ONE destination, so simultaneous
+                // connections cannot exceed this host's ephemeral source ports. On a default Linux
+                // that is about 28,000, and asking past it raises EADDRNOTAVAIL: the rig running
+                // out, not the gateway refusing.
                 //
                 // So the engine reads `/proc/sys/net/ipv4/ip_local_port_range` and caps itself at
                 // what the host can actually do. The orchestrator widens that range before a run
@@ -608,6 +634,39 @@ fn main() -> ExitCode {
             // The box resolver while the gateway runs (engine v1.2, `egress.rs`). Held to the end of
             // the run; dropping it on any return path below puts the box's own resolver back.
             let mut isolation: Option<otb_engine::egress::Isolation> = None;
+            // Started companion containers, held in an RAII guard so every early return or error
+            // stops them in reverse order. Stopped explicitly AFTER the gateway at end of run.
+            let mut companions_guard = otb_engine::launch::CompanionGuard::default();
+            // CORE-DISJOINTNESS GUARD: the gateway and its companions MUST run strictly inside
+            // `gw_cores` and never overlap `LOADCORES`.
+            if let Some(load_cores) = &cfg.load_cores {
+                let gw_set = otb_engine::procsample::parse_cores(&gw_cores);
+                let load_set = otb_engine::procsample::parse_cores(load_cores);
+                let overlap: Vec<u32> = gw_set
+                    .iter()
+                    .copied()
+                    .filter(|c| load_set.contains(c))
+                    .collect();
+                if !overlap.is_empty() {
+                    eprintln!(
+                        "refusing to launch {}: OTB_GW_CORES ({gw_cores:?}) overlaps LOADCORES \
+                         ({load_cores:?}) on cores {overlap:?}",
+                        cfg.manifest.name
+                    );
+                    return ExitCode::FAILURE;
+                }
+            }
+            let companion_specs =
+                match cfg
+                    .manifest
+                    .companion_specs(&gw_cores, cfg.mock_addr.port(), &gw_dir)
+                {
+                    Ok(specs) => specs,
+                    Err(e) => {
+                        eprintln!("manifest {manifest_path} companions cannot be launched: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                };
             let launched = match cfg.manifest.launch_spec(
                 &gw_cores,
                 cfg.mock_addr.port(),
@@ -622,15 +681,20 @@ fn main() -> ExitCode {
                 }
                 Some(Ok(mut spec)) => {
                     let mut launcher = otb_engine::launch::RealLauncher::default();
-                    // SETUP ON THE REAL INTERNET, THEN THE CATCH-ALL DNS. The image pull and the
-                    // source build happen first and once; only then does every name resolve to the
-                    // mock and the run CA become trusted, before the gateway starts.
-                    if let Err(e) =
-                        otb_engine::egress::setup_with_internet(&mut launcher, &mut spec)
-                    {
+                    // SETUP ON THE REAL INTERNET, THEN THE CATCH-ALL DNS. Every companion image,
+                    // the gateway image, and any source build happen first and once; only then
+                    // does every name resolve to the mock and the run CA become trusted, before
+                    // companions and the gateway start.
+                    if let Err(e) = otb_engine::egress::setup_with_internet_and_companions(
+                        &mut launcher,
+                        &mut spec,
+                        &companion_specs,
+                    ) {
                         eprintln!("{} never became ready: {e}", spec.runtime.identity());
                         return ExitCode::FAILURE;
                     }
+                    // The build has run, so which declared binary it produced is known only now.
+                    cfg.manifest.refresh_binary(&mut spec, &gw_dir);
                     match otb_engine::egress::isolate(cfg.mock_addr, &gw_dir) {
                         Ok(iso) => isolation = iso,
                         Err(e) => {
@@ -639,6 +703,30 @@ fn main() -> ExitCode {
                                 spec.runtime.identity()
                             );
                             return ExitCode::FAILURE;
+                        }
+                    }
+                    // START COMPANIONS BEFORE THE GATEWAY, pinned strictly to `gw_cores`, waiting
+                    // on every companion's healthcheck before the gateway boots.
+                    if !companion_specs.is_empty() {
+                        match otb_engine::launch::CompanionGuard::start(&companion_specs) {
+                            Ok(guard) => {
+                                for c in guard.specs() {
+                                    println!(
+                                        "companion {} ({}) healthy on cores {}",
+                                        c.name,
+                                        c.runtime.identity(),
+                                        c.cores
+                                    );
+                                }
+                                companions_guard = guard;
+                            }
+                            Err(e) => {
+                                eprintln!(
+                                    "{}: companion startup failed: {e}",
+                                    spec.runtime.identity()
+                                );
+                                return ExitCode::FAILURE;
+                            }
                         }
                     }
                     match otb_engine::launch::launch_default(&mut launcher, &spec) {
@@ -664,6 +752,21 @@ fn main() -> ExitCode {
                             // directory is where anything looks for them. Declared once here so the
                             // memory phase's replay of the same commands lands in the same place.
                             otb_engine::launch::set_commands_dir(gw_dir.clone());
+                            let mut cmd_env = vec![
+                                ("OTB_GW_CONTAINER".to_string(), spec.runtime.identity()),
+                                ("OTB_GW_PORT".to_string(), spec.port.to_string()),
+                                (
+                                    "OTB_MOCK_PORT".to_string(),
+                                    cfg.mock_addr.port().to_string(),
+                                ),
+                                ("OTB_GW_AUTH".to_string(), cfg.manifest.auth.clone()),
+                            ];
+                            for (decl, cspec) in
+                                cfg.manifest.companions.iter().zip(companion_specs.iter())
+                            {
+                                cmd_env.push((decl.container_env_var(), cspec.runtime.identity()));
+                            }
+                            otb_engine::launch::set_commands_env(cmd_env);
                             for line in &cfg.manifest.commands {
                                 match otb_engine::launch::run_line(line, Duration::from_secs(120)) {
                                     Ok(()) => println!("setup: {line}"),
@@ -674,6 +777,7 @@ fn main() -> ExitCode {
                                             spec.port,
                                             Duration::from_secs(15),
                                         );
+                                        let _ = companions_guard.stop_all();
                                         return ExitCode::FAILURE;
                                     }
                                 }
@@ -695,6 +799,7 @@ fn main() -> ExitCode {
                                         spec.port,
                                         Duration::from_secs(15),
                                     );
+                                    let _ = companions_guard.stop_all();
                                     return ExitCode::FAILURE;
                                 }
                             };
@@ -709,6 +814,7 @@ fn main() -> ExitCode {
                                     spec.port,
                                     Duration::from_secs(15),
                                 );
+                                let _ = companions_guard.stop_all();
                                 return ExitCode::FAILURE;
                             }
                             if let Some(minted) = minted {
@@ -725,6 +831,7 @@ fn main() -> ExitCode {
                             // gateway that was never running would read as the gateway failing, so
                             // this stops rather than measuring nothing and calling it a result.
                             eprintln!("{} never became ready: {e}", spec.runtime.identity());
+                            let _ = companions_guard.stop_all();
                             return ExitCode::FAILURE;
                         }
                     }
@@ -733,12 +840,8 @@ fn main() -> ExitCode {
 
             let outcome = run_suite(&cfg, gw);
 
-            // Stop what we started, whatever happened. A gateway left running holds the port and the
-            // cores the NEXT gateway needs, and the failure that causes looks like the next gateway
-            // refusing to boot.
-            // AND SAY SO IF IT DID NOT STOP. Discarding this result let a gateway that outlived the
-            // budget keep the port and the cores, and the only report of it was the NEXT gateway
-            // failing to boot.
+            // Stop what we started, whatever happened: gateway FIRST, then companions in reverse
+            // order. A container left running holds ports and cores the NEXT gateway needs.
             let mut stop_failed = false;
             if let Some(spec) = &launched {
                 let stop = otb_engine::supervise::stop_and_wait(
@@ -751,7 +854,14 @@ fn main() -> ExitCode {
                     stop_failed = true;
                 }
             }
-            // The box's own resolver back, now that the gateway is gone.
+            for (name, why) in companions_guard.stop_all() {
+                eprintln!(
+                    "companion {name:?} survived the stop budget ({why}); it may still hold ports \
+                     or cores on this box"
+                );
+                stop_failed = true;
+            }
+            // The box's own resolver back, now that the gateway and companions are gone.
             if let Some(mut iso) = isolation.take() {
                 match iso.restore() {
                     Ok(()) => eprintln!("egress: /etc/resolv.conf restored"),
@@ -849,6 +959,24 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
+        Some("cleanup") => {
+            let Some(scope) = args.get(1) else {
+                eprintln!("usage: otb cleanup <run_scope>");
+                return ExitCode::from(2);
+            };
+            match otb_engine::launch::cleanup_run_containers(scope) {
+                Ok(removed) => {
+                    for name in removed {
+                        println!("removed {name}");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("cleanup failed: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some("version") => {
             println!("{}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -915,7 +1043,7 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod utc_stamp_tests {
-    use super::utc_stamp;
+    use super::{stamp_at, utc_stamp};
 
     // THE CASE THAT WAS BROKEN: a stamp with dashes where the time portion's colons belong parses
     // as NaN in the site generator's Date.parse, so every gateway silently rendered measured_at as
@@ -927,6 +1055,22 @@ mod utc_stamp_tests {
             regex_free_iso_shape(&s),
             "utc_stamp() produced {s:?}, which is not YYYY-MM-DDTHH:MM:SSZ"
         );
+    }
+
+    // The date arithmetic is written by hand, so its values are checked, not only its shape: the
+    // epoch, both sides of a year boundary, a leap day, and the leap day of a century that has one.
+    #[test]
+    fn known_instants_get_their_real_calendar_date() {
+        for (secs, want) in [
+            (0, "1970-01-01T00:00:00Z"),
+            (951_782_400, "2000-02-29T00:00:00Z"),
+            (1_704_067_199, "2023-12-31T23:59:59Z"),
+            (1_704_067_200, "2024-01-01T00:00:00Z"),
+            (1_709_210_096, "2024-02-29T12:34:56Z"),
+            (1_709_251_200, "2024-03-01T00:00:00Z"),
+        ] {
+            assert_eq!(stamp_at(secs), want, "{secs}");
+        }
     }
 
     // No regex crate in this binary's dependencies - a tiny hand check is clearer than pulling one
@@ -1081,7 +1225,7 @@ mod minted_auth_tests {
 
 #[cfg(test)]
 mod arg_tests {
-    use super::{arg_or, parse_or};
+    use super::{arg_or, gateway_dir, non_blank, parse_or, usage_text, whole_seconds, RUN_USAGE};
 
     // A MALFORMED ARGUMENT IS REFUSED, NOT REPLACED BY THE DEFAULT. `otb loadgen ... abc` used to
     // run a c=1 window and print an ordinary stats line, published as the concurrency asked for.
@@ -1113,5 +1257,65 @@ mod arg_tests {
         assert_eq!(parse_or::<u32>(Some("1024"), 7), Ok(1024));
         assert_eq!(parse_or::<u32>(Some("1o24"), 7), Err("1o24".to_string()));
         assert_eq!(parse_or::<u32>(Some("-1"), 7), Err("-1".to_string()));
+    }
+
+    // `LOADCORES=` must run unpinned like an unset one: `taskset -c ""` fails every load window.
+    #[test]
+    fn a_blank_optional_setting_is_unset() {
+        assert_eq!(non_blank(None), None);
+        assert_eq!(non_blank(Some(String::new())), None);
+        assert_eq!(non_blank(Some("  ".to_string())), None);
+        assert_eq!(non_blank(Some("4-9".to_string())), Some("4-9".to_string()));
+    }
+
+    #[test]
+    fn a_window_length_that_is_not_whole_seconds_is_refused_not_cut_off() {
+        assert_eq!(whole_seconds(6.0), Ok(6));
+        assert_eq!(whole_seconds(1.0), Ok(1));
+        for bad in [1.9, 0.5, 0.0, -2.0, f64::NAN, f64::INFINITY] {
+            assert!(whole_seconds(bad).is_err(), "{bad}");
+        }
+    }
+
+    // `{GW_DIR}` IS DOCUMENTED AS ABSOLUTE, and a run is usually given a relative directory. Tests
+    // run in the package root, so these paths exist.
+    #[test]
+    fn the_gateway_directory_is_absolute_however_it_was_named() {
+        let here = std::fs::canonicalize(".").expect("the working directory");
+        assert_eq!(gateway_dir("src"), here.join("src"));
+        assert_eq!(gateway_dir("src/lib.rs"), here.join("src"));
+        assert_eq!(gateway_dir("Cargo.toml"), here);
+        assert_eq!(
+            gateway_dir("no-such-gateway/definition.json"),
+            std::path::Path::new("no-such-gateway"),
+            "left as given, so the load names the path the operator typed"
+        );
+    }
+
+    #[test]
+    fn the_usage_text_lists_every_subcommand_and_run_as_it_is_parsed() {
+        let text = usage_text();
+        for cmd in [
+            "run",
+            "validate",
+            "cleanup",
+            "smoke",
+            "loadgen",
+            "engine-commit",
+            "build-commit",
+            "version",
+            "plateau-check",
+            "growth-rate",
+            "window",
+        ] {
+            assert!(
+                text.lines()
+                    .any(|l| l.starts_with("  ") && l.split_whitespace().next() == Some(cmd)),
+                "{cmd} is missing from: {text}"
+            );
+        }
+        let run = "run <gateway dir> <mock ip:port> [results_dir] [sweep_s]";
+        assert!(text.contains(run), "{text}");
+        assert!(RUN_USAGE.contains(run), "{RUN_USAGE}");
     }
 }

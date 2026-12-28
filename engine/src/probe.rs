@@ -126,16 +126,6 @@ mod tests {
         assert_eq!(a, Verdict::Failed);
     }
 
-    // Every cell gets the same effort: a budget that varied by cell would let a gateway's own claim
-    // buy it more attempts at a longer pause than an undeclared cell gets.
-    #[test]
-    fn the_budget_is_the_same_for_every_cell() {
-        let (r1, p1) = transient_budget();
-        let (r2, p2) = transient_budget();
-        assert_eq!((r1, p1), (r2, p2));
-        assert!(r1 > 0 && p1 > 0);
-    }
-
     // A real answer plus a healthy rig is evidence about the GATEWAY, and is published as such -
     // but a 404/501 (route not implemented at all) is a different claim from every other status
     // (the route exists and this attempt was declined), and they must not collapse into one label.

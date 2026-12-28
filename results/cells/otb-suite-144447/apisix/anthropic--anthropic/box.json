@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-0afd9e89e9e582190",
+  "run_id": "otb-suite-144447-apisix-anthropic--anthropic-q1c1",
+  "attempt": 1,
+  "cells": [
+    "anthropic>anthropic"
+  ],
+  "region": "ap-east-1",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T02:47:43Z"
+}

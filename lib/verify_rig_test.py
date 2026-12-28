@@ -70,6 +70,25 @@ class RigTests(unittest.TestCase):
         self.assertIn({'Key':'managed-by','Value':'gateway-bench'},r['TagSpecifications'][0]['Tags'])
     def test_unknown_options_fail_closed(self):
         with self.assertRaises(ValueError): request('run-instances',parse_options(['--profile','other']))
+    def test_x86_and_amd64_rig_bundle_and_m7a_instance(self):
+        with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
+            root = Path(tmp)
+            (root / 'engine-commit').write_text('a' * 40)
+            binary = _make_elf64(machine=62, interp=b'/lib64/ld-linux-x86-64.so.2\x00')
+            for name in ['otb-amd64', 'mock-amd64']:
+                (root / name).write_bytes(binary)
+            (root / 'SHA256SUMS').write_text(
+                ''.join(f'{hashlib.sha256(binary).hexdigest()}  rig/{name}\n' for name in ['otb-amd64', 'mock-amd64'])
+            )
+            verify(root, 'a' * 40, 'x86')
+            verify(root, 'a' * 40, 'amd64')
+        r_m7a = request('run-instances', parse_options(['--image-id', 'ami-test', '--instance-type', 'm7a.4xlarge']))
+        self.assertEqual(r_m7a['InstanceType'], 'm7a.4xlarge')
+        self.assertEqual(r_m7a['MetadataOptions']['HttpTokens'], 'required')
+        script = (Path(__file__).resolve().parents[1] / 'run-on-ec2.sh').read_text()
+        self.assertIn('m7g.4xlarge|m7i.4xlarge|m7a.4xlarge', script)
+        self.assertIn('CPU_LABEL="AMD EPYC (Genoa)"', script)
+
     def test_sdk_spot_instance_market_options(self):
         j = '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time","InstanceInterruptionBehavior":"terminate"}}'
         r1 = request('run-instances', parse_options(['--image-id', 'ami-test', '--instance-type', 'm7g.4xlarge', '--instance-market-options', j]))

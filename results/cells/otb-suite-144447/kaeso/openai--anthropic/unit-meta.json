@@ -1,0 +1,16 @@
+{
+  "unit_id": "kaeso-openai--anthropic",
+  "gateway": "kaeso",
+  "cells": "openai>anthropic",
+  "snapshot": "result_kaeso_2026-12-28T02-52-08Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "ap-east-1",
+      "reason": "pass",
+      "snapshot": "result_kaeso_2026-12-28T02-52-08Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}

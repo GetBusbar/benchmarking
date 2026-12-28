@@ -1,0 +1,7 @@
+{
+  "matrix": {
+    "ag-ui": "000000",
+    "ui-message-stream": "000000"
+  },
+  "note": "No AG-UI and no UI Message Stream client endpoint. A search of the api7/aisix source at v1.15.0 on 2026-12-27 for ag-ui, RunAgentInput, RUN_STARTED, ui-message-stream or x-vercel-ai-ui-message-stream found nothing."
+}

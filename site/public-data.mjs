@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Public records are a projection of the checked board, never a new measurement.
 import { canonicalCellState } from "./states.mjs";
-import { DEFAULT_BOUND_MS, sampleCounts, PERF_SAMPLE_FIELDS, STREAM_SAMPLE_FIELDS } from "./seal.mjs";
+import { DEFAULT_BOUND_MS, sampleCounts, PERF_SAMPLE_FIELDS, STREAM_SAMPLE_FIELDS, DOLLAR_LANES } from "./seal.mjs";
 const resolveBoundMs = b => (b == null || b === "" ? DEFAULT_BOUND_MS : b === "none" ? null : Number(b));
 export const ORIGIN = "https://onthebench.ai";
 export const DISCLOSURE = { operator: "Busbar team", operator_is_entrant: true };
+// What an upstream can speak, and what a client can: the egress and ingress axes of the grid. The last two
+// client protocols (AG-UI and the Vercel AI SDK's UI Message Stream) are spoken by no model provider, so they
+// are never an upstream. Same order as engine/src/ingress.rs `Dialect::INGRESS`.
 export const PROTOCOLS = ["openai", "openai-responses", "anthropic", "gemini", "cohere", "bedrock"];
+export const INGRESS_PROTOCOLS = [...PROTOCOLS, "ag-ui", "ui-message-stream"];
 export const POLICY = {
   id: "matched-cell-v1",
   description: "Ratios require an identical protocol pair, hardware, architecture, metric definition, clean harness commit, recorded mock digest, and metric-specific workload. Missing evidence never matches missing evidence. These are observed gateway measurements against a local mock, not a claim about model latency or statistical significance.",
@@ -65,12 +69,16 @@ export function projectMeasurements(gateway, archivesByFile) {
       const raw = archive?.snapshot;
       const rawCell = raw?.matrix?.upstreams?.[egress]?.cells?.[ingress];
       const rig = raw?.rig ?? null;
+      const cellKey = `${ingress}>${egress}`;
+      const isPerCell = Array.isArray(raw?.cell_runs) && raw.cell_runs.length > 0;
+      const cellRun = isPerCell ? raw.cell_runs.find(cr => Array.isArray(cr?.cells) && cr.cells.includes(cellKey)) : null;
+      const boxQualify = cellRun?.rig?.box_qualify ?? rig?.box_qualify ?? null;
       const measuredAt = cell.__run?.measured_at ?? matrix.measured_at ?? null;
       const metrics = {};
       for (const section of ["perf", "stream", "memory"]) {
         for (const [key, envelope] of Object.entries(cell[section] || {})) {
           const m = metricRecord(envelope);
-          if (!m) continue;
+          if (!m || DOLLAR_LANES.includes(key)) continue;
           metrics[key] = { ...m, section, definition: groupDefinition(raw?.definitions, section, key) };
         }
       }
@@ -92,7 +100,8 @@ export function projectMeasurements(gateway, archivesByFile) {
           harness_dirty: rig?.engine?.dirty ?? null,
           mock_sha256: rig?.mock?.sha256 ?? null,
           load_generator_sha256: rig?.ugen?.sha256 ?? null,
-          qualification: rig?.box_qualify ?? null,
+          placement_mode: raw ? (isPerCell ? "per-cell" : "per-gateway") : null,
+          qualification: boxQualify,
           // Definitions are recorded by the engine; do not invent absent knobs.
           definitions: raw?.definitions ?? {},
           sweep_duration_s: raw?.matrix?.sweep_dur ?? null,
@@ -162,6 +171,9 @@ export function compareMeasurements(measurements, query) {
   // Streaming has no single universal concurrency. Until the public record
   // establishes its metric-specific workload, leave the raw readings available.
   if (x?.section === "stream") c.reasons.push("stream_workload_equivalence_not_established");
+  if (left.test.placement_mode && right.test.placement_mode && left.test.placement_mode !== right.test.placement_mode) {
+    c.warnings.push(`Measurements used different placement modes (${left.test.placement_mode} vs ${right.test.placement_mode}).`);
+  }
   if (left.measured_at !== right.measured_at) c.warnings.push("Measurements were made at different times on independently provisioned machines.");
   c.status = c.reasons.some(r => r.startsWith("different_") || r.endsWith("not_served")) ? "incomparable" : c.reasons.length ? "insufficient_evidence" : "comparable";
   if (c.status === "comparable" && x.value > 0 && y.value >= 0) result.results.gateway_b_over_a = y.value / x.value;
@@ -169,10 +181,10 @@ export function compareMeasurements(measurements, query) {
   return result;
 }
 
+// Quoting alone does not stop spreadsheet formulas in project-controlled text. A number is not text.
+export const csvField = v => '"' + (typeof v === "number" ? String(v) : String(v ?? "").replace(/^[=+@\-]/, "'$&")).replace(/"/g, '""') + '"';
 export function measurementsCsv(measurements) {
   const columns = ["measurement_id", "gateway_id", "gateway_build", "run_id", "measured_at", "ingress_protocol", "upstream_protocol", "metric", "value", "state", "reason", "definition", "raw_result_url"];
-  // Quoting alone does not stop spreadsheet formulas in project-controlled text.
-  const quote = v => '"' + String(v ?? "").replace(/^[=+@\-]/, "'$&").replace(/"/g, '""') + '"';
   const rows = [columns];
   for (const m of measurements) for (const [key, metric] of Object.entries(m.metrics)) rows.push([
     m.measurement_id, m.gateway_id, m.gateway_build, m.run_id, m.measured_at,
@@ -183,7 +195,7 @@ export function measurementsCsv(measurements) {
     m.test.ingress_protocol, m.test.upstream_protocol, `throughput_rps@${f.bound_ms == null ? "unbounded" : f.bound_ms + "ms"}`, f.rps?.value, f.lower_bound ? "lower_bound" : f.rps?.state, f.rps?.reason,
     `${m.test.definitions?.["perf.frontier"] || "Definition not recorded"}; concurrency=${f.concurrency}; observed_p99_us=${f.p99_us}${f.samples != null ? `; samples=${f.samples}` : ""}`, m.provenance.raw_result_url,
   ]);
-  return rows.map(r => r.map(quote).join(",")).join("\r\n") + "\r\n";
+  return rows.map(r => r.map(csvField).join(",")).join("\r\n") + "\r\n";
 }
 
 // Publication time is unknown until deployed; never relabel a build as a new run.

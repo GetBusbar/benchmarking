@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { projectMeasurements, compareMeasurements, compactRecords } from './public-data.mjs';
+import { projectMeasurements, compareMeasurements, compactRecords, INGRESS_PROTOCOLS, PROTOCOLS } from './public-data.mjs';
 import { DEFAULT_BOUND_MS } from './seal.mjs';
 const DEFAULT_BOUND_TOKEN = DEFAULT_BOUND_MS == null ? 'none' : String(DEFAULT_BOUND_MS);
 const resolveBoundMs = b => (b == null || b === '' ? DEFAULT_BOUND_MS : b === 'none' ? null : Number(b));
@@ -26,7 +26,8 @@ export function compareRuns(left, right, metric, bound) {
   const a = left.test.configuration_sha256, b = right.test.configuration_sha256;
   if (!a || !b || a !== b) {
     result.comparability.reasons.push(!a || !b ? 'missing_configuration_identity' : 'different_configuration_identity');
-    result.comparability.status = a && b && a !== b ? 'incomparable' : 'insufficient_evidence';
+    if (a && b) result.comparability.status = 'incomparable';
+    else if (result.comparability.status !== 'incomparable') result.comparability.status = 'insufficient_evidence';
     result.results.gateway_b_over_a = null;
   }
   return result;
@@ -44,10 +45,13 @@ export function trendIndicator(before, after, direction, comparable = true) {
   return { ...base, change_percent: change, state: improved ? 'improved' : 'regressed', symbol: improved ? '↑' : '↓', label: improved ? 'Improved' : 'Regressed' };
 }
 export function metricDirection(metric) {
-  if (['throughput_rps','streams_sustained','streams_sustained_fps','rps_per_dollar','rps_per_cpu_core'].includes(metric)) return 'higher';
-  if (/latency|ttft|gap|rss_mib$|cost_per_|cpu_us|memory_growth/.test(metric)) return 'lower';
+  if (['throughput_rps','streams_sustained','streams_sustained_fps','rps_per_dollar','rps_per_cpu_second'].includes(metric)) return 'higher';
+  if (/latency|ttft|gap|_rss_(?:hwm_)?mib$|cost_per_|cpu_us|growth_rate/.test(metric)) return 'lower';
   return null; // Do not invent a desirable direction for categorical or unknown metrics.
 }
+// Memory growth ranks, but has no percentage trend: a steady process reads about zero, on either side of it,
+// so 0.01 to 0.02 MiB/min is noise and not "+100%".
+const trendDirection = metric => /growth_rate/.test(metric) ? null : metricDirection(metric);
 // The image digest is evidence, not a label: show the tag, keep the full reference on hover and in the raw JSON.
 const buildHtml = b => !b ? 'Not recorded' : b.includes('@sha256:') ? mdSpan(`<span class="build-ref" title="${esc(b)}">${esc(b.split('@')[0])}</span>`, b) : esc(b);
 // HTML wording only. The recorded label stays in the JSON and the Markdown twin: 'Engine changed' is set when the
@@ -63,14 +67,23 @@ const fmtSignedPct = (v, digits = 1) => {
   return `${v > 0 ? '+' : ''}${s === `-${zero}` ? zero : s}%`;
 };
 const trendHtml = t => `<span class="history-trend trend-${t?.state || 'not_comparable'}">${esc(t?.symbol || '·')} ${TREND_LABELS[t?.label] ? mdSpan(esc(TREND_LABELS[t.label]), t.label) : esc(t?.label || 'No comparable predecessor')}${t?.change_percent == null ? '' : ` (${fmtSignedPct(t.change_percent, 2)})`}</span>${t?.reasons?.length ? `<small class="history-comparison-reasons">${t.reasons.map(r => mdSpan(esc(reasonText(r)), r.replaceAll('_', ' '))).join('; ')}</small>` : ''}`;
-export function historyPoints(records, q) {
+// Partial, invalid and experimental runs stay listed, but never stand in for a gateway's published reading.
+// A run without a disposition predates the field and counts as recorded.
+const isRecorded = run => (run.disposition ?? 'recorded') === 'recorded';
+function recordedOnly(records, runs) {
+  const excluded = new Set(runs.filter(r => !isRecorded(r)).map(r => r.id));
+  return records.filter(m => !excluded.has(m.run_id));
+}
+export function historyPoints(records, q, runs = []) {
   const ordered = records.filter(m => m.test.ingress_protocol === q.ingress && m.test.upstream_protocol === q.egress).sort((a,b) => (Date.parse(a.measured_at)||0)-(Date.parse(b.measured_at)||0));
+  const recorded = new Set(recordedOnly(ordered, runs));
   return ordered.map((m,index) => {
     const metric = q.metric === 'throughput_rps' ? m.frontier.find(f => f.bound_ms === resolveBoundMs(q.bound))?.rps : m.metrics[q.metric];
-    const previous = ordered.slice(0,index).reverse().find(p => Number.isFinite(Date.parse(p.measured_at)) && Date.parse(p.measured_at) < Date.parse(m.measured_at) && compareRuns(p,m,q.metric,q.bound).comparability.status === 'comparable');
+    const earlier = ordered.slice(0,index).reverse().filter(p => recorded.has(p));
+    const previous = earlier.find(p => Number.isFinite(Date.parse(p.measured_at)) && Date.parse(p.measured_at) < Date.parse(m.measured_at) && compareRuns(p,m,q.metric,q.bound).comparability.status === 'comparable');
     const priorMetric = previous && (q.metric === 'throughput_rps' ? previous.frontier.find(f=>f.bound_ms === resolveBoundMs(q.bound))?.rps : previous.metrics[q.metric]);
-    const trend = trendIndicator(priorMetric?.value,metric?.value,metricDirection(q.metric),!!previous);
-    const latestEarlier = ordered.slice(0,index).reverse().find(p => Date.parse(p.measured_at) < Date.parse(m.measured_at));
+    const trend = trendIndicator(priorMetric?.value,metric?.value,trendDirection(q.metric),!!previous);
+    const latestEarlier = earlier.find(p => Date.parse(p.measured_at) < Date.parse(m.measured_at));
     const reasons = previous ? [] : latestEarlier ? compareRuns(latestEarlier,m,q.metric,q.bound).comparability.reasons : ['no_earlier_measurement'];
     if (!previous) trend.label = reasons.includes('different_harness_commit') ? 'Engine changed' : reasons.includes('no_earlier_measurement') ? 'First recorded run' : 'Comparison unavailable';
     return { trend: { ...trend, reasons, previous_run_id: previous?.run_id ?? null }, run_id: m.run_id, measurement_id: m.measurement_id, gateway_id: m.gateway_id, gateway_build: m.gateway_build, measured_at: m.measured_at,
@@ -79,13 +92,14 @@ export function historyPoints(records, q) {
   });
 }
 // Publish only supported changes for the current measurement; absent comparisons add no UI noise.
-export function currentTrends(records, current) {
+export function currentTrends(records, current, runs = []) {
   const trends = {};
+  records = recordedOnly(records, runs);
   for (const m of current) {
     const earlier = records.filter(p => p.test.ingress_protocol === m.test.ingress_protocol && p.test.upstream_protocol === m.test.upstream_protocol && Date.parse(p.measured_at) < Date.parse(m.measured_at)).sort((a,b)=>Date.parse(b.measured_at)-Date.parse(a.measured_at));
     const queries = Object.keys(m.metrics).map(metric=>({metric})).concat(m.frontier.map(f=>({metric:'throughput_rps',bound:f.bound_ms == null ? 'none' : String(f.bound_ms)})));
     for (const q of queries) {
-      const direction = metricDirection(q.metric);
+      const direction = trendDirection(q.metric);
       if (!direction) continue;
       const before = earlier.find(p=>compareRuns(p,m,q.metric,q.bound).comparability.status === 'comparable');
       if (!before) continue;
@@ -112,7 +126,7 @@ const readingOf = (m, q) => !m ? null : q.metric === 'throughput_rps'
   : m.metrics?.[q.metric]?.value ?? null;
 export const readingLabel = q => q.metric === 'throughput_rps' ? `Throughput, p99 ${q.bound === 'none' ? 'unbounded' : `≤ ${q.bound} ms`} (req/s)` : metricLabel(q.metric);
 export function historySummary(records, runs, placements = [], ingress = 'openai', egress = 'openai') {
-  const dated = runs.filter(r => r.evidence_available && r.measured_at).sort((a, b) => a.measured_at.localeCompare(b.measured_at));
+  const dated = runs.filter(r => r.evidence_available && r.measured_at && isRecorded(r)).sort((a, b) => a.measured_at.localeCompare(b.measured_at));
   if (!dated.length) return null;
   const first = dated[0], last = dated.length > 1 ? dated.at(-1) : null;
   const record = run => run && records.find(m => m.run_id === run.id && m.test.ingress_protocol === ingress && m.test.upstream_protocol === egress);
@@ -122,7 +136,7 @@ export function historySummary(records, runs, placements = [], ingress = 'openai
   const side = run => run && { run_id: run.id, measured_at: run.measured_at, engine: run.engine ?? null, build: run.build ?? null, source_url: run.source_url ?? null };
   const readings = SUMMARY_READINGS.map(q => {
     const before = readingOf(a, q), after = readingOf(b, q);
-    const t = last ? trendIndicator(before, after, metricDirection(q.metric)) : null;
+    const t = last ? trendIndicator(before, after, trendDirection(q.metric)) : null;
     return { metric: q.metric, bound: q.bound ?? null, label: readingLabel(q), before, after,
       change_percent: t?.change_percent ?? null, trend: t && { state: t.state, symbol: t.symbol, label: t.label, tolerance_percent: t.tolerance_percent },
       rank_before: place(first, q), rank_after: place(last, q) };
@@ -160,16 +174,16 @@ function shortTrendHtml(t) {
   }
   return `<span class="history-trend trend-${t.state}" title="${esc(`${t.label} vs the previous comparable run${reasons ? `. ${reasons}` : ''}`)}">${esc(t.symbol)} ${fmtSignedPct(t.change_percent, 1)}</span>`;
 }
-const PROTOCOL_OPTIONS = ['openai','openai-responses','anthropic','gemini','cohere','bedrock'];
-export function historyArticle(family, page, q, comparisons = [], display = family) {
+// `onBoard`: only a gateway with a row on the board has an evidence page to link.
+export function historyArticle(family, page, q, comparisons = [], display = family, onBoard = false) {
   const link = `/gateways/${family}`;
   const options = values => values.map(v => `<option value="${esc(v)}"${v === q.metric ? ' selected' : ''}>${esc(metricLabel(v))}</option>`).join('');
-  const protocol = (name, value) => `<select name="${name}">${[...new Set([...PROTOCOL_OPTIONS, value])].map(p => `<option value="${esc(p)}"${p === value ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select>`;
+  const protocol = (name, value) => `<select name="${name}">${[...new Set([...(name === 'egress' ? PROTOCOLS : INGRESS_PROTOCOLS), value])].map(p => `<option value="${esc(p)}"${p === value ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select>`;
   // One row per run: the catalog never repeats a run, and a repeated id would be a projection fault, not a second run.
   const points = page.points.filter((p, i, all) => all.findIndex(o => o.run_id === p.run_id) === i);
   const runOption = p => `<option value="${esc(p.run_id)}">${esc(formatTimestamp(p.measured_at) || p.measured_at || 'Undated')} — ${esc(p.gateway_build?.split('@')[0] || 'build not recorded')}</option>`;
   const metricName = q.metric === 'throughput_rps' ? readingLabel({ metric: q.metric, bound: q.bound || DEFAULT_BOUND_TOKEN }) : metricLabel(q.metric);
-  return `<h1>${esc(display)} history</h1><nav aria-label="Gateway"><a href="${link}">Overview</a> · <strong>History</strong> · <a href="${link}/evidence">Evidence</a></nav>
+  return `<h1>${esc(display)} history</h1><nav aria-label="Gateway"><a href="${link}">Overview</a> · <strong>History</strong>${onBoard ? ` · <a href="${link}/evidence">Evidence</a>` : ''}</nav>
   ${summaryHtml(page.summary)}
   <h2>Runs</h2>
   <form method="get" class="history-controls"><label>Ingress ${protocol('ingress', q.ingress)}</label><label>Upstream ${protocol('egress', q.egress)}</label><label>Metric <select name="metric">${options(page.metrics)}</select></label><label>Throughput p99 bound <select name="bound">${['1','5','10','50','100','none'].map(b=>`<option value="${b}"${b === (q.bound || DEFAULT_BOUND_TOKEN) ? ' selected' : ''}>${b === 'none' ? 'Unbounded' : `${b} ms`}</option>`).join('')}</select></label><label>From <input type="date" name="from" value="${esc(q.from || '')}"></label><label>Through <input type="date" name="to" value="${esc(q.to || '')}"></label><button>Show runs</button></form>

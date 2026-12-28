@@ -1,0 +1,7 @@
+{
+  "matrix": {
+    "ag-ui": "000000",
+    "ui-message-stream": "000000"
+  },
+  "note": "No AG-UI and no UI Message Stream client endpoint. A search of the maximhq/bifrost default branch on 2026-12-23 for ag-ui, RunAgentInput, RUN_STARTED, ui-message-stream or x-vercel-ai-ui-message-stream found nothing (pinned v2.9.2)."
+}

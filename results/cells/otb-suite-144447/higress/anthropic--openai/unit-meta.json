@@ -1,0 +1,16 @@
+{
+  "unit_id": "higress-anthropic--openai",
+  "gateway": "higress",
+  "cells": "anthropic>openai",
+  "snapshot": "result_higress_2026-12-28T02-52-33Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "ap-south-2",
+      "reason": "pass",
+      "snapshot": "result_higress_2026-12-28T02-52-33Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}

@@ -104,8 +104,8 @@ class BoxQualifyPreflightTests(unittest.TestCase):
             self.assertAlmostEqual(verdict['drift_pct'], -9.5791, places=3)
             self.assertTrue(out_path.is_file())
 
-    def test_out_of_band_fast_box_fails_fast_with_rc_75(self):
-        # +11.33% outside two-sided +-8%
+    def test_healthy_fast_box_passes_one_sided_floor(self):
+        # +11.33% healthy fast box passes one-sided floor (<= +30% sanity bound, low spread)
         seq = iter([
             (0, _loadgen_output(106500)),
             (0, _loadgen_output(107100)),
@@ -118,9 +118,44 @@ class BoxQualifyPreflightTests(unittest.TestCase):
             band_pct=8.0,
             runner=lambda cmd: next(seq),
         )
-        self.assertEqual(rc, bqp.BQ_RC_REPLACE)
-        self.assertEqual(verdict['outcome'], 'fail')
+        self.assertEqual(rc, 0)
+        self.assertEqual(verdict['outcome'], 'pass')
+        self.assertEqual(verdict['band_mode'], 'one_sided_floor')
         self.assertGreater(verdict['drift_pct'], 11.0)
+
+    def test_implausibly_fast_or_unstable_box_fails_fast_with_rc_75(self):
+        # +35% exceeds +30% upper sanity bound
+        seq_fast = iter([
+            (0, _loadgen_output(129500)),
+            (0, _loadgen_output(130000)),
+            (0, _loadgen_output(130500)),
+        ])
+        rc_fast, v_fast = bqp.run_preflight(
+            otb_bin='./otb',
+            mock_addr='127.0.0.1:8000',
+            baseline_rps=96199,
+            band_pct=8.0,
+            runner=lambda cmd: next(seq_fast),
+        )
+        self.assertEqual(rc_fast, bqp.BQ_RC_REPLACE)
+        self.assertEqual(v_fast['outcome'], 'fail')
+
+        # Erratic box [70k, 96.2k, 125k]: median is 0% drift, but 57% spread fails dispersion check
+        seq_erratic = iter([
+            (0, _loadgen_output(70000)),
+            (0, _loadgen_output(96200)),
+            (0, _loadgen_output(125000)),
+        ])
+        rc_err, v_err = bqp.run_preflight(
+            otb_bin='./otb',
+            mock_addr='127.0.0.1:8000',
+            baseline_rps=96199,
+            band_pct=8.0,
+            runner=lambda cmd: next(seq_erratic),
+        )
+        self.assertEqual(rc_err, bqp.BQ_RC_REPLACE)
+        self.assertEqual(v_err['outcome'], 'fail')
+        self.assertEqual(v_err['observed_absent_reason'], 'unstable_windows')
 
     def test_unclean_window_fails_closed(self):
         seq = iter([
@@ -308,8 +343,17 @@ sys.exit(1)
         self.assertIsNone(snap)
         self.assertIn('BOX_QUALIFICATION_FAILED:', res.stdout)
 
-    def test_fast_anomalous_box_aborts_before_prefetch_and_gateway_benchmark(self):
-        res, done, calls, verdict, snap = self._run_remote_flow([106500, 107100, 107900])
+    def test_healthy_fast_box_proceeds_and_implausibly_fast_box_aborts(self):
+        # +11.33% steady fast box proceeds to benchmark under one-sided floor
+        res_ok, done_ok, calls_ok, v_ok, snap_ok = self._run_remote_flow([106500, 107100, 107900])
+        self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
+        self.assertEqual(done_ok, '0')
+        self.assertEqual(calls_ok, ['loadgen', 'loadgen', 'loadgen', 'prefetch', 'validate', 'run'])
+        self.assertEqual(v_ok['outcome'], 'pass')
+        self.assertIsNotNone(snap_ok)
+
+        # +35% implausibly fast box aborts before prefetch
+        res, done, calls, verdict, snap = self._run_remote_flow([129500, 130000, 130500])
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(done, '75')
         self.assertEqual(calls, ['loadgen', 'loadgen', 'loadgen'])

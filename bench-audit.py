@@ -29,10 +29,14 @@ import argparse
 import collections
 import datetime
 import glob
+import hashlib
 import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+from frontier_rungs import rungs_as_read  # noqa: E402
 
 # ── where the board lives ─────────────────────────────────────────────────────────────────────────
 #
@@ -53,6 +57,32 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 def snapshot_paths():
     """Every snapshot file on this board, sorted, resolved against HERE rather than the cwd."""
     return sorted(glob.glob(os.path.join(HERE, "results", "snapshots", "result_*.json")))
+
+
+def board_snapshots():
+    """(path, doc, error) for every snapshot the board may publish. Withdrawn runs and candidate checks
+    stay on disk but are never published (site/gen-data.mjs 'resolvedSnapshot'), so they are left out. A
+    file that cannot be read comes back with its error and no doc."""
+    withdrawn = {}
+    listing = os.path.join(HERE, "results", "withdrawn-runs.json")
+    if os.path.exists(listing):
+        with open(listing) as fh:
+            withdrawn = json.load(fh).get("runs") or {}
+    for f in snapshot_paths():
+        try:
+            with open(f, "rb") as fh:
+                raw = fh.read()
+            if hashlib.sha256(raw).hexdigest() in withdrawn:
+                continue
+            doc = json.loads(raw)
+            if not isinstance(doc, dict):
+                raise ValueError("not a JSON object")
+        except (OSError, ValueError) as e:
+            yield f, None, e
+            continue
+        if doc.get("candidate") is True:
+            continue
+        yield f, doc, None
 
 
 # ── the bars ──────────────────────────────────────────────────────────────────────────────────────
@@ -181,15 +211,128 @@ def _same_instrument(sha, engine, imap):
     return any(mine == inst for c, inst in imap.items() if c.startswith(engine))
 
 
+def check_box_qualify_bounds(gw, d):
+    """Enforce one-sided qualification floor ([-8%, +30%], spread <= 15%) on all new snapshots (>= 2026-12-22 or one_sided_floor), including layered reruns."""
+    targets = [(gw, d)]
+    for sc_f, sc_d in (d.get("__layered_snapshots") or ()):
+        targets.append((f"{gw} (layered {os.path.basename(sc_f)})", sc_d))
+    for label, snap in targets:
+        measured_at = str(snap.get("measured_at") or "")
+        crs = snap.get("cell_runs")
+        qs = [((c or {}).get("rig") or {}).get("box_qualify") for c in crs] if isinstance(crs, list) and crs else [((snap.get("rig") or {}).get("box_qualify"))]
+        strict = measured_at >= "2026-12-22T00:00:00Z" or any(isinstance(q, dict) and q.get("band_mode") == "one_sided_floor" for q in qs)
+        for idx, q in enumerate(qs):
+            if not isinstance(q, dict):
+                if strict:
+                    yield f"{label} box#{idx + 1}: missing rig.box_qualify"
+                continue
+            outcome = q.get("outcome")
+            if strict:
+                if outcome != "pass":
+                    yield f"{label} box#{idx + 1}: box_qualify outcome={outcome!r} (expected 'pass')"
+                    continue
+                drift = q.get("drift_pct")
+                if isinstance(drift, bool) or not isinstance(drift, (int, float)):
+                    yield f"{label} box#{idx + 1}: missing numeric drift_pct"
+                    continue
+                band = q.get("band_pct")
+                # A run may hold itself to a tighter floor than 8%, never a looser one (site/publish-results.py).
+                declared = isinstance(band, (int, float)) and not isinstance(band, bool) and band > 0
+                floor_pct = min(float(band), 8.0) if declared else 8.0
+                upper_pct = float(q.get("upper_sanity_pct", 30.0))
+                if drift < -(floor_pct + 1e-9) or drift > (upper_pct + 1e-9):
+                    yield f"{label} box#{idx + 1}: drift {drift:+.2f}% outside [-{floor_pct:g}%, +{upper_pct:g}%]"
+                spread = q.get("window_spread_pct")
+                if isinstance(spread, (int, float)) and not isinstance(spread, bool) and spread > 15.0 + 1e-9:
+                    yield f"{label} box#{idx + 1}: window_spread_pct {spread:.2f}% exceeds 15%"
+            else:
+                if outcome not in ("pass", "seed", None):
+                    yield f"{label} box#{idx + 1}: box_qualify outcome={outcome!r}"
+
+
+def _snapshot_cell_coords(m):
+    coords = set()
+    if not isinstance(m, dict):
+        return coords
+    for egress, up in (m.get("upstreams") or {}).items():
+        if isinstance(up, dict):
+            for ingress in (up.get("cells") or {}).keys():
+                coords.add(f"{egress}|{ingress}")
+    if not coords:
+        for ingress in (m.get("cells") or {}).keys():
+            coords.add(f"v1|{ingress}")
+    return coords
+
+
+def _is_scoped_relative_to(a, b):
+    return len(a) < len(b) and bool(a & b)
+
+
+# The number fields of a cell, as the site counts them (site/seal.mjs 'isMetricField'), plus any RSS reading.
+METRIC_FIELDS = frozenset(
+    "streams_sustained streams_sustained_fps "
+    "added_latency_p50_us added_latency_p99_us gateway_c1_p99_us direct_c1_p99_us "
+    "cpu_us_per_request rps_per_cpu_second cost_window_conc cost_core_utilisation cost_window_ok cost_window_rps "
+    "cost_threads cost_nonvol_ctxt_per_request cost_majflt "
+    "added_ttft_p50_us added_ttft_p99_us added_gap_p50_us added_gap_p99_us "
+    "growth_rate_mib_per_min time_to_plateau_s shape idle_shape idle_static idle_growth_rate_mib_per_min "
+    "load_s".split())
+RSS_FIELD_RE = re.compile(r"_rss_(?:[a-z0-9]+_)*mib$")
+
+
+# GATEWAY_BROKE_PROBE in site/snapshots.mjs: "untestable" because the gateway gave the probe no usable answer.
+GATEWAY_BROKE_PROBE_RE = re.compile(r"^(?:the gateway accepted the connection and "
+                                    r"(?:never answered|closed it without answering)|unparseable response:)")
+
+
+def _rig_lost(cell):
+    """Did this run learn nothing about the cell, by the rig's fault alone? The same rule as 'rigLost' in
+    site/snapshots.mjs: one number, one reason that may be the gateway's, or a probe the gateway broke, is
+    a finding."""
+    if not isinstance(cell, dict):
+        return False
+    if cell.get("served") == "untestable":
+        return not any(GATEWAY_BROKE_PROBE_RE.search(str(cell.get(k) or "")) for k in ("reason", "verdict_note"))
+    if cell.get("served") is not True:
+        return False
+
+    def number(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    perf, stream, memory = (cell.get(block) or {} for block in ("perf", "stream", "memory"))
+    measured = any(number(v) for block in (perf, stream, memory) for k, v in block.items()
+                   if k in METRIC_FIELDS or RSS_FIELD_RE.search(k))
+    measured = measured or any(number(r.get("rps")) for r in perf.get("frontier") or [])
+    reasons = [(a or {}).get("reason") for a in (cell.get("absences") or {}).values()]
+    return not measured and bool(reasons) and all(r in (*RIG_FAULTS, "untestable") for r in reasons)
+
+
+def _layer_scoped_snapshot(base, scoped):
+    """The base run with the cells of the scoped one over it. A re-run that learned nothing about a cell
+    does not take the measurement the base run made there."""
+    import copy
+    out = copy.deepcopy(base)
+    out_ups = (out.get("matrix") or {}).get("upstreams") or {}
+    for egress, up in ((scoped.get("matrix") or {}).get("upstreams") or {}).items():
+        if not isinstance(up, dict):
+            continue
+        target = (out_ups.get(egress) or {}).get("cells")
+        if not isinstance(target, dict):
+            continue
+        for ingress, cell in (up.get("cells") or {}).items():
+            if _rig_lost(cell) and (target.get(ingress) or {}).get("served") is True:
+                continue
+            target[ingress] = copy.deepcopy(cell)
+    return out
+
+
 def load(engine=None, gateway=None):
-    """The newest snapshot per gateway, pinned to one INSTRUMENT so a board is audited as a board."""
+    """The resolved snapshot per gateway (newest full base + any newer scoped layers), pinned to one INSTRUMENT."""
     imap = _instrument_map()
-    by_gw = {}
-    for f in snapshot_paths():
-        try:
-            d = json.load(open(f))
-        except Exception as e:
-            print(f"  unreadable snapshot {f}: {e}", file=sys.stderr)
+    by_gw_list = {}
+    for f, d, err in board_snapshots():
+        if err is not None:
+            print(f"  unreadable snapshot {f}: {err}", file=sys.stderr)
             continue
         gw = d.get("gateway")
         sha = ((d.get("rig") or {}).get("engine") or {}).get("commit") or ""
@@ -197,7 +340,28 @@ def load(engine=None, gateway=None):
             continue
         if not _same_instrument(sha, engine, imap):
             continue
-        by_gw[gw] = (f, d, sha)
+        by_gw_list.setdefault(gw, []).append((f, d, sha))
+    by_gw = {}
+    for gw, entries in by_gw_list.items():
+        entries.sort(key=lambda item: (str(item[1].get("measured_at") or ""), item[0]))
+        widest = max(entries, key=lambda item: len(_snapshot_cell_coords(item[1].get("matrix"))))
+        widest_coords = _snapshot_cell_coords(widest[1].get("matrix"))
+        fulls = [e for e in entries if not _is_scoped_relative_to(_snapshot_cell_coords(e[1].get("matrix")), widest_coords)]
+        base_f, base_d, base_sha = fulls[-1] if fulls else entries[-1]
+        base_coords = _snapshot_cell_coords(base_d.get("matrix"))
+        base_ts = str(base_d.get("measured_at") or "")
+        merged_d = base_d
+        layered_snaps = []
+        for f, d, _sha in entries:
+            if f == base_f:
+                continue
+            c = _snapshot_cell_coords(d.get("matrix"))
+            if _is_scoped_relative_to(c, base_coords) and str(d.get("measured_at") or "") >= base_ts:
+                merged_d = _layer_scoped_snapshot(merged_d, d)
+                layered_snaps.append((f, d))
+        if layered_snaps:
+            merged_d["__layered_snapshots"] = layered_snaps
+        by_gw[gw] = (base_f, merged_d, base_sha)
     return by_gw
 
 
@@ -210,10 +374,8 @@ def newest_engine():
     would otherwise beat every honest timestamp on the board.
     """
     best = None  # ((has_stamp, when), sha)
-    for f in snapshot_paths():
-        try:
-            d = json.load(open(f))
-        except Exception:
+    for f, d, err in board_snapshots():
+        if err is not None:
             continue
         sha = ((d.get("rig") or {}).get("engine") or {}).get("commit") or ""
         if not sha:
@@ -545,17 +707,24 @@ def stream_trace(c):
     return sw if isinstance(sw, list) and sw else None
 
 
+def from_the_first_held(rungs):
+    """The trace without its leading failed windows. In front of a climb they can only be the floor's own,
+    which its repeats outvoted (engine/src/run.rs 'sweep_streams_cell')."""
+    start = next((i for i, r in enumerate(rungs) if r.get("passed") is True), len(rungs))
+    return rungs[start:]
+
+
 def proven_clean_top(rungs):
     """The highest concurrency the UNCONTAMINATED ascending prefix carried - every rung from the
-    first up to and including it passed, before anything in this cell had failed.
+    first that held up to and including it passed, before anything above the floor had failed.
 
-    This is the ASCENDING PREFIX and nothing else: it deliberately stops at the first failed window,
-    so the concurrency it returns is one the cell reached before anything in it had gone wrong. What
+    This is the ASCENDING PREFIX and nothing else: it deliberately stops at the next failed window,
+    so the concurrency it returns is one the cell reached before anything had gone wrong. What
     counts as a violation relative to that top is decided by the caller - see the note there on why a
     failure AT the top is the search working and only a failure BELOW it is a finding.
     """
     top = 0
-    for r in rungs:
+    for r in from_the_first_held(rungs):
         if r.get("passed") is not True:
             break
         top = max(top, r.get("conc") or 0)
@@ -565,6 +734,10 @@ def proven_clean_top(rungs):
 # Mirrors engine/src/run.rs's MAX_CEILING_STEPDOWNS. A copy rather than a read because this file
 # audits committed artifacts and must not depend on the engine source that produced them.
 MAX_CEILING_STEPDOWNS = 4
+# Mirrors engine/src/search.rs's WINDOWS_PER_RUNG: the windows whose majority decides one rung.
+WINDOWS_PER_RUNG = 3
+# The absence reasons that file a stopped stream search under the rig or the harness, not the gateway.
+RIG_FAULTS = ("harness_error", "rig_limited")
 
 
 def step_downs_taken(rungs, clean):
@@ -610,6 +783,9 @@ def check_search_spent_its_budget(name, c):
     st = c.get("stream") or {}
     if st.get("streams_sustained") is not None:
         return
+    # A search the rig stopped did not give up, whatever budget it had left.
+    if ((c.get("absences") or {}).get("stream.streams_sustained") or {}).get("reason") in RIG_FAULTS:
+        return
     clean = proven_clean_top(rungs)
     if clean <= 0:
         return
@@ -651,6 +827,9 @@ def check_no_rung_fails_below_one_already_carried(name, c):
     rungs = stream_trace(c)
     if not rungs:
         return
+    # A published number won its majority, which allows a lost window below the clean top.
+    if (c.get("stream") or {}).get("streams_sustained") is not None:
+        return
     clean = proven_clean_top(rungs)
     if clean <= 0:
         return
@@ -664,7 +843,8 @@ def check_no_rung_fails_below_one_already_carried(name, c):
     # already carried is the thing that has no gateway-only explanation, which is what the docstring
     # above has always said ("cannot fail BELOW one the same cell has already carried") and what the
     # 2026-07-31 six-cell case actually looked like. The comparison now matches the claim.
-    below = [r.get("conc") for r in rungs if r.get("passed") is not True and (r.get("conc") or 0) < clean]
+    below = [r.get("conc") for r in from_the_first_held(rungs)
+             if r.get("passed") is not True and (r.get("conc") or 0) < clean]
     if not below:
         return
     absences = c.get("absences") or {}
@@ -685,11 +865,21 @@ def check_published_rung_held_a_majority(name, c):
     published rung that lost its own windows would mean the summary and the evidence disagree - the
     one defect the design cannot rule out structurally.
     """
+    st = c.get("stream") or {}
+    sus = st.get("streams_sustained")
+    trace = st.get("sweep_streams")
+    if sus == 0 and isinstance(trace, list):
+        # A measured 0 is one full set of windows at c=1, the first of which failed and most of which did,
+        # and the search then probes nothing else (search.rs 'bisect_ceiling').
+        floor = [r.get("passed") is True for r in trace if r.get("conc") == 1]
+        if (len(trace) != WINDOWS_PER_RUNG or len(floor) != len(trace) or floor[0]
+                or sum(floor) * 2 > len(floor)):
+            yield (f"{name}: publishes streams_sustained=0, but the trace is not {WINDOWS_PER_RUNG} windows "
+                   f"at c=1 that opened on a failure and lost their majority - nothing in it measured a zero")
+        return
     rungs = stream_trace(c)
     if not rungs:
         return
-    st = c.get("stream") or {}
-    sus = st.get("streams_sustained")
     if sus is None:
         return
     at = [r.get("passed") is True for r in rungs if (r.get("conc") or 0) == sus]
@@ -697,6 +887,9 @@ def check_published_rung_held_a_majority(name, c):
         yield (f"{name}: publishes streams_sustained={sus} but the trace contains no window at that "
                f"concurrency - the number did not come from this sweep")
         return
+    # The deciding vote is the last full set: the same rung may also hold an earlier probe or a seed
+    # window that failed and was taken again.
+    at = at[-WINDOWS_PER_RUNG:]
     if sum(at) * 2 <= len(at):
         yield (f"{name}: publishes streams_sustained={sus} on {sum(at)} of {len(at)} windows - the "
                f"engine's own rule is a majority, so this rung was not confirmed")
@@ -737,7 +930,7 @@ def check_a_wedged_gateway_is_named_as_one(name, c):
     # anthropic>anthropic came back reason=harness_error with the impossibility spelled out, and this
     # still called it unexplained: the third false positive of the same family, all of them from
     # keyword-matching a sentence instead of asking what the absence claims.
-    if entry.get("reason") in ("harness_error", "rig_limited"):
+    if entry.get("reason") in RIG_FAULTS:
         return
     if "recover" not in detail and "restart" not in detail and "already carried" not in detail:
         yield (f"{name}: the last 5 rungs all failed - the gateway stopped serving and did not come "
@@ -803,6 +996,20 @@ def frontier_of(c):
     `check_frontier_is_complete` is the only place allowed to tell those two apart)."""
     fr = (c.get("perf") or {}).get("frontier")
     return fr if isinstance(fr, list) else []
+
+
+INTERRUPTED_SWEEP_RE = re.compile(r"sweep interrupted by the rig at c=(\d+)")
+
+
+def sweep_stopped_at(c):
+    """The concurrency at which the rig stopped this cell's throughput sweep, or None. The engine records it
+    only in the absences of the boundaries that sweep never reached (metric.rs 'interrupted_detail')."""
+    for key, entry in (c.get("absences") or {}).items():
+        if key.startswith("perf.frontier.") and key.endswith(".first_disqualified_conc"):
+            m = INTERRUPTED_SWEEP_RE.match((entry or {}).get("detail") or "")
+            if m:
+                return int(m.group(1))
+    return None
 
 
 def sweep_rungs(c):
@@ -979,7 +1186,7 @@ def check_frontier_rates_are_monotone_in_the_bound(name, c):
         prev_rps, prev_key = rps, key
 
 
-def check_frontier_is_rederivable_from_its_sweep(name, c, ok_known=True):
+def check_frontier_is_rederivable_from_its_sweep(name, c, ok_known=True, snapshot=None):
     """Recompute every reading from `sweep_max_proxy` and demand the published one matches.
 
     THE STRONGEST CHECK IN THIS FILE, and the only one that verifies the engine's ARITHMETIC rather than
@@ -1007,11 +1214,14 @@ def check_frontier_is_rederivable_from_its_sweep(name, c, ok_known=True):
     when `ok` is absent, which is wider than the engine's rule rather than narrower, so its residual
     error is a missed catch and never a false alarm. With that in place the re-derivation runs on every
     board, exactly or approximately, and `ok_known` only records WHICH it was so the run can say so.
+
+    `snapshot` says which engine wrote the cell, and so whether a rung is a window or the median of one
+    concurrency's windows (lib/frontier_rungs.py). Without it, every window is a rung.
 """
     fr = frontier_of(c)
     if not fr:
         return
-    rungs = sweep_rungs(c)
+    rungs = rungs_as_read(snapshot or {}, sweep_rungs(c))
     if not rungs:
         # A frontier with no rungs under it is a summary with its evidence deleted. The engine cannot
         # produce it - no rungs means every reading is an absence - so a published rate here is a number
@@ -1079,8 +1289,9 @@ def check_frontier_is_rederivable_from_its_sweep(name, c, ok_known=True):
         # range while this bound still held, which is why `first_disqualified_conc` is the one reading
         # field the engine deliberately keeps OUT of the absences map (see `CellPerf::absences`).
         #
-        # RE-DERIVED PER CONCURRENCY, NOT PER RUNG. Rungs are per WINDOW - each concurrency appears
-        # WINDOWS_PER_RUNG times - so taking the min over any single non-qualifying rung let ONE
+        # RE-DERIVED PER CONCURRENCY, NOT PER RUNG. Where the engine reads the best window, rungs are
+        # per WINDOW - each concurrency appears WINDOWS_PER_RUNG times - so taking the min over any
+        # single non-qualifying rung let ONE
         # unlucky window disqualify its whole concurrency. helicone openai>openai in the 2026-08-01
         # run is the case: c=128 qualified in 1 of its 3 windows and failed the other two, so the old
         # rule called 128 the boundary while the gateway had demonstrably held it; c=256 qualified in
@@ -1096,6 +1307,10 @@ def check_frontier_is_rederivable_from_its_sweep(name, c, ok_known=True):
             above = [c for c in concs_above
                      if not any(rung_qualifies(q, bound) for q in rungs if q.get("conc") == c)]
             expect_fd = min(above) if above else None
+            # The rung the rig stopped on is no boundary: its missing windows might have held.
+            stopped = sweep_stopped_at(c)
+            if stopped is not None and expect_fd is not None and expect_fd >= stopped:
+                expect_fd = None
             got_fd = r.get("first_disqualified_conc")
             if got_fd != expect_fd:
                 yield (f"{name}: frontier.{key} names first_disqualified_conc={got_fd}, re-derived "
@@ -1104,7 +1319,8 @@ def check_frontier_is_rederivable_from_its_sweep(name, c, ok_known=True):
 
 
 def check_frontier_disclosure_agrees_with_the_ladder(name, c):
-    """`lower_bound` is true exactly when the winning rung is the highest concurrency probed.
+    """`lower_bound` is true exactly when the winning rung is the highest concurrency probed, or when the
+    rig stopped the sweep, which makes every rate it did measure a floor.
 
     IT IS A DISCLOSURE, AND A DISCLOSURE THAT DISAGREES WITH THE DATA IS WORSE THAN NONE. True means "we
     ran out of ladder, so this rate is a floor and not a ceiling"; false means "we probed higher and it
@@ -1122,6 +1338,7 @@ def check_frontier_disclosure_agrees_with_the_ladder(name, c):
     if not fr:
         return
     top = top_probed_conc(sweep_rungs(c))
+    stopped = sweep_stopped_at(c)
     for r in fr:
         if not isinstance(r, dict):
             continue
@@ -1133,12 +1350,17 @@ def check_frontier_disclosure_agrees_with_the_ladder(name, c):
             continue
         if conc is None or top is None:
             continue  # already a violation elsewhere; nothing to compare the ladder against
-        expect = conc >= top
+        expect = stopped is not None or conc >= top
         if bool(flag) != expect:
+            if stopped is not None:
+                why = f"the rig stopped the sweep at c={stopped}, so the rate is a floor and must say so"
+            elif expect:
+                why = "the winner IS the top of the ladder, so the rate is a floor and must say so"
+            else:
+                why = ("the sweep probed past the winner, so the peak is established and must not be "
+                       "published as a floor")
             yield (f"{name}: frontier.{key} says lower_bound={flag} at c={conc} with the sweep's top "
-                   f"rung at c={top} - " + ("the winner IS the top of the ladder, so the rate is a "
-                   "floor and must say so" if expect else "the sweep probed past the winner, so the "
-                   "peak is established and must not be published as a floor"))
+                   f"rung at c={top} - {why}")
 
 
 def check_frontier_p99_is_the_observed_tail(name, c):
@@ -1649,6 +1871,10 @@ def main():
     if not snapshot_paths():
         print("SKIP: no snapshots present (empty board) - nothing published, nothing to audit")
         return 0
+    if next(board_snapshots(), None) is None:
+        print("SKIP: every snapshot on disk is withdrawn or a candidate check - nothing published, "
+              "nothing to audit")
+        return 0
     engine = args.engine or newest_engine()
     if not engine:
         print("snapshot files exist but none carries an engine commit - refusing to skip", file=sys.stderr)
@@ -1675,10 +1901,8 @@ def main():
     # load() uses - so a gateway whose NEWER snapshot is on another instrument is named below even
     # though an older same-instrument snapshot of it was audited.
     newest_on_disk = {}
-    for f in snapshot_paths():
-        try:
-            d = json.load(open(f))
-        except Exception as e:
+    for f, d, err in board_snapshots():
+        if err is not None:
             # A SNAPSHOT WE COULD NOT READ IS THE ONE CASE THAT USED TO VANISH COMPLETELY.
             #
             # This `except` fired BEFORE `gw` was read, so an unparseable file - a truncated write, a
@@ -1696,7 +1920,7 @@ def main():
             gw = base[len("result_"):].rsplit("_", 1)[0] if base.startswith("result_") else base
             if args.gateway and gw != args.gateway:
                 continue
-            unreadable[gw] = f"{base}: {e}"
+            unreadable[gw] = f"{base}: {err}"
             continue
         base = os.path.basename(f)
         fname_gw = base[len("result_"):].rsplit("_", 1)[0] if base.startswith("result_") else base
@@ -1770,11 +1994,13 @@ def main():
                 elif check is check_frontier_is_complete:
                     kw = {"frontier_known": frontier_known}
                 elif check is check_frontier_is_rederivable_from_its_sweep:
-                    kw = {"ok_known": ok_known}
+                    kw = {"ok_known": ok_known, "snapshot": d}
                 for v in check(f"{gw} {name}", c, **kw):
                     violations[check.__name__].append(v)
         for v in check_declaration_matches_what_we_measured(gw):
             violations["check_declaration_matches_what_we_measured"].append(v)
+        for v in check_box_qualify_bounds(gw, d):
+            violations["check_box_qualify_bounds"].append(v)
 
     # An input we could not parse is a board-level violation: see the note where `unreadable` is built.
     for gw, why in sorted(unreadable.items()):
@@ -1838,7 +2064,7 @@ def main():
         print("  completed something - wider than the engine's rule, so a missed catch rather than a")
         print("  false alarm. An engine that publishes `ok` makes these exact; nothing here is skipped.")
     # +1 board-level: the unreadable-snapshot violation recorded above is an invariant too.
-    print(f"{len(CELL_CHECKS)} per-cell invariants ({len(FRONTIER_CHECKS)} of them the frontier's) + 1 "
+    print(f"{len(CELL_CHECKS)} per-cell invariants ({len(FRONTIER_CHECKS)} of them the frontier's) + 2 "
           f"per-gateway + {len(board_checks) + 1} board-level invariants\n")
 
     if not violations:

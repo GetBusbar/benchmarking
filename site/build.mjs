@@ -1,18 +1,19 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0
 // One checked input bundle, one deployable directory. Never upload source/tests.
-import { readFileSync, writeFileSync, appendFileSync, mkdirSync, readdirSync, copyFileSync, existsSync, rmSync } from "node:fs";
-import { resolve, join, dirname, basename, sep } from "node:path";
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync, readdirSync, copyFileSync, existsSync, realpathSync, rmSync } from "node:fs";
+import { resolve, relative, join, dirname, basename, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { renderDashboard, renderArticle, htmlToMarkdown, esc, datasetMetadata, shellViews, timeHtml, formatTimestamp, proseHtml, mdSpan } from "./render.mjs";
-import { projectMeasurements, measurementsCsv, compareMeasurements, DISCLOSURE, POLICY, ORIGIN, freshness, compactSummary, compactRecords, PROTOCOLS } from "./public-data.mjs";
+import { projectMeasurements, measurementsCsv, compareMeasurements, DISCLOSURE, POLICY, ORIGIN, freshness, compactSummary, compactRecords, INGRESS_PROTOCOLS, PROTOCOLS } from "./public-data.mjs";
 import { measurementTable, gatewayArticle, comparisonArticle, dataArticle, schemaIndex, measurementSchema, openapi, disclosureHtml, buildHtml, factsHtml } from "./evidence.mjs";
 
 import { expandHistorical, historicalMeasurements, historyPoints, currentTrends, historyArticle, historySummary, fieldRankings, rankChanges, metricDirection, PROJECTOR } from "./history.mjs";
 import { semanticGuide, retrievalGuide, compactCsv, DATA_LICENSE, gatewayFamily } from "./retrieval.mjs";
+import { isCandidateCheck } from "./snapshots.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -24,17 +25,14 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
   if (existsSync(join(out, ".onthebench-build"))) rmSync(out, { recursive: true });
   else if (existsSync(out) && readdirSync(out).length) throw new Error("Use an empty output directory; source and previous unrelated files are never overwritten");
   mkdirSync(out, { recursive: true });
+  // First, so a build that fails below leaves a directory the next build may replace.
+  writeFileSync(join(out, ".onthebench-build"), "generated artifact\n");
   // OUT is explicit so local checks can keep all generated files under task tmp.
   if (generate) {
     execFileSync(process.execPath, [join(root, "site/gen-data.mjs"), root, out], { stdio: "inherit", env: { ...process.env, OTB_SINGLE_ENGINE: "1" } });
     execFileSync(process.execPath, [join(root, "site/check-consistency.mjs"), join(out, "data.json")], { stdio: "inherit" });
   }
-  // gen-data replaces its output directory, so record ownership afterwards.
-  writeFileSync(join(out, ".onthebench-build"), "generated artifact\n");
   const data = JSON.parse(readFileSync(join(out, "data.json"), "utf8"));
-  // gen-data still supports the old Pages shell. This artifact has real routes
-  // and must never inherit its soft-200 catch-all.
-  rmSync(join(out, "_redirects"), { force: true });
   const template = readFileSync(join(root, "site/index.html"), "utf8");
   const routes = [];
   const write = (path, body) => { const dest = join(out, path.replace(/^\//, "")); mkdirSync(dirname(dest), { recursive: true }); writeFileSync(dest, body); };
@@ -48,7 +46,7 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
       const view = path.split("/").at(-1);
       const records = publication.measurements.filter(m => m.test.ingress_protocol === "openai" && m.test.upstream_protocol === "openai");
       const body = (data.active_field ? data.gateways.filter(g => !records.some(m => m.gateway_id === g.key)).map(g => `<h2>${esc(g.key)}</h2><p>n/a — not measured in the current refresh. <a href="/gateways/${esc(g.key)}/history">Previous runs</a>.</p>`).join("") : "") + records.map(m => {
-        const metrics = Object.fromEntries(Object.entries(m.metrics).filter(([key]) => view === "memory" ? /rss|memory/.test(key) : view === "streaming" ? /ttft|stream/.test(key) : /latency/.test(key)));
+        const metrics = Object.fromEntries(Object.entries(m.metrics).filter(([key, metric]) => view === "memory" ? metric.section === "memory" : view === "streaming" ? metric.section === "stream" : /latency/.test(key)));
         return `<h2>${esc(m.gateway_id)}</h2><p>Build: ${esc(m.gateway_build)}. Measured: ${esc(m.measured_at)}. Published: ${esc(publication.published_at ?? "not recorded")}. ${esc(freshness(m.measured_at, publication.generated_at).age)}.</p>${measurementTable([{ ...m, metrics, frontier: view === "frontier" || view === "performance" ? m.frontier : [] }])}<p><a href="${esc(m.provenance.run_url)}">Run evidence and recorded definitions</a> · <a href="${esc(m.provenance.raw_result_url)}">Raw record</a></p>`;
       }).join("");
       markdown = htmlToMarkdown(`<html><body><main><h1>${esc(view)} — OpenAI → OpenAI</h1><p>Independent historical runs against a local mock. Compare only compatible configurations. Use the API for other protocol pairs.</p>${body}<p><a href="${ORIGIN}/gateways/method">Methodology</a> · <a href="${ORIGIN}/api/v1/definitions">Metric definitions</a></p></main></body></html>`);
@@ -102,16 +100,22 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
     reviewNames.push(name);
   }
   json('/_publication/withdrawn-runs.json', withdrawn);
-  const withdrawnFiles = new Set();
+  // A gateway that left the board keeps the name the board gave it.
+  const named = [...data.gateways, ...(data.archived_gateways || [])];
+  const familyName = family => named.find(g => familyOf(g.key) === family)?.display || family;
+  // What a run is kept as, by the results/ directory it was found in; everything else was published.
+  const KEPT_AS = { partial: 'partial', invalid: 'invalid', mutants: 'experimental', evidence: 'evidence', diagnostics: 'diagnostic' };
+  const withdrawnFiles = new Set(), withdrawnReadings = new Set();
+  const reading = (gateway, measured, build) => JSON.stringify([gateway, measured, build ?? null]);
   const archives = [], byFile = new Map(), byHash = new Map();
   function archive(file, bytes, current = false) {
     const snapshot = JSON.parse(bytes.toString("utf8"));
-    if (!snapshot.gateway || !snapshot.matrix) return;
+    if (!snapshot.gateway || !snapshot.matrix || isCandidateCheck(snapshot)) return;
     if (!/^[a-z0-9][a-z0-9-]*$/.test(snapshot.gateway)) throw new Error(`Unsafe gateway ID in ${file}`);
     const sha256 = hash(bytes), id = `run-${snapshot.gateway}-${sha256}`;
     // A withdrawn run is withdrawn in every byte version: earlier revisions of the same file come back
     // through Git history with different hashes, so the file name is withdrawn along with the hash.
-    if (withdrawn[sha256]) { withdrawnFiles.add(basename(file)); return; }
+    if (withdrawn[sha256]) { withdrawnFiles.add(basename(file)); withdrawnReadings.add(reading(snapshot.gateway, snapshot.measured_at, snapshot.build)); return; }
     if (withdrawnFiles.has(basename(file))) return;
     let item = byHash.get(sha256);
     if (!item) {
@@ -121,16 +125,17 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
       retain(`raw/${id}`, compressed.toString("base64"), true);
       const summary = { schema_version: "1.0", ...item, raw_result_url: `${ORIGIN}/api/v1/runs/${id}/raw.json`, source_url: `${ORIGIN}/gateways/runs/${id}`, disclosure: DISCLOSURE };
       json(`/api/v1/benchmarks/${id}.json`, summary);
+      const keptBase = data.gateways.find(g => g.key === snapshot.gateway)?.matrix?.__layered?.runs?.find(r => r.from?.file === basename(file))?.kept_base;
       page(`/gateways/runs/${id}`, renderArticle(template, {
         path: `/gateways/runs/${id}`, title: `${snapshot.gateway} — ${snapshot.measured_at || "undated run"}`,
         structured: { "@context": "https://schema.org", "@type": "Dataset", license: DATA_LICENSE, name: `${snapshot.gateway} benchmark run`, description: `Immutable raw evidence for one ${snapshot.gateway} benchmark run measured ${snapshot.measured_at || "at an unrecorded time"} against a local mock upstream.`, creator: { "@type": "Organization", name: DISCLOSURE.operator, "@id": `${ORIGIN}/#organization` }, url: summary.source_url, distribution: { "@type": "DataDownload", encodingFormat: "application/json", contentUrl: summary.raw_result_url } },
-        body: `<h1>${mdSpan(esc(data.gateways.find(g => g.key === snapshot.gateway)?.display || snapshot.gateway), snapshot.gateway)} benchmark run</h1>${disclosureHtml}<dl class="record-facts"><dt>Measured</dt><dd>${timeHtml(snapshot.measured_at)}</dd><dt>Recorded build</dt><dd>${buildHtml(snapshot.build, { fromSource: builtFromSource(snapshot.gateway) })}</dd><dt>Hardware</dt><dd>${esc(snapshot.hardware ?? "Not recorded")}</dd><dt>Architecture</dt><dd>${esc(snapshot.arch ?? "Not recorded")}</dd></dl><p>SHA-256 of exact raw JSON bytes: <code>${sha256}</code>.</p><p><a href="${summary.raw_result_url}">Full immutable raw result, all protocol cells and samples</a> · <a href="/api/v1/benchmarks/${id}">Run metadata JSON</a> · <a href="/gateways/${snapshot.gateway}">Current gateway evidence</a></p>${item.review ? `<h2>Publication correction</h2><p>${esc(item.review.reason)}</p><p><a href="${esc(item.review.evidence)}">Validation evidence</a></p>` : ""}<h2>Recorded metric definitions</h2><dl class="recorded-definitions">${Object.entries(snapshot.definitions || {}).map(([k,v]) => `<dt><code>${esc(k)}</code></dt><dd>${proseHtml(v)}</dd>`).join("")}</dl><h2>Instrument provenance</h2>${factsHtml(snapshot.rig ?? null)}${"gateway_provenance" in snapshot ? `<h2>Gateway build receipt</h2><p>Copied verbatim by the engine from the source build's receipt.</p>${factsHtml(snapshot.gateway_provenance)}` : ""}<p>The exact recorded JSON is in the <a href="${summary.raw_result_url}">full immutable raw result</a>.</p>`,
+        body: `<h1>${mdSpan(esc(named.find(g => g.key === snapshot.gateway)?.display || snapshot.gateway), snapshot.gateway)} benchmark run</h1>${disclosureHtml}<dl class="record-facts"><dt>Measured</dt><dd>${timeHtml(snapshot.measured_at)}</dd><dt>Recorded build</dt><dd>${buildHtml(snapshot.build, { fromSource: builtFromSource(snapshot.gateway) })}</dd><dt>Hardware</dt><dd>${esc(snapshot.hardware ?? "Not recorded")}</dd><dt>Architecture</dt><dd>${esc(snapshot.arch ?? "Not recorded")}</dd></dl>${keptBase ? `<p>The rig could not measure these cells in this run, so the board keeps the earlier run's readings: ${esc(keptBase.map(c => c.replace(">", " → ")).join(", "))}.</p>` : ""}<p>SHA-256 of exact raw JSON bytes: <code>${sha256}</code>.</p><p><a href="${summary.raw_result_url}">Full immutable raw result, all protocol cells and samples</a> · <a href="/api/v1/benchmarks/${id}">Run metadata JSON</a> · <a href="/gateways/${snapshot.gateway}">Current gateway evidence</a></p>${item.review ? `<h2>Publication correction</h2><p>${esc(item.review.reason)}</p><p><a href="${esc(item.review.evidence)}">Validation evidence</a></p>` : ""}<h2>Recorded metric definitions</h2><dl class="recorded-definitions">${Object.entries(snapshot.definitions || {}).map(([k,v]) => `<dt><code>${esc(k)}</code></dt><dd>${proseHtml(v)}</dd>`).join("")}</dl><h2>Instrument provenance</h2>${factsHtml(snapshot.rig ?? null)}${"gateway_provenance" in snapshot ? `<h2>Gateway build receipt</h2><p>Copied verbatim by the engine from the source build's receipt.</p>${factsHtml(snapshot.gateway_provenance)}` : ""}<p>The exact recorded JSON is in the <a href="${summary.raw_result_url}">full immutable raw result</a>.</p>`,
       }));
       item.gateway_family = familyOf(snapshot.gateway);
       item.engine = snapshot.rig?.engine?.commit ?? null;
       item.projector = projector;
       item.configuration_sha256 = snapshot.config ? hash(JSON.stringify(snapshot.config)) : null;
-      item.disposition = file.includes('/partial/') ? 'partial' : file.includes('/invalid/') ? 'invalid' : file.includes('/mutants/') ? 'experimental' : 'recorded';
+      item.disposition = KEPT_AS[/^results\/([^/]+)\//.exec(relative(root, resolve(root, file)))?.[1]] ?? 'recorded';
       item.evidence_available = true;
       const records = historicalMeasurements(snapshot, item);
       item.available_metrics = [...new Set(records.flatMap(m => Object.keys(m.metrics)))].sort();
@@ -178,6 +183,8 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
       const record = JSON.parse(line), gateway = record.gateway || file.replace(/\.jsonl$/, '');
       const measured = record.measured_at || record.timestamp || record.at || null;
       if (archives.some(r => r.gateway_id === gateway && measured && r.measured_at === measured && r.build === (record.build ?? null))) continue;
+      // Its run was withdrawn, so its metadata is too, though nothing lists the line itself.
+      if (measured && withdrawnReadings.has(reading(gateway, measured, record.build))) continue;
       const id = `record-${hash(line)}`;
       if (archives.some(r => r.id === id)) continue;
       json(`/api/v1/history-records/${id}.json`, record);
@@ -185,6 +192,8 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
     }
   }
   archives.sort((a,b) => (b.measured_at || "").localeCompare(a.measured_at || "") || a.id.localeCompare(b.id));
+  // An archived gateway whose every run is withdrawn has no history page to link.
+  for (const g of data.archived_gateways || []) if (!archives.some(r => r.gateway_family === familyOf(g.key))) g.has_history = false;
   const catalogId = `catalog-${hash(JSON.stringify({storage_version:2,archives, selection:data.gateways.map(g=>({key:g.key,snapshot_file:g.snapshot_file,matrix:g.matrix}))}))}`;
   const catalog = { catalog_id: catalogId, projector, runs: archives, shards: {} };
   const retainShard = (key,value) => {
@@ -195,20 +204,20 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
     const records = archives.filter(r => r.gateway_family === family).flatMap(r => r.evidence_available ? expandHistorical(JSON.parse(readFileSync(join(out, `_publication/history/runs/${r.id}.json`), "utf8"))) : []);
     for (const gateway of data.gateways.filter(g => familyOf(g.key) === family)) {
       gateway.history_family = family;
-      gateway.history_trends = currentTrends(records, projectMeasurements(gateway, byFile).map(m => records.find(r => r.measurement_id === m.measurement_id) || m));
+      gateway.history_trends = currentTrends(records, projectMeasurements(gateway, byFile).map(m => records.find(r => r.measurement_id === m.measurement_id) || m), archives);
     }
     const q={ingress:'openai',egress:'openai',metric:'added_latency_p99_us'};
     const familyRuns=archives.filter(r=>r.gateway_family===family);
-    const readings=new Map(historyPoints(records,q).map(p=>[p.run_id,p]));
+    const readings=new Map(historyPoints(records,q,familyRuns).map(p=>[p.run_id,p]));
     const historyPage={catalog_id:catalogId,total:familyRuns.length,metrics:[...new Set(['throughput_rps',...records.flatMap(m=>Object.keys(m.metrics))])].sort(),points:familyRuns.slice(0,20).map(r=>({...readings.get(r.id),run_id:r.id,gateway_id:r.gateway_id,gateway_build:r.build,measured_at:r.measured_at,engine:r.engine,value:readings.get(r.id)?.value ?? null,state:readings.get(r.id)?.state || (r.evidence_available?'not_measured':'evidence_unavailable'),provenance:readings.get(r.id)?.provenance || {run_url:r.source_url}})),next:familyRuns.length>20?`${ORIGIN}/gateways/${family}/history?offset=20&catalog=${catalogId}`:null};
     deferredHistoryPages.push(() => {
       const entries=placements.get(`${family}/openai--openai`) || [];
       historyPage.points=historyPage.points.map(p=>({...p,placements:entries.filter(e=>e.run_id===p.run_id && e.metric===q.metric)}));
       historyPage.summary=historySummary(records,familyRuns,entries);
-      const display=data.gateways.find(g=>familyOf(g.key)===family)?.display||family;
-      page(`/gateways/${family}/history`,renderArticle(template,{path:`/gateways/${family}/history`,title:`${display} benchmark history`,body:historyArticle(family,historyPage,q,[],display)}));
+      const display=familyName(family);
+      page(`/gateways/${family}/history`,renderArticle(template,{path:`/gateways/${family}/history`,title:`${display} benchmark history`,body:historyArticle(family,historyPage,q,[],display,data.gateways.some(g=>g.key===family))}));
     });
-    for (const ingress of PROTOCOLS) for (const egress of PROTOCOLS) {
+    for (const ingress of INGRESS_PROTOCOLS) for (const egress of PROTOCOLS) {
       const bundle=compactRecords(records.filter(m=>m.test.ingress_protocol===ingress && m.test.upstream_protocol===egress));
       const key=`families/${family}/${ingress}--${egress}`;
       json(`/_publication/history/${key}.json`,bundle);
@@ -250,7 +259,7 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
       const {generated_at,published_at,age,age_days,age_as_of,...record}=m; return record;
     }) });
     const metrics=[...new Set(['throughput_rps',...collection.measurements.flatMap(m=>Object.keys(m.metrics))])].filter(metricDirection);
-    for (const ingress of PROTOCOLS) for (const egress of PROTOCOLS) for (const metric of metrics) {
+    for (const ingress of INGRESS_PROTOCOLS) for (const egress of PROTOCOLS) for (const metric of metrics) {
       for (const bound of metric==='throughput_rps' ? ['1','5','10','50','100','none'] : [undefined]) {
         const ranking=fieldRankings(collection,{ingress,egress,metric,bound});
         for (const group of ranking.groups) for (const row of group.rankings) {
@@ -273,7 +282,17 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
   if (existsSync(baselines)) for (const name of readdirSync(baselines)) {
     const file = join(baselines,name,'collection.json.gz');
     if (existsSync(file)) {
-      const old = JSON.parse(gunzipSync(readFileSync(file))); retainField(old,name,old.published_at);
+      const old = JSON.parse(gunzipSync(readFileSync(file)));
+      // The field id is a hash of what is left, so a field that lost a run is a new field; the store refuses the old one.
+      const all = old.measurements, measuredBy = rows => new Set(rows.map(m => m.gateway_id));
+      old.measurements = all.filter(m => !withdrawn[String(m.run_id).slice(-64)]);
+      if (!old.measurements.length) continue;
+      if (old.measurements.length < all.length) {
+        const had = measuredBy(all), has = measuredBy(old.measurements), at = old.measurements.map(m => m.measured_at).filter(Boolean).sort();
+        old.gateways = old.gateways?.filter(g => has.has(g.id) || !had.has(g.id));
+        old.measured_range = { earliest: at[0] ?? null, latest: at.at(-1) ?? null };
+      }
+      retainField(old,name,old.published_at);
       for (const gateway of data.gateways) for (const trend of Object.values(gateway.history_trends || {})) {
         const movement = rankChanges(old,publication,{ingress:trend.ingress,egress:trend.egress,metric:trend.metric,bound:trend.bound})[gateway.key];
         if (movement?.previous_run_id === trend.previous_run_id) trend.rank_change = movement;
@@ -281,7 +300,7 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
     }
   }
   retainField(publication, 'Current field', publishedAt);
-  for (const family of new Set(archives.map(r=>r.gateway_family))) for (const ingress of PROTOCOLS) for (const egress of PROTOCOLS) {
+  for (const family of new Set(archives.map(r=>r.gateway_family))) for (const ingress of INGRESS_PROTOCOLS) for (const egress of PROTOCOLS) {
     const key=`${family}/${ingress}--${egress}`, rows=placements.get(key)||[];
     json(`/_publication/history/placements/${key}.json`,rows);
     if (rows.length) retainShard(`placements/${key}`,rows);
@@ -329,8 +348,8 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
   const historyDirectory = historyFamilies.map(family => {
     const runs = archives.filter(r => r.gateway_family === family);
     const dates = runs.map(r => r.measured_at).filter(Boolean).sort();
-    const name = data.gateways.find(g => familyOf(g.key) === family)?.display || family;
-    const engines = [...new Set(runs.map(r => r.engine).filter(Boolean))];
+    const name = familyName(family);
+    const engines = [...new Set(runs.map(r => r.engine).filter(Boolean).reverse())]; // runs are newest first
     return `<tr><td data-label="Gateway"><a href="/gateways/${encodeURIComponent(family)}/history">${esc(name)}</a></td><td data-label="Runs">${runs.length}</td><td data-label="First run">${timeHtml(dates[0]?.slice(0, 10))}</td><td data-label="Latest run">${timeHtml(dates.at(-1)?.slice(0, 10))}</td><td class="nw" data-label="Engines">${engines.map(e => `<code title="${esc(e)}">${esc(e.slice(0, 7))}</code>`).join(' → ') || 'Not recorded'}</td><td data-label="History"><a href="/gateways/${encodeURIComponent(family)}/history">View history →</a></td></tr>`;
   }).join("");
   page("/gateways/runs", renderArticle(template, { path: "/gateways/runs", title: "Gateway history", body: `<h1>Gateway history</h1><p>Each gateway's published runs: the August 2026 field and the current field. Open a gateway for its readings side by side, changes and original evidence. All tested versions of a gateway are grouped together.</p><div class="table-scroll"><table class="history-runs"><thead><tr><th>Gateway</th><th>Runs</th><th>First run</th><th>Latest run</th><th>Engines</th><th>History</th></tr></thead><tbody>${historyDirectory}</tbody></table></div><p><a href="/api/v1/runs">Machine-readable run catalog</a></p>` }));
@@ -354,6 +373,6 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
   console.log(`publish: ${data.gateways.length} gateways, ${measurements.length} cells, ${archives.length} immutable runs, ${routes.length} HTML pages -> ${out}`);
   return { publication, routes, archives };
 }
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (existsSync(process.argv[1] ?? "") && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   build({ root: process.argv[2] || resolve(HERE, ".."), out: process.argv[3] || join(HERE, "dist"), history: !process.argv.includes("--no-history") });
 }

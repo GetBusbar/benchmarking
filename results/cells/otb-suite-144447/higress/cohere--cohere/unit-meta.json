@@ -1,0 +1,16 @@
+{
+  "unit_id": "higress-cohere--cohere",
+  "gateway": "higress",
+  "cells": "cohere>cohere",
+  "snapshot": "result_higress_2026-12-28T02-52-14Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "ap-southeast-4",
+      "reason": "pass",
+      "snapshot": "result_higress_2026-12-28T02-52-14Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}

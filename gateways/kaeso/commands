@@ -1,0 +1,4 @@
+# Bootstrap Kaeso through its Platform API, configure the five mock upstreams, install the
+# deterministic project API key declared in definition.json, and verify every upstream serves
+# non-empty assistant content before measurement begins.
+bash setup.sh

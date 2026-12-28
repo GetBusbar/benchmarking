@@ -32,9 +32,11 @@
 // bounds. Nothing decides when to stop looking, because nothing is searching for a shape: every rung
 // probed is a rung considered.
 //
-// WHY MONOTONICITY IS STRUCTURAL AND NOT A CHECK. A rung qualifies at bound B if its p99 is under B
-// and it failed no request. Relaxing B can only ADD rungs to that set, never remove one, and the
-// reading is the maximum over the set - so a max over a superset cannot be smaller. Therefore
+// WHY MONOTONICITY IS STRUCTURAL AND NOT A CHECK. A rung is one concurrency, read as the median of its
+// windows BEFORE any bound is applied (`aggregate_by_concurrency`), and it qualifies at bound B if that
+// p99 is under B and that failure count is zero. Relaxing B can only ADD rungs to that set, never
+// remove one, and the reading is the maximum over the set - so a max over a superset cannot be smaller.
+// Therefore
 //
 //     rps(1ms) <= rps(5ms) <= rps(10ms) <= rps(50ms) <= rps(100ms) <= rps(no bound)
 //
@@ -77,10 +79,10 @@ pub const P99_BOUNDS_US: [u64; 5] = [1_000, 5_000, 10_000, 50_000, 100_000];
 
 /// One rung of the sweep, as the frontier needs to see it.
 ///
-/// Its own type rather than borrowing `search::ProbedPoint` or `run::SustainedPoint`: those carry a
-/// `passed` flag that is one search's verdict under one gate, and the whole point here is that the
-/// verdict is not baked into the rung. A rung is an observation; which bounds it qualifies for is
-/// computed, repeatedly, from the observation.
+/// Its own type rather than borrowing `search::ProbedPoint`: that carries a `passed` flag that is one
+/// search's verdict under one gate, and the whole point here is that the verdict is not baked into the
+/// rung. A rung is an observation; which bounds it qualifies for is computed, repeatedly, from the
+/// observation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rung {
     pub concurrency: u32,
@@ -115,8 +117,8 @@ impl Rung {
     }
 }
 
-/// One published reading of the sweep: the most throughput carried while the tail stayed under
-/// `p99_bound_us` and no accepted request failed.
+/// One published reading of the sweep: the highest median rate among the concurrencies whose median
+/// tail stayed under `p99_bound_us` and whose median failure count is zero.
 ///
 /// It carries its own EVIDENCE, which is what makes the number checkable rather than asserted. The
 /// old scalars published a value and a concurrency; a reader had no way to see whether the search had
@@ -131,16 +133,18 @@ pub struct Reading {
     pub p99_bound_us: Option<u64>,
     pub rps: f64,
     pub concurrency: u32,
-    /// The tail the winning rung actually produced - NOT the bound. Publishing the bound here would
+    /// The winning rung's own median tail - NOT the bound. Publishing the bound here would
     /// restate the question as though it were the answer, and the difference matters: a gateway
     /// holding 4 ms under a 100 ms bound is not the same finding as one sitting at 99 ms.
     pub p99_us: Option<u64>,
-    /// The lowest concurrency above `concurrency` that did NOT qualify, when the sweep probed one.
-    /// `None` means every rung above this one also qualified - which is a fact about the BOUND, not
+    /// The lowest concurrency above `concurrency` whose median did NOT qualify, when the sweep probed
+    /// one. `None` means every rung above this one also qualified - which is a fact about the BOUND, not
     /// about the range: the gateway held this tail all the way up, and the reading is simply the best
     /// RATE among those rungs.
     pub first_disqualified_conc: Option<u32>,
-    /// The successful requests the winning window completed: the latencies `p99_us` was taken over.
+    /// The median, over the winning rung's windows, of the requests each completed inside its window.
+    /// A median of its own, so it need not come from the window `p99_us` did, and that tail also
+    /// covers the requests still running when its window closed.
     pub samples: u64,
     /// The highest concurrency this sweep probed at all, qualifying or not.
     ///
@@ -170,9 +174,12 @@ impl Reading {
     }
 }
 
-/// Collapse repeated windows at the same concurrency into one representative rung using the
-/// nearest-rank median (`stats::nearest_rank_index(n, 0.5)`, matching `search::WINDOWS_PER_RUNG`
-/// and `search::nearest_rank_median`).
+/// Collapse repeated windows at the same concurrency into one representative rung: each field is its
+/// own median over all of them, failed windows included.
+///
+/// An EVEN count (a rig stop leaves two windows of three) has two middles, and each field takes the one
+/// that claims less: the lower for `rps` and `ok`, the higher for `p99_us` and `fail`. So with two
+/// windows both must hold for the concurrency to qualify.
 ///
 /// Aggregating per concurrency before filtering by latency bound keeps monotonicity structural:
 /// relaxing the bound can only add aggregated concurrencies to the qualifying set, never lower the
@@ -190,6 +197,7 @@ fn aggregate_by_concurrency(rungs: &[Rung]) -> Vec<Rung> {
                 return ws[0];
             }
             let mid = crate::stats::nearest_rank_index(ws.len(), 0.5);
+            let upper_mid = ws.len() / 2;
 
             let mut rps_vals: Vec<f64> = ws.iter().map(|w| w.rps).collect();
             rps_vals.sort_by(f64::total_cmp);
@@ -203,7 +211,7 @@ fn aggregate_by_concurrency(rungs: &[Rung]) -> Vec<Rung> {
                 (None, Some(_)) => std::cmp::Ordering::Greater,
                 (None, None) => std::cmp::Ordering::Equal,
             });
-            let p99_us = p99_vals[mid];
+            let p99_us = p99_vals[upper_mid];
 
             let mut ok_vals: Vec<u64> = ws.iter().map(|w| w.ok).collect();
             ok_vals.sort_unstable();
@@ -211,7 +219,7 @@ fn aggregate_by_concurrency(rungs: &[Rung]) -> Vec<Rung> {
 
             let mut fail_vals: Vec<u64> = ws.iter().map(|w| w.fail).collect();
             fail_vals.sort_unstable();
-            let fail = fail_vals[mid];
+            let fail = fail_vals[upper_mid];
 
             Rung {
                 concurrency,
@@ -276,19 +284,28 @@ pub fn frontier(rungs: &[Rung]) -> Vec<Reading> {
 
 /// Why a bound yielded no reading, for the artifact's absence entry.
 ///
-/// The two cases are genuinely different and the old code published one token for both. Nothing
+/// A sweep that took no window at all has nothing to say about the gateway, and says that. The other
+/// two cases are genuinely different and the old code published one token for both. Nothing
 /// served cleanly ANYWHERE is the gateway's own answer about this cell; nothing served cleanly under
 /// THIS BOUND while a looser bound did is a statement about the bound, and a reader comparing columns
 /// needs to know which they are looking at.
 pub fn absence_for(rungs: &[Rung], bound: Option<u64>) -> Measurement<i64> {
+    if rungs.is_empty() {
+        return Measurement::absent_because(
+            Absent::NotMeasured,
+            "no window was measured in this sweep",
+        );
+    }
     let agg = aggregate_by_concurrency(rungs);
     let any_clean = agg.iter().any(|r| r.served_cleanly());
     if !any_clean {
+        // `rungs` holds one entry per WINDOW, and several windows share each concurrency.
+        let probed: std::collections::BTreeSet<u32> = rungs.iter().map(|r| r.concurrency).collect();
         return Measurement::absent_because(
             Absent::NotMeasured,
             format!(
                 "no concurrency in this sweep served every request it accepted, across {} rung(s) probed",
-                rungs.len()
+                probed.len()
             ),
         );
     }
@@ -622,9 +639,34 @@ mod tests {
         assert!(b.detail().unwrap().contains("1ms"), "{:?}", b.detail());
     }
 
-    // The reading carries the sample count behind its p99: the winning window's completed requests.
+    // A sweep the rig stopped before its first window observed nothing, so it may not say the gateway
+    // failed every request - at any bound, the unbounded reading included.
     #[test]
-    fn a_reading_carries_the_completed_requests_its_tail_was_taken_over() {
+    fn a_sweep_with_no_window_says_nothing_was_measured() {
+        for bound in [Some(1_000), None] {
+            let a = absence_for(&[], bound);
+            assert_eq!(a.reason(), Some(&Absent::NotMeasured));
+            let d = a.detail().unwrap();
+            assert!(d.contains("no window was measured"), "{d}");
+            assert!(!d.contains("served every request"), "{d}");
+        }
+    }
+
+    // Three windows at each of two concurrencies are two rungs, not six.
+    #[test]
+    fn the_absence_counts_concurrencies_and_not_windows() {
+        let dirty: Vec<Rung> = [8, 8, 8, 16, 16, 16]
+            .iter()
+            .map(|c| rung(*c, 900.0, 1, 3))
+            .collect();
+        let a = absence_for(&dirty, None);
+        let d = a.detail().unwrap();
+        assert!(d.contains("across 2 rung(s) probed"), "{d}");
+    }
+
+    // The reading carries its rung's completed requests, not the sweep's or another rung's.
+    #[test]
+    fn a_reading_carries_the_completed_requests_of_its_own_rung() {
         let rungs = vec![
             Rung {
                 ok: 4_200,
@@ -898,5 +940,62 @@ mod boundary_proof_tests {
                 "relaxing bound must never lower reading: {rates:?}"
             );
         }
+        // Exact, because the best window (1000 rps at 1ms) is monotone too.
+        let readings: Vec<(Option<u64>, f64, u32)> = f
+            .iter()
+            .map(|r| (r.p99_bound_us, r.rps, r.concurrency))
+            .collect();
+        assert_eq!(
+            readings,
+            vec![
+                (Some(5_000), 900.0, 16),
+                (Some(10_000), 1_400.0, 32),
+                (Some(50_000), 1_400.0, 32),
+                (Some(100_000), 1_400.0, 32),
+                (None, 1_400.0, 32),
+            ],
+            "each concurrency is read as the median of its windows, so none holds the 1ms bound"
+        );
+    }
+
+    // TWO WINDOWS HAVE NO MIDDLE ONE. The lower middle would let the clean window speak for the pair.
+    #[test]
+    fn with_two_windows_both_must_hold_for_the_concurrency_to_qualify() {
+        let one_failed = vec![r(16, 500.0, 2, 0), r(64, 900.0, 4, 0), r(64, 950.0, 4, 5)];
+        for bound in [Some(5_000), None] {
+            let reading = read_at(&one_failed, bound).expect("c=16 is clean");
+            assert_eq!(reading.concurrency, 16, "bound {bound:?}");
+            assert_eq!(reading.first_disqualified_conc, Some(64), "bound {bound:?}");
+        }
+
+        let one_slow = vec![r(16, 500.0, 2, 0), r(64, 900.0, 4, 0), r(64, 950.0, 6, 0)];
+        let bounded = read_at(&one_slow, Some(5_000)).expect("c=16 holds 5ms");
+        assert_eq!(bounded.concurrency, 16);
+        assert_eq!(bounded.first_disqualified_conc, Some(64));
+        // Both hold 10ms: the rate is the lower of the two and the tail the higher.
+        let relaxed = read_at(&one_slow, Some(10_000)).expect("c=64 holds 10ms");
+        assert_eq!(
+            (relaxed.concurrency, relaxed.rps, relaxed.p99_us),
+            (64, 900.0, Some(6_000))
+        );
+
+        // A window with no tail reading cannot be outvoted by the one that had one.
+        let one_tailless = vec![
+            r(64, 900.0, 4, 0),
+            Rung {
+                p99_us: None,
+                ..r(64, 950.0, 4, 0)
+            },
+        ];
+        assert_eq!(read_at(&one_tailless, Some(5_000)), None);
+        assert!(read_at(&one_tailless, None).is_some());
+    }
+
+    #[test]
+    fn with_three_windows_the_majority_decides_whether_the_concurrency_failed_requests() {
+        let windows = |fails: [u64; 3]| fails.map(|f| r(64, 900.0, 4, f));
+        assert_eq!(read_at(&windows([0, 5, 5]), None), None);
+        let reading = read_at(&windows([0, 0, 5]), None).expect("two of three windows were clean");
+        assert_eq!(reading.concurrency, 64);
     }
 }

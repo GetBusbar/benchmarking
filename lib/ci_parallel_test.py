@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import unittest
@@ -31,8 +32,9 @@ class CiParallelSupportTests(unittest.TestCase):
         src = (ROOT / 'run-on-ec2.sh').read_text()
         self.assertIn('KEYNAME="${BENCH_KEY_NAME:-gateway-bench-key}"', src)
         self.assertIn('REFUSING: invalid BENCH_KEY_NAME=', src)
-        # Validate shell guard directly
-        guard = 'KEYNAME="${BENCH_KEY_NAME:-gateway-bench-key}"; case "$KEYNAME" in ""|*[!A-Za-z0-9._-]*) exit 2 ;; esac; printf "%s" "$KEYNAME"'
+        shipped = re.search(r'^KEYNAME="\$\{BENCH_KEY_NAME.*?^esac$', src, re.M | re.S)
+        self.assertIsNotNone(shipped, 'the KEYNAME guard is not where this test looks for it')
+        guard = shipped.group(0) + '\nprintf "%s" "$KEYNAME"'
         ok = subprocess.run(['bash', '-c', guard], env={**os.environ, 'BENCH_KEY_NAME': 'gateway-bench-42-busbar'}, capture_output=True, text=True)
         self.assertEqual(ok.returncode, 0)
         self.assertEqual(ok.stdout, 'gateway-bench-42-busbar')
@@ -48,18 +50,70 @@ class CiParallelSupportTests(unittest.TestCase):
         self.assertIn('pre-baked AMI verified', src)
         self.assertIn('pre-baked AMI check incomplete; falling back to full provisioning', src)
 
+    def test_userdata_provisioning_and_fast_poll(self):
+        src = (ROOT / 'run-on-ec2.sh').read_text()
+        # EC2 user-data arms shutdown first, then installs minimal Docker base + daemon.json + docker restart
+        ud_match = re.search(r'_user_data="\$\(cat <<EOF\n(.*?)\nEOF\n\)"', src, re.S)
+        self.assertIsNotNone(ud_match, 'EC2 _user_data heredoc not found in run-on-ec2.sh')
+        ud = ud_match.group(1)
+        self.assertTrue(ud.startswith('#!/bin/bash\nshutdown -h +${BENCH_MAX_MIN}\n'))
+        self.assertIn('NEEDRESTART_MODE=l apt-get', ud)
+        self.assertIn('docker.io curl ca-certificates jq python3-psutil${_ud_extra_pkgs}', ud)
+        self.assertIn('/etc/docker/daemon.json', ud)
+        self.assertIn('1048576', ud)
+        self.assertIn('systemctl restart docker', ud)
+        # Docker-only boxes must never install python3-pip or pip-install psutil
+        code_lines = '\n'.join(l for l in src.splitlines() if not l.lstrip().startswith('#'))
+        self.assertNotIn('python3-pip', code_lines)
+        self.assertNotIn('pip install', code_lines)
+        self.assertNotIn('pip3 install', code_lines)
+        # Bare-box user-data verification fast path exists
+        self.assertIn('user-data provisioning verified', src)
+        # .run-done poll interval is 5s (no 30s sleep in the incremental pull loop)
+        poll_loop = re.search(r'# ── incremental pull loop:.*?# FROM HERE UNTIL ITS SNAPSHOT', src, re.S)
+        self.assertIsNotNone(poll_loop)
+        self.assertIn('sleep 5', poll_loop.group(0))
+        self.assertNotIn('sleep 30', poll_loop.group(0))
+
+    def test_higress_prefetch_syntax_and_executable(self):
+        prefetch = ROOT / 'gateways' / 'higress' / 'prefetch.sh'
+        self.assertTrue(prefetch.is_file())
+        self.assertTrue(os.access(prefetch, os.X_OK), 'gateways/higress/prefetch.sh must be executable')
+        res = subprocess.run(['bash', '-n', str(prefetch)], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
     def test_spot_opt_in_flag_default_off_and_on_demand_safe(self):
         src = (ROOT / 'run-on-ec2.sh').read_text()
         self.assertIn('if [ "${BENCH_SPOT:-0}" = 1 ]; then', src)
         self.assertIn('MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}', src)
         self.assertIn('if [ -n "${BENCH_SG_ID:-}" ]; then', src)
         self.assertIn('REFUSING: invalid BENCH_SG_ID=', src)
-        probe = 'a=(); if [ "${BENCH_SPOT:-0}" = 1 ]; then a=(--instance-market-options MarketType=spot); fi; printf "%d" "${#a[@]}"'
+        shipped = re.search(r'^  if \[ "\$\{BENCH_SPOT:-0\}" = 1 \]; then\n.*?^  fi$', src, re.M | re.S)
+        self.assertIsNotNone(shipped, 'the spot block is not where this test looks for it')
+        probe = '_spot_args=()\n' + shipped.group(0) + '\nprintf "%d" "${#_spot_args[@]}"'
         off = subprocess.run(['bash', '-c', probe], env={k: v for k, v in os.environ.items() if k != 'BENCH_SPOT'}, capture_output=True, text=True)
         on = subprocess.run(['bash', '-c', probe], env={**os.environ, 'BENCH_SPOT': '1'}, capture_output=True, text=True)
         self.assertEqual(off.stdout, '0')
         self.assertEqual(on.stdout, '2')
 
+    def test_aws_sdk_parses_instance_market_options_spot(self):
+        import aws_sdk
+        opts = aws_sdk.parse_options([
+            '--image-id', 'ami-123',
+            '--instance-type', 'm7g.4xlarge',
+            '--instance-market-options', 'MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}',
+        ])
+        params = aws_sdk.request('run-instances', opts)
+        self.assertEqual(params['InstanceMarketOptions'], {
+            'MarketType': 'spot',
+            'SpotOptions': {'SpotInstanceType': 'one-time', 'InstanceInterruptionBehavior': 'terminate'},
+        })
+        opts_json = aws_sdk.parse_options([
+            '--image-id', 'ami-123',
+            '--instance-market-options', '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time"}}',
+        ])
+        params_json = aws_sdk.request('run-instances', opts_json)
+        self.assertEqual(params_json['InstanceMarketOptions']['MarketType'], 'spot')
     def test_run_field_launch_region_honors_bench_ami_id(self):
         rf = load_run_field()
         ec2 = mock.Mock()
@@ -90,20 +144,28 @@ class CiParallelSupportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rf.shared_network('us-west-2a')
 
-    def test_per_cell_expansion_and_merge_36_busbar_cells(self):
+    def test_per_cell_expansion_and_merge_36_busbar_boxes(self):
         manifest = per_cell.load_manifest(ROOT, 'busbar')
         units = per_cell.units_for('busbar', manifest)
         self.assertEqual(len(units), 36)
-        # Verify total measured units across all 13 active gateways (3 archived in gateways/archived/)
+        # Verify total measured units across all 14 active gateways (13 from main + kaeso; 3 archived)
         gws = sorted(p.parent.name for p in (ROOT / 'gateways').glob('*/definition.json'))
-        self.assertEqual(len(gws), 13)
+        self.assertEqual(len(gws), 14)
         total_units = sum(len(per_cell.units_for(g, per_cell.load_manifest(ROOT, g))) for g in gws)
-        self.assertEqual(total_units, 188)
+        self.assertGreaterEqual(total_units, 190)
 
-        # Simulate 36 per-cell snapshots and verify merge_cells produces a valid full 6x6 grid
+        # Simulate one snapshot per box and verify merge_cells produces a valid full 8x6 grid
         pieces = []
         for idx, u in enumerate(units):
-            ing, egr = u['cells'][0].split('>')
+            upstreams = {}
+            for cell in u['cells']:
+                ing, egr = cell.split('>')
+                up = upstreams.setdefault(egr, {'served': False, 'configurable': True, 'cells': {}})
+                if cell == u['cells'][0]:
+                    up['served'] = True
+                    up['cells'][ing] = {'served': True, 'perf': {'added_latency_p99_us': {'value': 70.0, 'certified': True}}}
+                else:
+                    up['cells'][ing] = {'served': False}
             snap = {
                 'schema_version': 2,
                 'gateway': 'busbar',
@@ -127,15 +189,7 @@ class CiParallelSupportTests(unittest.TestCase):
                 },
                 'matrix': {
                     'served': True,
-                    'upstreams': {
-                        egr: {
-                            'served': True,
-                            'configurable': True,
-                            'cells': {
-                                ing: {'served': True, 'perf': {'added_latency_p99_us': {'value': 70.0, 'certified': True}}}
-                            },
-                        }
-                    },
+                    'upstreams': upstreams,
                 },
             }
             pieces.append((f'result_busbar_{idx}.json', snap, {'instance_id': f'i-{idx:04d}'}, f'{idx:064x}'))

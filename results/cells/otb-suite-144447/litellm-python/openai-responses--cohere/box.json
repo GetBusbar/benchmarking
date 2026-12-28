@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-0287a0b0a411c1f4e",
+  "run_id": "otb-suite-144447-litellm-python-openai-responses--cohere-q1c1",
+  "attempt": 1,
+  "cells": [
+    "openai-responses>cohere"
+  ],
+  "region": "ap-south-1",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T02:47:47Z"
+}

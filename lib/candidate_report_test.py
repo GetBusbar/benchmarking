@@ -37,6 +37,17 @@ class CandidateReport(unittest.TestCase):
     def test_the_published_calibration_is_resolved_by_the_baseline_rule(self):
         self.assertEqual(self.calibration, '2026-11-09-c4965b2b-arm64.json')
 
+    def test_a_fractional_calibration_median_matches_its_rounded_baseline(self):
+        snap = {'rig': {'engine': {'commit': 'e'}, 'mock': {'sha256': 'm'}, 'box_qualify': {'baseline_rps': 101.0}}}
+        with tempfile.TemporaryDirectory() as d:
+            calibrations = Path(d) / 'results/calibrations'
+            calibrations.mkdir(parents=True)
+            (calibrations / 'c.json').write_text(json.dumps(
+                {'engine_commit': 'e', 'mock_sha256': 'm', 'observations': [{'rps': 100.0}, {'rps': 101.5}]}))
+            self.assertEqual(candidate_report.calibration_for(d, snap), 'c.json')
+            snap['rig']['box_qualify']['baseline_rps'] = 102.0
+            self.assertIsNone(candidate_report.calibration_for(d, snap))
+
     def test_same_instrument_is_comparable_and_differences_are_plain_arithmetic(self):
         report, _ = self.report(self.candidate())
         self.assertTrue(report['verdict']['comparable'], report['verdict'])
@@ -78,6 +89,26 @@ class CandidateReport(unittest.TestCase):
             self.assertIn('Verdict: **comparable**', md)
             self.assertIn('| openai>openai | perf.added_latency_p99_us | 88 | 110 | 22 | 25 | yes |', md)
             self.assertTrue(json.loads((Path(d) / 'report.json').read_text())['verdict']['comparable'])
+
+    def test_the_published_side_is_the_run_the_board_takes_the_cell_from(self):
+        base, rerun = 'result_busbar_2026-12-01T00-00-00Z.json', 'result_busbar_2026-12-02T00-00-00Z.json'
+        def cells(served):
+            return {'matrix': {'upstreams': {'openai': {'cells': {'openai': {'served': served}, 'cohere': {'served': True}}}}}}
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'results/snapshots').mkdir(parents=True)
+            (Path(d) / 'site').mkdir()
+            for name, served in ((base, True), (rerun, 'untestable')):
+                (Path(d) / 'results/snapshots' / name).write_text(json.dumps(cells(served)))
+            def picked(*named):
+                return candidate_report.published_for(d, 'busbar', named)[0].name
+            # The re-run lost openai>openai to the rig, so the board layered only its cohere>openai cell.
+            layered = dict(cells(True), snapshot_file=base)
+            layered['matrix']['upstreams']['openai']['cells']['cohere']['__run'] = {'file': rerun}
+            (Path(d) / 'site/data.json').write_text(json.dumps({'gateways': [{'key': 'busbar', **layered}]}))
+            self.assertEqual(picked('openai>openai'), base)
+            self.assertEqual(picked('cohere>openai'), rerun)
+            (Path(d) / 'site/data.json').write_text(json.dumps({'gateways': [{'key': 'kong', 'snapshot_file': 'x.json'}]}))
+            self.assertEqual(picked('openai>openai'), rerun)
 
     def test_an_unstamped_snapshot_is_refused(self):
         with tempfile.TemporaryDirectory() as d:

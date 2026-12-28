@@ -2,8 +2,13 @@
 """Journaled ephemeral EC2 network. Never adopts or deletes another workload's VPC."""
 import json
 from pathlib import Path
+import sys
 
 PURPOSE = 'gateway-bench'
+
+
+class NetworkInUse(RuntimeError):
+    """The network still holds instances, so it was left alone."""
 
 
 def tags(run_id):
@@ -42,7 +47,7 @@ def create(client, run_id, zone, journal):
         record('association_id', client.associate_route_table(RouteTableId=table, SubnetId=subnet)['AssociationId'])
         record('ready', True)
         return state
-    except Exception:
+    except BaseException:  # a signal arrives as KeyboardInterrupt, and no caller knows this network yet
         cleanup(client, state, journal)
         raise
 
@@ -61,8 +66,9 @@ def cleanup(client, state, journal):
     if owned.get('purpose') != PURPOSE or owned.get('run') != state['run_id']:
         raise ValueError('Refusing to delete a VPC not owned by this benchmark run')
     instances = client.describe_instances(Filters=[{'Name': 'vpc-id', 'Values': [vpc]}, {'Name': 'instance-state-name', 'Values': ['pending', 'running', 'stopping', 'stopped', 'shutting-down']}])
-    if any(r['Instances'] for r in instances['Reservations']):
-        raise RuntimeError('Network still has instances; preserve it until harvest and termination complete')
+    live = [i['InstanceId'] for r in instances['Reservations'] for i in r['Instances']]
+    if live:
+        raise NetworkInUse(f"Network still has instances ({', '.join(live)}); preserve it until harvest and termination complete")
     for key, operation, argument in [('association_id', 'disassociate_route_table', 'AssociationId'),
                                      ('route_table_id', 'delete_route_table', 'RouteTableId'),
                                      ('subnet_id', 'delete_subnet', 'SubnetId')]:
@@ -81,3 +87,16 @@ def cleanup(client, state, journal):
     client.delete_vpc(VpcId=vpc)
     state['deleted'] = True
     save(journal, state)
+
+
+def main(journal):
+    """Remove a network that run-field.py had to retain, once its boxes are gone."""
+    from aws_sdk import session, verify_account
+    state = json.loads(Path(journal).read_text())
+    sdk = session(state['region'])
+    verify_account(sdk)
+    cleanup(sdk.client('ec2', region_name=state['region']), state, journal)
+
+
+if __name__ == '__main__':
+    main(*sys.argv[1:])

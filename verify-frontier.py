@@ -20,20 +20,26 @@
 # one reading with no latency bound at all. Monotone non-decreasing across the bounds, because
 # relaxing a bound only ADDS rungs to the set the maximum is taken over.
 #
+# A rung is what the snapshot's own engine read: each window, or the median of one concurrency's windows.
+# lib/frontier_rungs.py decides which, for this tool, verify-turnover.py and bench-audit.py.
+#
 # WHERE THIS IS LESS PRECISE THAN THE ENGINE, and why that is safe: `SweepPoint` publishes `ok` now,
 # and where a rung carries it "served cleanly" is spelled exactly as the engine spells it, `ok > 0 and
 # fail == 0`. Snapshots measured before the field existed have no `ok`, and there it is approximated
 # (see `clean`). The approximation can only ever be WIDER than the engine's, so a reading this file
 # accepts and the engine rejected would be reported here as a disagreement to investigate, never hidden.
 
-import glob
-import os
 import json
+import os
+import re
 import sys
 
 # Every path is anchored to this file, not the caller's cwd (bench-audit.py's ledger TOOL-03): run
 # from anywhere but the repo root, a cwd-relative glob found nothing and the tool printed PASS.
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+from frontier_rungs import rungs_as_read  # noqa: E402
+from published_snapshots import every_cell, published_snapshots  # noqa: E402
 
 # Mirrors frontier::P99_BOUNDS_US. Parsed from the engine rather than hardcoded, so this cannot
 # quietly police a different axis than the one that ran - the same anti-drift reasoning bench-audit.py
@@ -42,8 +48,6 @@ ENGINE_FRONTIER = os.path.join(HERE, "engine", "src", "frontier.rs")
 
 
 def declared_bounds_us():
-    import re
-
     try:
         with open(ENGINE_FRONTIER) as fh:
             src = fh.read()
@@ -117,7 +121,19 @@ def qualifies(r, bound_us):
     return r["p99_us"] is not None and r["p99_us"] < bound_us
 
 
-def derive(rungs, bound_us):
+def stopped_at(cell):
+    """The concurrency at which the rig stopped this cell's sweep, or None. Every rate of such a sweep is a
+    floor, and the rung it stopped on is no boundary because its missing windows might have held. The engine
+    says so only in the absences of the boundaries it never reached."""
+    for key, entry in (cell.get("absences") or {}).items():
+        if re.fullmatch(r"perf\.frontier\.\w+\.first_disqualified_conc", key):
+            m = re.match(r"sweep interrupted by the rig at c=(\d+)", (entry or {}).get("detail") or "")
+            if m:
+                return int(m.group(1))
+    return None
+
+
+def derive(rungs, bound_us, stopped=None):
     ok = [r for r in rungs if qualifies(r, bound_us)]
     if not ok:
         return None
@@ -139,7 +155,8 @@ def derive(rungs, bound_us):
     # the whole tool down mid-board. Treating an absent rate as the lowest candidate keeps the rung
     # eligible (which is the point of admitting it) without letting it win a maximum it cannot state.
     best = min(ok, key=lambda r: (-(r["rps"] if r["rps"] is not None else 0.0), r["conc"]))
-    # A CONCURRENCY IS DISQUALIFIED, NOT A RUNG. Rungs are recorded PER WINDOW (WINDOWS_PER_RUNG=3),
+    # A CONCURRENCY IS DISQUALIFIED, NOT A RUNG. Where the engine reads the best window, rungs are PER
+    # WINDOW (WINDOWS_PER_RUNG=3),
     # so every concurrency appears three times and one unlucky window is not a verdict on the level.
     # Asking "is there any failing rung above best" condemned concurrencies that two of their three
     # windows carried cleanly - the engine and bench-audit.py were both corrected to ask instead
@@ -147,27 +164,30 @@ def derive(rungs, bound_us):
     # It re-derived 2 where the engine published 4 on portkey and called the engine wrong.
     above = [c for c in sorted({r["conc"] for r in rungs if r["conc"] > best["conc"]})
              if not any(r["conc"] == c and qualifies(r, bound_us) for r in rungs)]
+    if stopped is not None:
+        above = [c for c in above if c < stopped]
     top = max((r["conc"] for r in rungs), default=0)
     return {
         "rps": best["rps"],
         "conc": best["conc"],
         "p99_us": best["p99_us"],
         "disq": min(above) if above else None,
-        "lower_bound": best["conc"] >= top,
+        "lower_bound": stopped is not None or best["conc"] >= top,
     }
 
 
-def check(path, bounds_us, verbose):
+def check(path, bounds_us, verbose, owns=every_cell):
     d = json.load(open(path))
     gw = d.get("gateway", "?")
     eng = (((d.get("rig") or {}).get("engine") or {}).get("commit") or "?")[:7]
     problems = []
-    cells = 0
+    cells = rederived = 0
     curves = []
     frontierless = []
+    rateless = []
     for eg, up in ((d.get("matrix") or {}).get("upstreams") or {}).items():
         for ing, cell in (up.get("cells") or {}).items():
-            if cell.get("served") is not True:
+            if cell.get("served") is not True or not owns(ing, eg):
                 continue
             perf = cell.get("perf") or {}
             fr = perf.get("frontier")
@@ -181,31 +201,28 @@ def check(path, bounds_us, verbose):
                     frontierless.append(at)
                 continue
             cells += 1
-            if perf.get("sweep_max_proxy_interrupted") is True:
-                # An interrupted rig supplies partial observations, not a finished
-                # boundary. It must withhold every headline and explain the absence.
-                if any(r.get(k) is not None for r in fr for k in ["rps", "concurrency", "p99_us", "first_disqualified_conc"]):
-                    problems.append(f"{at}: interrupted sweep publishes a completed frontier reading")
-                if any(r.get("lower_bound") is not False for r in fr):
-                    problems.append(f"{at}: interrupted sweep claims a lower-bound result")
-                if [r.get("p99_bound_us") for r in fr] != list(bounds_us) + [None]:
-                    problems.append(f"{at}: interrupted sweep dropped declared frontier bounds")
-                continue
-            rungs = rungs_of(perf)
-            if not rungs:
-                problems.append(f"{at}: publishes a frontier but no sweep - nothing can be re-derived")
-                continue
             want_bounds = list(bounds_us) + [None]
             got_bounds = [r.get("p99_bound_us") for r in fr]
             if got_bounds != want_bounds:
                 problems.append(f"{at}: bounds {got_bounds} != declared {want_bounds}")
+            rungs = rungs_as_read(d, rungs_of(perf))
+            if not rungs:
+                # Every reading absent beside an empty sweep is how a client-only protocol, or a sweep the
+                # rig stopped before its first window, is published. Only a rate needs a rung behind it.
+                if any(num(r.get("rps")) is not None for r in fr):
+                    problems.append(f"{at}: publishes a frontier rate but no sweep - nothing can be re-derived")
+                else:
+                    rateless.append(at)
+                continue
+            rederived += 1
+            stopped = stopped_at(cell)
             rates = []
             row = []
             for r in fr:
                 b = r.get("p99_bound_us")
                 label = "unbounded" if b is None else f"{b // 1000}ms"
                 pub_rps = num(r.get("rps"))
-                mine = derive(rungs, b)
+                mine = derive(rungs, b, stopped)
                 rates.append(pub_rps)
                 row.append((label, pub_rps, r.get("concurrency"), num(r.get("p99_us")), r.get("lower_bound")))
                 if mine is None and pub_rps is not None:
@@ -271,6 +288,11 @@ def check(path, bounds_us, verbose):
         for at in frontierless:
             problems.append(f"{at}: served cell publishes NO frontier while {cells} other cell(s) in the "
                             f"same snapshot do - a dropped reading, not one never measured")
+    notes = []
+    if frontierless and not cells:
+        notes.append(f"{len(frontierless)} served cell(s) publish no frontier at all, so none was checked")
+    if rateless:
+        notes.append(f"{len(rateless)} cell(s) publish no rate at any bound, so there is nothing to re-derive")
     if verbose:
         for at, row, spread, top, nrungs in curves:
             print(f"\n--- {at}   ({nrungs} rungs, top c={top}"
@@ -279,7 +301,7 @@ def check(path, bounds_us, verbose):
                 pl = "-" if p99 is None else f"{p99/1000:.2f}ms"
                 print(f"    {label:>9} {str(rps):>9} rps @c={str(conc):>6}  p99={pl:>10}"
                       + ("  FLOOR" if lb else ""))
-    return gw, eng, cells, problems
+    return gw, eng, rederived, problems, notes
 
 
 def equivalent_instrument(engines):
@@ -308,71 +330,37 @@ def equivalent_instrument(engines):
     return False
 
 
-def published_paths():
-    """The snapshots the BOARD publishes - not every artifact that has ever landed in the directory.
-
-    This globbed `results/snapshots/*.json`, which mixes the current board in with every superseded
-    run still on disk. The 2026-07-31 field run was measured before `first_disqualified_conc` was
-    corrected from a per-RUNG to a per-CONCURRENCY rule, so its snapshots genuinely carry the old
-    wrong value - 36 of them. Re-deriving those against the corrected rule made this tool fail
-    permanently on data no reader can see, which trains the operator to treat FAIL as background
-    noise. That is worse than no oracle: the next real problem arrives into a channel already
-    dismissed.
-
-    Superseded files are not deleted and not silently skipped - the count is printed, and any path
-    passed explicitly on the command line is still checked, so the old run stays auditable on demand.
-    """
-    board = os.path.join(HERE, "site", "data.json")
-    every = sorted(glob.glob(os.path.join(HERE, "results", "snapshots", "*.json")))
-    try:
-        with open(board) as f:
-            want = {os.path.basename(g["snapshot_file"])
-                    for g in json.load(f).get("gateways", []) if g.get("snapshot_file")}
-    except Exception:
-        return every, []
-    if not want:
-        return every, []
-    keep = [p for p in every if os.path.basename(p) in want]
-    # A snapshot the board publishes that is not on disk cannot be re-derived by anyone - named, and a
-    # FAIL, rather than dropped from the count.
-    missing = sorted(want - {os.path.basename(p) for p in every})
-    skipped = len(every) - len(keep)
-    if skipped:
-        print(f"checking the {len(keep)} snapshot(s) the board publishes "
-              f"({skipped} superseded file(s) on disk not checked - pass a path to check one)")
-    return keep, missing
-
-
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     verbose = "-v" in sys.argv or "--verbose" in sys.argv
     missing = []
     if args:
-        paths = args
+        paths = [(a, every_cell) for a in args]
     else:
-        paths, missing = published_paths()
+        paths, missing = published_snapshots(HERE)
     bounds = declared_bounds_us()
     print(f"declared bounds (from {os.path.relpath(ENGINE_FRONTIER, HERE)}): {[b//1000 for b in bounds]} ms + unbounded")
     total_cells = 0
     all_problems = []
     engines = {}
     skipped = []
-    for p in paths:
+    for p, owns in paths:
         try:
-            gw, eng, cells, problems = check(p, bounds, verbose)
+            gw, eng, cells, problems, notes = check(p, bounds, verbose, owns)
         except Exception as e:
             # A snapshot mid-write during a live run is not a defect in the DATA - but it was not
             # checked, so it can never be part of a PASS. Re-run once the write lands.
             print(f"  SKIP {p}: {e}")
             skipped.append(p)
             continue
-        if cells == 0:
-            continue
-        engines.setdefault(eng, []).append(gw)
+        if cells:
+            engines.setdefault(eng, []).append(gw)
         total_cells += cells
         all_problems += problems
-        print(f"\n{gw:16s} engine {eng}  {cells} cell(s) with a frontier"
+        print(f"\n{gw:16s} engine {eng}  {cells} cell(s) re-derived"
               + ("" if not problems else f"  <-- {len(problems)} PROBLEM(S)"))
+        for note in notes:
+            print(f"  {note}")
     print(f"\n{'=' * 78}")
     print(f"re-derived {total_cells} cell(s) carrying a frontier")
     if len(engines) > 1:
@@ -392,6 +380,12 @@ def main():
         print(f"  PROBLEM: {x}")
     if all_problems:
         print(f"\nFAIL: {len(all_problems)} problem(s)")
+        return 1
+    if not paths:
+        print("\nSKIP: no snapshots present (empty board) - nothing published, nothing to re-derive")
+        return 0
+    if not total_cells:
+        print("\nNOT A PASS: no published reading was re-derived")
         return 1
     print("\nPASS: every published reading re-derives from its own rungs")
     return 0

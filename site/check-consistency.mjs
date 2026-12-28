@@ -31,11 +31,12 @@
 // Run standalone against an emitted bundle:
 //   node site/check-consistency.mjs [site/data.json]
 
-import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
+import { gunzipSync } from "node:zlib";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
@@ -43,11 +44,14 @@ const ROOT = join(HERE, "..");
 // The metric-field vocabulary is IMPORTED from seal.mjs, the SAME list gen-data seals from, so a local
 // whitelist here can never lag the producer: one shared list plus a shape rule (any *_rss_mib) means a
 // new producer field is checked the day it appears.
-import { displayedValue, isMetricField, zeroNoteFor } from "./seal.mjs";
-import { snapshotCellCoords, isScopedRelativeTo, layerScopedMatrix } from "./snapshots.mjs";
+import { displayedValue, isMetricField, zeroNoteFor, DEFAULT_BOUND_MS, DOLLAR_LANES } from "./seal.mjs";
+import { snapshotCellCoords, isScopedRelativeTo, layerScopedMatrix, isCandidateCheck } from "./snapshots.mjs";
 // The origins a projected cell's source.kind may honestly carry: the single end-state "matrix" path plus
 // the LIVE deferred fallbacks (kept until the field run; sealed honestly, never mislabelled as matrix).
 const SOURCE_KINDS = new Set(["matrix", "perf-fallback", "xlate-fallback", "stream-fallback"]);
+
+// The disclosed price, stated here a second time on purpose: gen-data computes with its own, and they must agree.
+const HOURLY_USD = Number(process.env.GATEWAY_HOURLY_USD || 0.1632);
 
 function isEnvelope(x) { return x != null && typeof x === "object" && typeof x.certified === "boolean"; }
 
@@ -178,21 +182,27 @@ export function c6Inversions(gwKey, rawMatrix) {
 
       // (3) A READING MUST NOT CLAIM A CEILING IT DID NOT ESTABLISH. `lower_bound` is true exactly when
       // the winning rung is the highest one probed - we stopped because the range ended, not because the
-      // gateway did. The retired check tested this as `peakRanOutOfLadder` against the max_proxy sweep
-      // and treated it as a violation; it is not a violation, it is a fact that must be DISCLOSED. So
-      // what is checked is that the disclosure agrees with the rungs.
+      // gateway did - or when the rig interrupted the sweep, which makes every rate in it a floor, even
+      // one with a measured boundary. The engine says so only in the absence of a boundary the sweep never
+      // reached, by these opening words (metric.rs interrupted_detail). The retired check tested this as
+      // `peakRanOutOfLadder` against the max_proxy sweep and treated it as a violation; it is not a
+      // violation, it is a fact that must be DISCLOSED. So what is checked is that the disclosure agrees
+      // with the rungs.
       const topProbed = Math.max(
         0,
         ...(Array.isArray(perf.sweep_max_proxy) ? perf.sweep_max_proxy : []).map((p) => Number(p.conc) || 0),
       );
+      const interrupted = perf.frontier.some((r) => /^sweep interrupted by the rig at c=/.test(absentEntryOf(cell.absences, "perf",
+        `frontier.${r.p99_bound_us == null ? "unbounded" : `${r.p99_bound_us / 1000}ms`}.first_disqualified_conc`)?.detail ?? ""));
       for (const r of perf.frontier) {
         if (typeof r.rps !== "number" || typeof r.concurrency !== "number" || !topProbed) continue;
         const label = r.p99_bound_us == null ? "unbounded" : `${r.p99_bound_us / 1000}ms`;
-        const shouldBeLower = r.concurrency >= topProbed;
+        const shouldBeLower = interrupted || r.concurrency >= topProbed;
         if (shouldBeLower !== (r.lower_bound === true)) {
-          violations.push(`${at}: the ${label} reading won at c=${r.concurrency} of ${topProbed} probed ` +
-            `but reports lower_bound=${r.lower_bound === true} - a rate is a floor rather than a ceiling ` +
-            `exactly when nothing above it was looked at, and the artifact must say which it is`);
+          violations.push(`${at}: the ${label} reading won at c=${r.concurrency} of ${topProbed} probed` +
+            `${interrupted ? " in a sweep the rig interrupted" : ""} but reports lower_bound=${r.lower_bound === true} - ` +
+            `a rate is a floor rather than a ceiling exactly when nothing above it was looked at or the rig ` +
+            `interrupted the sweep, and the artifact must say which it is`);
         }
       }
     }
@@ -342,7 +352,7 @@ export function newestSnapshotOnDisk(gwKey, dir = SNAP_DIR) {
   for (const f of readdirSync(dir)) {
     if (!f.startsWith(`result_${gwKey}_`) || !f.endsWith(".json")) continue;
     const snap = readJsonOrNull(join(dir, f));
-    if (!snap) continue;
+    if (!snap || isCandidateCheck(snap)) continue;
     const ms = snap.measured_at ? Date.parse(snap.measured_at) : 0;
     if (ms > bestMs) { bestMs = ms; best = snap; bestFile = f; }
   }
@@ -383,20 +393,19 @@ export function reviewedOracleSnapshot(snapshot, review) {
   }
   return copy;
 }
-export function resolvedSnapshotOnDisk(gwKey, dir = SNAP_DIR) {
+// `only`, when given, is the set of run hashes a rank baseline field names; no other run is read.
+export function resolvedSnapshotOnDisk(gwKey, dir = SNAP_DIR, only = null) {
   if (!existsSync(dir)) return null;
   const snaps = [];
+  const reviews = readJsonOrNull(join(ROOT, "results/run-reviews.json")) || {};
+  const withdrawn = readJsonOrNull(join(ROOT, "results/withdrawn-runs.json"))?.runs || {};
   for (const f of readdirSync(dir)) {
     if (!f.startsWith(`result_${gwKey}_`) || !f.endsWith(".json")) continue;
-    let snap = readJsonOrNull(join(dir, f));
-    if (snap) {
-      const reviews = readJsonOrNull(join(ROOT, "results/run-reviews.json")) || {};
-      const digest = createHash("sha256").update(readFileSync(join(dir, f))).digest("hex");
-      const withdrawn = readJsonOrNull(join(ROOT, "results/withdrawn-runs.json"))?.runs || {};
-      if (withdrawn[digest]) continue;
-      snap = reviewedOracleSnapshot(snap, reviews[digest]);
-    }
-    if (!snap) continue;
+    const digest = createHash("sha256").update(readFileSync(join(dir, f))).digest("hex");
+    if (withdrawn[digest] || (only && !only.has(digest))) continue;
+    const parsed = readJsonOrNull(join(dir, f));
+    if (!parsed || isCandidateCheck(parsed)) continue;
+    const snap = reviewedOracleSnapshot(parsed, reviews[digest]);
     const ms = snap.measured_at ? Date.parse(snap.measured_at) : 0;
     snaps.push({ snap, file: f, ms: Number.isFinite(ms) ? ms : 0, coords: snapshotCellCoords(snap.matrix) });
   }
@@ -424,11 +433,6 @@ function rawMatrixFor(gwKey) {
     return { matrix: found.snap.matrix, origin: "snapshot", file: found.file, runs: found.runs };
   if (suite) return { matrix: suite, origin: "suite", file: `results/matrix/${gwKey}.json`, runs: [{ snap: suite, file: `results/matrix/${gwKey}.json` }] };
   return null;
-}
-
-function rawMatrix(gwKey) {
-  const r = rawMatrixFor(gwKey);
-  return r ? r.matrix : null;
 }
 
 // hasCellMemory(m): does this matrix carry a per-cell memory window on any served cell? Memory projects
@@ -726,16 +730,17 @@ export function comparisonFactsFor(raw, field) {
 // second copy of the display rule: a second copy does not catch drift, it IS the drift.
 // How many gateways the repo DECLARES, read from the manifests rather than from the bundle: the
 // bundle only knows who has published, which is the very thing being judged.
-export function declaredGatewayCount() {
+function declaredGatewayKeys() {
   try {
     const dir = join(ROOT, "gateways");
-    if (!existsSync(dir)) return 0;
+    if (!existsSync(dir)) return [];
     return readdirSync(dir).filter((d) => {
       try { return statSync(join(dir, d)).isDirectory() && existsSync(join(dir, d, "definition.json")); }
       catch { return false; }
-    }).length;
-  } catch { return 0; }
+    });
+  } catch { return []; }
 }
+export function declaredGatewayCount() { return declaredGatewayKeys().length; }
 
 export function oracleExpected(raw, absentReason = null) {
   return displayedValue(raw, { absentReason });
@@ -834,13 +839,30 @@ export function oracleTranslationPath(m) {
 }
 
 // The engine's absence reason for one raw field, read from the raw cell's sibling `absences` map
-// (block-prefixed keys: "perf.added_latency_p50_us"). The oracle needs it because a below_resolution
-// absence DISPLAYS as 0 (see displayedValue), and an oracle blind to the reason would demand null for
+// (block-prefixed keys: "perf.added_latency_p50_us"). The oracle needs it because some absences
+// DISPLAY as 0 (see displayedValue), and an oracle blind to the reason would demand null for
 // the very value the seal correctly publishes.
 export function absentEntryOf(absences, prefix, k) {
   if (!absences || typeof absences !== "object") return null;
   return absences[`${prefix}.${k}`] || absences[k] || null;
 }
+/* oracleRungs(sweep) -> Map(conc -> {rps, p99_us}): the median of the windows without failures at each
+   concurrency (stats::median), written without seal.mjs's sealRungs. The engine's own readings judge a
+   concurrency by all of its windows; this table does not. */
+export function oracleRungs(sweep) {
+  const median = (xs) => {
+    const s = xs.filter(Number.isFinite).sort((a, b) => a - b), n = s.length;
+    return !n ? null : n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
+  };
+  const byConc = new Map();
+  for (const w of Array.isArray(sweep) ? sweep : [])
+    if (w && Number.isFinite(w.conc)) byConc.set(w.conc, [...(byConc.get(w.conc) || []), w]);
+  return new Map([...byConc].map(([conc, windows]) => {
+    const clean = windows.filter((w) => Number.isFinite(w.rps) && w.fail === 0 && (w.ok == null || w.ok > 0));
+    return [conc, { rps: median(clean.map((w) => w.rps)), p99_us: median(clean.map((w) => w.p99_us)) }];
+  }));
+}
+
 export function absentReasonFor(absences, prefix, k) {
   const e = absentEntryOf(absences, prefix, k);
   return e && e.reason ? e.reason : null;
@@ -871,6 +893,8 @@ export function checkConsistency(data, app, opts = {}) {
   // subtracted before the reconciliation below, which is what makes "this gateway was oracled" mean
   // "all of it was" rather than "some of it was".
   const unverified = new Set();
+  // gateway -> the runs behind its published grid, resolved once per gateway: reading them is the slow part.
+  const resolvedRuns = new Map();
 
   // ---- C1 + C2: envelope integrity across the WHOLE bundle -------------------
   // Walk every object. (C1) a *_mock_bound key must not survive; a gated metric field must be an envelope,
@@ -946,7 +970,295 @@ export function checkConsistency(data, app, opts = {}) {
       walk(v, `${path}.${k}`);
     }
   };
-  walk({ gateways: data.gateways || [] }, "data");
+  walk({ gateways: data.gateways || [], archived_gateways: data.archived_gateways, rank_baseline: data.rank_baseline }, "data");
+
+  // ---- R1: one row against its raw artifact. `row` is what the errors call it: a gateway, a rank
+  // baseline row or an archived row.
+  //
+  // WHAT THE BUNDLE SHOWS for one sealed metric, as the same tuple oracleEnvelope re-derives: the
+  // displayed number AND everything the envelope says about it. The number still comes through
+  // app.metric(), the reader every surface uses; the rest is read off the envelope directly,
+  // because it IS the envelope's own testimony and that is what is being verified.
+  const shownOf = (env) => ({
+    v: app.metric(env).v,
+    reason: env && env.reason != null ? env.reason : null,
+    note: env && env.note != null ? env.note : null,
+    detail: env && env.detail != null ? env.detail : null,
+    headroom: env && Number.isFinite(env.headroom) ? env.headroom : null,
+    ceiling: env && Number.isFinite(env.rig_ceiling) ? env.rig_ceiling : null,
+  });
+  const say = (e) => `value=${e.v} reason=${e.reason} note=${e.note} headroom=${e.headroom} ceiling=${e.ceiling}` +
+    (e.detail != null ? ` detail=${JSON.stringify(e.detail)}` : "");
+  const cmp = (row, label, shown, expected) => {
+    oracleCompared += 1;
+    oracledKeys.add(row);
+    for (const f of ["v", "reason", "note", "detail", "headroom", "ceiling"]) {
+      if (shown[f] === expected[f]) continue;
+      errors.push(`R1: ${row}.${label}: the RAW matrix on disk implies [${say(expected)}] but the sealed ` +
+        `envelope carries [${say(shown)}] - they disagree on \`${f}\` (independent-oracle mismatch)`);
+      return;
+    }
+  };
+  // The oracle's own view of one raw field, with the comparison's facts resolved from the raw
+  // artifact rather than read back off the bundle being judged.
+  const expectOf = (rawSub, absences, prefix, k) => oracleEnvelope(rawSub[k], {
+    ...comparisonFactsFor(rawSub, k),
+    absent: absentEntryOf(absences, prefix, k),
+    zeroNote: zeroNoteFor(k),
+  });
+  // THE FRONTIER AND ITS RUNGS ARE ARRAYS, which the per-field loops never reach. Readings are matched by
+  // bound, not by position: every bound the artifact read must be published, with its rate, its absence
+  // reason and the evidence beside it, and no bound may appear that the artifact never read.
+  const list = (x) => (Array.isArray(x) ? x : []);
+  const cmpFrontier = (row, label, sealedSub, rawSub, absences) => {
+    const boundOf = (ms) => (ms == null ? "unbounded" : `${ms}ms`);
+    const shownAt = new Map(list(sealedSub.frontier).map((r) => [boundOf(r.bound_ms), r]));
+    const rawAt = new Map(list(rawSub.frontier).map((r) => [boundOf(r.p99_bound_us == null ? null : Math.round(r.p99_bound_us / 1000)), r]));
+    const evidence = (r) => JSON.stringify({
+      ...Object.fromEntries(["concurrency", "p99_us", "first_disqualified_conc"].map((k) => [k, Number.isFinite(r[k]) ? r[k] : null])),
+      lower_bound: r.lower_bound === true });
+    for (const at of new Set([...rawAt.keys(), ...shownAt.keys()])) {
+      const s = shownAt.get(at), r = rawAt.get(at);
+      if (!s || !r) {
+        errors.push(`R1: ${row}.${label}.frontier.${at}: the reading exists only in the ${s ? "published bundle" : "raw artifact"}`);
+        unverified.add(row);
+        continue;
+      }
+      cmp(row, `${label}.frontier.${at}.rps`, shownOf(s.rps), oracleEnvelope(r.rps, { absent: absentEntryOf(absences, "perf", `frontier.${at}.rps`) }));
+      if (evidence(s) !== evidence(r))
+        errors.push(`R1: ${row}.${label}.frontier.${at}: the evidence beside the rate reads ${evidence(s)} but the raw artifact recorded ${evidence(r)}`);
+    }
+  };
+  const cmpRungs = (row, label, sealedSub, rawSub) => {
+    const shownRungs = new Map(list(sealedSub.rungs).map((r) => [r.conc, r])), rawRungs = oracleRungs(rawSub.sweep_max_proxy);
+    for (const conc of new Set([...rawRungs.keys(), ...shownRungs.keys()])) {
+      const s = shownRungs.get(conc), r = rawRungs.get(conc);
+      if (s && r && app.metric(s.rps).v === r.rps && s.p99_us === r.p99_us) continue;
+      errors.push(`R1: ${row}.${label}.rungs[c=${conc}]: the sweep's clean windows imply ${JSON.stringify(r ?? null)} but the bundle ` +
+        `carries ${s ? JSON.stringify({ rps: app.metric(s.rps).v, p99_us: s.p99_us }) : "no such rung"}`);
+    }
+  };
+  // Every metric either side names: a field the bundle dropped is only in the raw block or its absences.
+  const metricKeys = (sealedSub, rawSub, absences, prefix) => new Set([...Object.keys(sealedSub), ...Object.keys(rawSub),
+    ...Object.keys(absences || {}).filter((k) => k.startsWith(`${prefix}.`)).map((k) => k.slice(prefix.length + 1))].filter(isMetricField));
+  // THE DOLLAR LANES, from the raw rate at the default bound and the disclosed price, never through gen-data's
+  // costLanes(). A cost at no rate, or at a rate of zero, is undefined: it is never $0.
+  const cmpDollars = (row, label, shown, rawSub, absences) => {
+    covered("R1.dollars");
+    const boundUs = DEFAULT_BOUND_MS == null ? null : DEFAULT_BOUND_MS * 1000;
+    const rate = list(rawSub.frontier).find((r) => (r.p99_bound_us ?? null) === boundUs)?.rps ?? null;
+    const why = absentReasonFor(absences, "perf", `frontier.${boundUs == null ? "unbounded" : `${DEFAULT_BOUND_MS}ms`}.rps`) || "not_measured";
+    const zeroRate = (rate ?? displayedValue(null, { absentReason: why })) === 0;
+    const want = {
+      rps_per_dollar: rate == null ? { v: zeroRate ? 0 : null, reason: why } : { v: rate / HOURLY_USD, reason: null },
+      cost_per_million_usd: rate > 0 ? { v: HOURLY_USD * 1e6 / 3600 / rate, reason: null } : { v: null, reason: zeroRate ? "not_applicable" : why },
+    };
+    for (const lane of DOLLAR_LANES) {
+      const env = shown[lane], v = app.metric(env).v, w = want[lane];
+      const near = v === w.v || (v != null && w.v != null && Math.abs(v - w.v) <= w.v * 1e-9);
+      if (!isEnvelope(env) || !near || (env.reason ?? null) !== w.reason)
+        errors.push(`R1: ${row}.${label}.${lane}: the raw rate ${rate} at $${HOURLY_USD}/hour implies ${JSON.stringify(w)} but the bundle carries ${JSON.stringify(env ?? null)}`);
+    }
+    for (const [k, w] of [["gateway_hourly_usd", HOURLY_USD], ["priced_at_bound_ms", DEFAULT_BOUND_MS]])
+      if (shown[k] !== w) errors.push(`R1: ${row}.${label}.${k} reads ${JSON.stringify(shown[k])} but the lanes beside it are priced at ${JSON.stringify(w)}`);
+  };
+  const verifyRow = (g, m, row) => {
+    const cellAt = (ingress, egress) => rawCellAt(m, ingress, egress);
+    // (a) EVERY sealed matrix cell, perf + stream, gated + ungated. The artifact's own cells are walked
+    // first: a cell the projection lost is not in the bundle to be found there.
+    for (const [egress, up] of Object.entries(upstreamsOf(m))) {
+      for (const [ingress, rawCell] of Object.entries((up && up.cells) || {})) {
+        const shown = g.matrix?.upstreams?.[egress]?.cells?.[ingress];
+        const at = `matrix[${ingress}->${egress}]`;
+        if (!shown) {
+          errors.push(`R1: ${row}.${at}: the raw artifact recorded this cell but it is missing from the published bundle`);
+          unverified.add(row);
+        } else if (JSON.stringify(shown.served) !== JSON.stringify(rawCell.served)) {
+          errors.push(`R1: ${row}.${at}: published as served=${JSON.stringify(shown.served)} but the raw artifact recorded served=${JSON.stringify(rawCell.served)}`);
+        }
+      }
+    }
+    for (const [egress, up] of Object.entries((g.matrix && g.matrix.upstreams) || {})) {
+      for (const [ingress, cell] of Object.entries((up && up.cells) || {})) {
+        const at = `matrix[${ingress}->${egress}]`;
+        const rawCell = cellAt(ingress, egress);
+        // A CELL THE ORACLE CANNOT FIND IS NOT A CELL THE ORACLE CHECKED. Skipping in silence is how
+        // a gateway whose cells the oracle never located still counted as an oracled gateway.
+        if (!rawCell) {
+          errors.push(`R1: ${row}.${at}: the bundle publishes this cell but the raw artifact on disk carries no ` +
+            `cell at those coordinates - not one of its numbers can be verified`);
+          unverified.add(row);
+          continue;
+        }
+        // cell.memory joins perf/stream here: since memory became a PER-CELL record it is displayed
+        // straight off these cells, so leaving it out would mean the board's whole memory lane
+        // published unoracled numbers. Its fields are ungated (RSS + growth rate + time to plateau).
+        for (const [prefix, sealedSub, rawSub] of [["perf", cell && cell.perf, rawCell.perf],
+          ["stream", cell && cell.stream, rawCell.stream], ["memory", cell && cell.memory, rawCell.memory]]) {
+          if (!sealedSub && !rawSub) continue;
+          // A WHOLE BLOCK MISSING ON ONE SIDE IS THE LOUDEST THING IN THIS FILE, not the quietest.
+          // `!sealedSub || !rawSub -> continue` skipped a gateway's entire perf, stream or memory
+          // lane without a word, while the gateway still earned its per-gateway oracle credit from
+          // whichever block did compare - so a bundle that lost a block wholesale, or invented one
+          // the artifact never carried, verified green and reported itself covered.
+          if (!sealedSub || !rawSub) {
+            errors.push(`R1: ${row}.${at}.${prefix}: the block exists in the ${sealedSub ? "published bundle" : "raw artifact"} ` +
+              `but not in the ${sealedSub ? "raw artifact" : "published bundle"} - every metric in it went unverified`);
+            unverified.add(row);
+            continue;
+          }
+          for (const k of metricKeys(sealedSub, rawSub, rawCell.absences, prefix))
+            cmp(row, `${at}.${k}`, shownOf(sealedSub[k]), expectOf(rawSub, rawCell.absences, prefix, k));
+          if (prefix !== "perf") continue;
+          cmpFrontier(row, at, sealedSub, rawSub, rawCell.absences);
+          cmpRungs(row, at, sealedSub, rawSub);
+          cmpDollars(row, at, sealedSub, rawSub, rawCell.absences);
+        }
+      }
+    }
+    // (b) the PROJECTED records: best_cell, translation_cell, streaming. (Memory projects none.)
+    for (const [name, rec, rawCellSel, prefix] of [
+      ["best_cell", g.best_cell, (() => { const p = g.best_cell && g.best_cell.path; return (p && cellAt(p.dialect, p.dialect)) || null; })(), "perf"],
+      ["translation_cell", g.translation_cell, (() => { const p = g.translation_cell && g.translation_cell.path; return (p && cellAt(p.ingress, p.egress)) || null; })(), "perf"],
+      ["streaming", g.streaming, (() => { const p = g.streaming && g.streaming.path; return (p && p.dialect && cellAt(p.dialect, p.dialect)) || null; })(), "stream"],
+    ]) {
+      const raw = rawCellSel && rawCellSel[prefix];
+      if (!rec || !rec.source || rec.source.kind !== "matrix") continue;
+      // A MATRIX-SOURCED RECORD WITH NO RAW CELL AT ITS CLAIMED PATH IS UNVERIFIABLE, not verified: the
+      // old `!raw -> continue` let it count toward this gateway's oracle coverage while none of its
+      // numbers were compared against anything.
+      if (!raw) {
+        errors.push(`R1: ${row}.${name} claims the ${JSON.stringify(rec.path || null)} cell of the matrix, but the raw artifact has no ${prefix} block there - its numbers cannot be verified`);
+        unverified.add(row);
+        continue;
+      }
+      for (const k of metricKeys(rec, raw, rawCellSel.absences, prefix))
+        cmp(row, `${name}.${k}`, shownOf(rec[k]), expectOf(raw, rawCellSel.absences, prefix, k));
+      if (prefix !== "perf") continue;
+      cmpFrontier(row, name, rec, raw, rawCellSel.absences);
+      cmpRungs(row, name, rec, raw);
+      if (name === "best_cell") cmpDollars(row, name, rec, raw, rawCellSel.absences);
+    }
+    // (c) R4: the SELECTION, re-derived from the raw artifact rather than read off the bundle.
+    // Only for matrix-sourced records: a fallback record is projected from a legacy suite file by a
+    // different rule, and holding it to the matrix's ranking would fail an honest legacy row.
+    const bestDialect = g.best_cell && g.best_cell.path && g.best_cell.path.dialect;
+    // The other direction first: a selection the artifact supports must be published, from the matrix.
+    const wantBest = oracleBestDialect(m), wantXlate = oracleTranslationPath(m);
+    const fromMatrix = (rec) => !!(rec && rec.source && rec.source.kind === "matrix");
+    for (const [name, rec, want] of [["best_cell", g.best_cell, wantBest],
+      ["translation_cell", g.translation_cell, wantXlate && `${wantXlate.ingress}->${wantXlate.egress}`],
+      ["streaming", g.streaming, wantBest && cellAt(wantBest, wantBest).stream?.stream_served === true ? wantBest : null]])
+      if (want && !fromMatrix(rec))
+        errors.push(`R4: ${row}.${name} is not published from the matrix, but the raw artifact measured the ${want} cell it should name`);
+    if (g.best_cell && g.best_cell.source && g.best_cell.source.kind === "matrix") {
+      covered("R4.selection");
+      const want = wantBest;
+      // The oracle deriving NO cell while the bundle published one is a disagreement, not a pass.
+      if (!want)
+        errors.push(`R4: ${row}.best_cell is published (the ${bestDialect} diagonal) but re-deriving the selection from the raw artifact finds no eligible diagonal at all`);
+      else if (bestDialect !== want)
+        errors.push(`R4: ${row}.best_cell is published as the ${bestDialect} diagonal, but re-deriving the ` +
+          `selection from the raw artifact picks ${want} - the values under that name may all verify while the ` +
+          `board still names the wrong cell as this gateway's best`);
+    }
+    if (g.translation_cell && g.translation_cell.source && g.translation_cell.source.kind === "matrix") {
+      covered("R4.selection");
+      const want = wantXlate;
+      const p = g.translation_cell.path || {};
+      if (!want)
+        errors.push(`R4: ${row}.translation_cell is published as ${p.ingress}->${p.egress} but re-deriving the selection from the raw artifact finds no eligible translation cell at all`);
+      else if (p.ingress !== want.ingress || p.egress !== want.egress)
+        errors.push(`R4: ${row}.translation_cell is published as ${p.ingress}->${p.egress}, but re-deriving the ` +
+          `selection from the raw artifact picks ${want.ingress}->${want.egress} (the fair openai-ingress tier ` +
+          `first, then lowest added-latency p99) - correct numbers under the wrong path`);
+    }
+    if (g.streaming && g.streaming.source && g.streaming.source.kind === "matrix") {
+      covered("R4.selection");
+      // Streaming projects from THE SAME diagonal best_cell was projected from (gen-data: one source
+      // of truth). A streaming record naming a different dialect is two headline lanes describing
+      // two different cells under one gateway's name.
+      const sd = g.streaming.path && g.streaming.path.dialect;
+      if (bestDialect && sd !== bestDialect)
+        errors.push(`R4: ${row}.streaming is published on the ${sd} diagonal but best_cell is the ${bestDialect} ` +
+          `diagonal - the two headline lanes name different cells, and streaming is projected from the best cell`);
+    }
+  };
+  // ---- R3: the build, the dates and the file a row names are those of the run behind it.
+  const iso = (at) => (Number.isFinite(Date.parse(at)) ? new Date(at).toISOString() : at ?? null);
+  const same = (rule, row, what, shown, want, source) => {
+    if (JSON.stringify(shown ?? null) !== JSON.stringify(want ?? null))
+      errors.push(`${rule}: ${row}.${what} reads ${JSON.stringify(shown ?? null)} but ${source} says ${JSON.stringify(want ?? null)}`);
+  };
+  const verifyStamps = (g, { matrix: m, origin, file }, row) => {
+    same("R3", row, "matrix.build", g.matrix?.build, m.build, file);
+    same("R3", row, "measured_at", iso(g.measured_at), iso(m.measured_at), file);
+    same("R3", row, "rig.engine.commit", g.rig?.engine?.commit, m.rig?.engine?.commit, file);
+    if (origin === "snapshot") same("R3", row, "snapshot_file", g.snapshot_file, file, "the run selected on disk");
+    for (const name of ["best_cell", "translation_cell", "streaming"]) {
+      const { source, path = {} } = g[name] || {};
+      if (source?.kind !== "matrix") continue;
+      // A layered cell is stamped with the re-run that measured it.
+      const run = rawCellAt(m, path.ingress ?? path.dialect, path.egress ?? path.dialect)?.__run ?? m;
+      same("R3", row, `${name}.source.build`, source.build, run.build, file);
+      same("R3", row, `${name}.source.measured_at`, iso(source.measured_at), iso(run.measured_at), file);
+    }
+  };
+  // ---- THE ARCHIVED ROWS (gateways/archived.json), each against the one run it names.
+  const verifyArchived = () => {
+    const spec = readJsonOrNull(join(ROOT, "gateways", "archived.json"))?.gateways || [];
+    const reviews = readJsonOrNull(join(ROOT, "results/run-reviews.json")) || {};
+    const withdrawnRuns = readJsonOrNull(join(ROOT, "results/withdrawn-runs.json"))?.runs || {};
+    for (const r of data.archived_gateways || [])
+      if (!spec.some((e) => e.key === r.key)) errors.push(`R1: archived_gateways.${r.key} is published but gateways/archived.json does not list it`);
+    for (const { snapshot_file: file, ...entry } of spec) {
+      covered("R1.archived");
+      const row = `archived_gateways.${entry.key}`, shown = (data.archived_gateways || []).find((r) => r.key === entry.key);
+      if (!shown) { errors.push(`R1: ${row} is listed in gateways/archived.json but has no row`); continue; }
+      for (const [k, v] of Object.entries(entry)) same("R1", row, k, shown[k], v, "gateways/archived.json");
+      const bytes = readFileSync(join(SNAP_DIR, file)), sha256 = createHash("sha256").update(bytes).digest("hex");
+      const withdrawn = withdrawnRuns[sha256];
+      same("R1", row, "withdrawn", shown.withdrawn, withdrawn && { reason: withdrawn.reason }, "results/withdrawn-runs.json");
+      if (withdrawn) {
+        for (const [k, v] of Object.entries(shown))
+          if (v && k !== "withdrawn" && !(k in entry)) errors.push(`R1: ${row}.${k} is published, but the run it comes from is withdrawn`);
+        continue;
+      }
+      const raw = reviewedOracleSnapshot(JSON.parse(bytes), reviews[sha256]), commit = raw.rig?.engine?.commit ?? null;
+      const cells = Object.values(upstreamsOf(raw.matrix)).flatMap((up) => Object.values(up?.cells || {}));
+      const served = cells.filter((c) => c?.served === true && c.perf?.egress_reverified !== false).length;
+      for (const [k, v] of Object.entries({ snapshot_file: file, sha256, run_id: `run-${entry.key}-${sha256}`, measured_at: raw.measured_at, build: raw.build,
+        hardware: raw.hardware, arch: raw.arch, engine_commit: commit, engine_short: commit && commit.slice(0, 7), served_pairs: served })) same("R1", row, k, shown[k], v, file);
+      const cell = rawCellAt(raw.matrix, "openai", "openai"), record = shown.openai_to_openai || {}, at = "openai_to_openai";
+      for (const [prefix, k] of [["perf", "added_latency_p50_us"], ["perf", "added_latency_p99_us"], ["memory", "steady_state_rss_mib"], ["memory", "idle_rss_mib"]]) {
+        if (cell?.[prefix]) cmp(row, `${at}.${k}`, shownOf(record[k]), expectOf(cell[prefix], cell.absences, prefix, k));
+        else if (record[k]?.value !== null || !record[k].reason) errors.push(`R1: ${row}.${at}.${k}: the raw artifact has no ${prefix} block to read it from, so it must be an absence with a reason, not ${JSON.stringify(record[k] ?? null)}`);
+      }
+      cmpFrontier(row, at, record, cell?.perf || {}, cell?.absences);
+    }
+  };
+  // ---- THE RANK BASELINE (results/rank-baseline.json), each row against the runs its field names.
+  const verifyRankBaseline = () => {
+    const spec = readJsonOrNull(join(ROOT, "results", "rank-baseline.json")), shown = data.rank_baseline;
+    if (!spec) { if (shown) errors.push("R1: rank_baseline is published but results/rank-baseline.json names no field"); return; }
+    covered("R1.baseline");
+    const field = JSON.parse(gunzipSync(readFileSync(join(ROOT, "results", "baselines", spec.baseline, "collection.json.gz"))));
+    const named = new Set(field.measurements.map((r) => String(r.run_id).slice(-64)));
+    const keys = new Set(readdirSync(SNAP_DIR).map((f) => /^result_([a-z0-9-]+)_/.exec(f)?.[1]).filter(Boolean));
+    const dates = [];
+    for (const key of new Set([...keys, ...Object.keys(shown?.gateways || {})])) {
+      const row = `rank_baseline.${key}`, g = shown?.gateways?.[key], found = resolvedSnapshotOnDisk(key, SNAP_DIR, named);
+      if (!found && !g) continue;
+      if (!found || !g) { errors.push(found ? `R1: ${row} has no row, but the field it belongs to measured it (${found.file})` : `R1: ${row} is published, but its field names no such run`); continue; }
+      dates.push(iso(found.snap.matrix.measured_at));
+      verifyRow(g, found.snap.matrix, row);
+      verifyStamps(g, { matrix: found.snap.matrix, origin: "snapshot", file: found.file }, row);
+    }
+    if (!shown) return;
+    dates.sort();
+    for (const [k, v] of Object.entries({ label: spec.label, field: spec.baseline, note: spec.note })) same("R1", "rank_baseline", k, shown[k], v, "results/rank-baseline.json");
+    for (const [k, v] of [["earliest", dates[0]], ["latest", dates.at(-1)]]) same("R1", "rank_baseline", `measured_range.${k}`, iso(shown.measured_range?.[k]), v, "its field");
+  };
 
   // ---- C4: single path + no legacy leak --------------------------------------
   // ---- C9: a row suppressed for engine mismatch must be suppressed COMPLETELY -------------------
@@ -997,24 +1309,18 @@ export function checkConsistency(data, app, opts = {}) {
       else covered("C3.stamp");
     }
 
-    // ---- C6: sustained@20ms <= max_proxy on EVERY served cell (a physical-plausibility invariant) ------
-    // max_proxy is the UNCONSTRAINED throughput ceiling; sustained-under-SLO cannot EXCEED it. Derived
-    // from the RAW matrix cell (Design F R1, the independent oracle), never via the accessor. sustained@
-    // 20ms and max_proxy are swept in SEPARATE phases, each with its own noise band, so two independent
-    // ceilings legitimately overlap by a margin that scales with 1/throughput (sub-1% on a fast gateway,
-    // up to ~8% on a ~500-rps one); an inversion within that margin is measurement noise, not a real
-    // "sustained beat the ceiling". C6 therefore FLAGS every inverted cell as a WARNING, visible in the
-    // build log so the FIELD RUN re-measures the offender, but does NOT hard-fail: a hard assert would
-    // false-fail every honest run on sub-measurement-noise, blocking all publishing. A max_proxy of 0 is
-    // "did not qualify" (no ceiling), not an inversion, and is skipped. The magnitude is stamped so a GROSS
-    // (implausible) inversion stands out in the log for a human to escalate at re-measure time.
-    // C6 is a PURE EXPORTED FUNCTION (c6Inversions, below) so its RED-before proof injects a synthetic
-    // inversion rather than depending on a particular gateway staying inverted in the shipped data.
-    const c6 = c6Inversions(g.key, rawMatrix(g.key));
+    const resolved = rawMatrixFor(g.key);
+    if (resolved) resolvedRuns.set(g.key, resolved.runs);
+    const m = resolved ? resolved.matrix : null;
+    // ---- C6: every raw frontier must read as a curve ------------------------------------------------
+    // Bounds ascend, a looser bound never reads less than a tighter one, and `lower_bound` is set exactly
+    // when nothing above the winning rung was probed or the rig interrupted the sweep. All readings come off
+    // ONE sweep, so there is no noise margin to allow for: a violation is an error and blocks the publish.
+    const c6 = c6Inversions(g.key, m);
     if (c6.cellsChecked > 0) covered("C6.cell");
     errors.push(...c6.violations);
     warnings.push(...(c6.warnings || []));
-    const c7 = c7HwmBelowPeak(g.key, rawMatrix(g.key));
+    const c7 = c7HwmBelowPeak(g.key, m);
     if (c7.checked > 0) covered("C7.hwm");
     warnings.push(...c7.warnings);
     // ---- R1 independent oracle -------------------------------------------------------------------
@@ -1023,8 +1329,6 @@ export function checkConsistency(data, app, opts = {}) {
     // matrix cell (all perf + stream metrics), the translation cell, the streaming record and the memory
     // block, resolved from the artifact the bundle ACTUALLY projected from (snapshot or per-suite file),
     // re-derived here independently rather than trusting the bundle's own claim.
-    const resolved = rawMatrixFor(g.key);
-    const m = resolved ? resolved.matrix : null;
     // A gateway that publishes matrix-sourced numbers MUST be oracle-checkable: with no raw artifact on
     // disk at all, the oracle layer would silently become "not required" and an unverifiable publish
     // would pass. A row publishing ONLY per-cell memory off its matrix is just as matrix-sourced as one
@@ -1053,171 +1357,19 @@ export function checkConsistency(data, app, opts = {}) {
         errors.push(`R3: ${g.key}: the bundle claims matrix_from_snapshot=${claimsSnapshot} but the independently-resolved newest artifact is a ${resolved.origin} (${resolved.file}) - provenance disagreement`);
     }
     if (m) {
-      // WHAT THE BUNDLE SHOWS for one sealed metric, as the same tuple oracleEnvelope re-derives: the
-      // displayed number AND everything the envelope says about it. The number still comes through
-      // app.metric(), the reader every surface uses; the rest is read off the envelope directly,
-      // because it IS the envelope's own testimony and that is what is being verified.
-      const shownOf = (env) => ({
-        v: app.metric(env).v,
-        reason: env && env.reason != null ? env.reason : null,
-        note: env && env.note != null ? env.note : null,
-        detail: env && env.detail != null ? env.detail : null,
-        headroom: env && Number.isFinite(env.headroom) ? env.headroom : null,
-        ceiling: env && Number.isFinite(env.rig_ceiling) ? env.rig_ceiling : null,
-      });
-      const say = (e) => `value=${e.v} reason=${e.reason} note=${e.note} headroom=${e.headroom} ceiling=${e.ceiling}` +
-        (e.detail != null ? ` detail=${JSON.stringify(e.detail)}` : "");
-      const cmp = (label, shown, expected) => {
-        oracleCompared += 1;
-        oracledKeys.add(g.key);
-        for (const f of ["v", "reason", "note", "detail", "headroom", "ceiling"]) {
-          if (shown[f] === expected[f]) continue;
-          errors.push(`R1: ${g.key}.${label}: the RAW matrix on disk implies [${say(expected)}] but the sealed ` +
-            `envelope carries [${say(shown)}] - they disagree on \`${f}\` (independent-oracle mismatch)`);
-          return;
-        }
-      };
-      // The oracle's own view of one raw field, with the comparison's facts resolved from the raw
-      // artifact rather than read back off the bundle being judged.
-      const expectOf = (rawSub, absences, prefix, k) => oracleEnvelope(rawSub[k], {
-        ...comparisonFactsFor(rawSub, k),
-        absent: absentEntryOf(absences, prefix, k),
-        zeroNote: zeroNoteFor(k),
-      });
-      const cellAt = (ingress, egress) => rawCellAt(m, ingress, egress);
-      // (a) EVERY sealed matrix cell (36 of them), perf + stream, gated + ungated.
-      for (const [egress, up] of Object.entries((g.matrix && g.matrix.upstreams) || {})) {
-        for (const [ingress, cell] of Object.entries((up && up.cells) || {})) {
-          const at = `matrix[${ingress}->${egress}]`;
-          const rawCell = cellAt(ingress, egress);
-          // A CELL THE ORACLE CANNOT FIND IS NOT A CELL THE ORACLE CHECKED. Skipping in silence is how
-          // a gateway whose cells the oracle never located still counted as an oracled gateway.
-          if (!rawCell) {
-            errors.push(`R1: ${g.key}.${at}: the bundle publishes this cell but the raw artifact on disk carries no ` +
-              `cell at those coordinates - not one of its numbers can be verified`);
-            unverified.add(g.key);
-            continue;
-          }
-          // cell.memory joins perf/stream here: since memory became a PER-CELL record it is displayed
-          // straight off these cells, so leaving it out would mean the board's whole memory lane
-          // published unoracled numbers. Its fields are ungated (RSS + growth rate + time to plateau).
-          for (const [prefix, sealedSub, rawSub] of [["perf", cell && cell.perf, rawCell.perf],
-            ["stream", cell && cell.stream, rawCell.stream], ["memory", cell && cell.memory, rawCell.memory]]) {
-            if (!sealedSub && !rawSub) continue;
-            // A WHOLE BLOCK MISSING ON ONE SIDE IS THE LOUDEST THING IN THIS FILE, not the quietest.
-            // `!sealedSub || !rawSub -> continue` skipped a gateway's entire perf, stream or memory
-            // lane without a word, while the gateway still earned its per-gateway oracle credit from
-            // whichever block did compare - so a bundle that lost a block wholesale, or invented one
-            // the artifact never carried, verified green and reported itself covered.
-            if (!sealedSub || !rawSub) {
-              errors.push(`R1: ${g.key}.${at}.${prefix}: the block exists in the ${sealedSub ? "published bundle" : "raw artifact"} ` +
-                `but not in the ${sealedSub ? "raw artifact" : "published bundle"} - every metric in it went unverified`);
-              unverified.add(g.key);
-              continue;
-            }
-            for (const k of Object.keys(sealedSub)) {
-              if (!isMetricField(k)) continue;
-              cmp(`${at}.${k}`, shownOf(sealedSub[k]), expectOf(rawSub, rawCell.absences, prefix, k));
-            }
-            // AND EVERY FRONTIER READING'S OWN ABSENCE REASON, which nothing above reaches.
-            //
-            // `isMetricField` recognises scalar keys; the frontier is a Vec of readings, each with its
-            // own sealed rate whose absence reason lives in the cell's map under a BOUND-KEYED name
-            // (`perf.frontier.10ms.rps`). So this loop walked straight past it, and the projection could
-            // - and did - lose every frontier absence reason without a single check firing.
-            //
-            // The bug it missed: `sealFrontier` looked up the bare `frontier.10ms.rps` instead of the
-            // prefixed key, found nothing, and defaulted every absent reading to `not_measured` with no
-            // detail. one-api genuinely cannot serve under a 10 ms tail - its own rungs never got below
-            // 34 ms, and the engine says so with `below_resolution` plus the prose naming the bound.
-            // Flattened, no surface could tell "measured, and it cannot do this" from "nothing was
-            // measured", and the neutral reading FLATTERS the gateway. An oracle that compares the
-            // bundle against the raw artifact has to compare THIS too, or the comparison has a hole
-            // exactly where the metric's meaning lives.
-            if (prefix === "perf" && Array.isArray(sealedSub.frontier)) {
-              for (const r of sealedSub.frontier) {
-                const at2 = r.bound_ms == null ? "unbounded" : `${r.bound_ms}ms`;
-                const key = `frontier.${at2}.rps`;
-                const rawAbs = absentEntryOf(rawCell.absences, "perf", key);
-                const shownReason = r.rps && r.rps.reason != null ? r.rps.reason : null;
-                const wantReason = rawAbs && rawAbs.reason ? rawAbs.reason : null;
-                // A published rate needs no reason; an absent one must carry the artifact's own.
-                if (r.rps && r.rps.value == null && wantReason && shownReason !== wantReason) {
-                  errors.push(`R1: ${g.key}.${at}.frontier.${at2}: the raw artifact records this absence as ` +
-                    `\`${wantReason}\` but the sealed envelope carries \`${shownReason}\` - an absence that ` +
-                    `loses its reason cannot be told from a hole nobody measured, and for a tail bound ` +
-                    `that difference is the whole finding`);
-                }
-                const shownDetail = r.rps && r.rps.detail != null ? r.rps.detail : null;
-                const wantDetail = rawAbs && rawAbs.detail ? rawAbs.detail : null;
-                if (r.rps && r.rps.value == null && wantDetail && shownDetail !== wantDetail) {
-                  errors.push(`R1: ${g.key}.${at}.frontier.${at2}: the absence's own evidence was dropped in ` +
-                    `projection (artifact says ${JSON.stringify(wantDetail.slice(0, 60))})`);
-                }
-              }
-            }
-          }
-        }
-      }
-      // (b) the PROJECTED records: best_cell, translation_cell, streaming. (Memory projects none.)
-      for (const [name, rec, rawCellSel, prefix] of [
-        ["best_cell", g.best_cell, (() => { const p = g.best_cell && g.best_cell.path; return (p && cellAt(p.dialect, p.dialect)) || null; })(), "perf"],
-        ["translation_cell", g.translation_cell, (() => { const p = g.translation_cell && g.translation_cell.path; return (p && cellAt(p.ingress, p.egress)) || null; })(), "perf"],
-        ["streaming", g.streaming, (() => { const p = g.streaming && g.streaming.path; return (p && p.dialect && cellAt(p.dialect, p.dialect)) || null; })(), "stream"],
-      ]) {
-        const raw = rawCellSel && rawCellSel[prefix];
-        if (!rec || !rec.source || rec.source.kind !== "matrix") continue;
-        // A MATRIX-SOURCED RECORD WITH NO RAW CELL AT ITS CLAIMED PATH IS UNVERIFIABLE, not verified: the
-        // old `!raw -> continue` let it count toward this gateway's oracle coverage while none of its
-        // numbers were compared against anything.
-        if (!raw) {
-          errors.push(`R1: ${g.key}.${name} claims the ${JSON.stringify(rec.path || null)} cell of the matrix, but the raw artifact has no ${prefix} block there - its numbers cannot be verified`);
-          unverified.add(g.key);
-          continue;
-        }
-        for (const k of Object.keys(rec)) {
-          if (!isMetricField(k)) continue;
-          cmp(`${name}.${k}`, shownOf(rec[k]), expectOf(raw, rawCellSel.absences, prefix, k));
-        }
-      }
-      // (c) R4: the SELECTION, re-derived from the raw artifact rather than read off the bundle.
-      // Only for matrix-sourced records: a fallback record is projected from a legacy suite file by a
-      // different rule, and holding it to the matrix's ranking would fail an honest legacy row.
-      const bestDialect = g.best_cell && g.best_cell.path && g.best_cell.path.dialect;
-      if (g.best_cell && g.best_cell.source && g.best_cell.source.kind === "matrix") {
-        covered("R4.selection");
-        const want = oracleBestDialect(m);
-        // The oracle deriving NO cell while the bundle published one is a disagreement, not a pass.
-        if (!want)
-          errors.push(`R4: ${g.key}.best_cell is published (the ${bestDialect} diagonal) but re-deriving the selection from the raw artifact finds no eligible diagonal at all`);
-        else if (bestDialect !== want)
-          errors.push(`R4: ${g.key}.best_cell is published as the ${bestDialect} diagonal, but re-deriving the ` +
-            `selection from the raw artifact picks ${want} - the values under that name may all verify while the ` +
-            `board still names the wrong cell as this gateway's best`);
-      }
-      if (g.translation_cell && g.translation_cell.source && g.translation_cell.source.kind === "matrix") {
-        covered("R4.selection");
-        const want = oracleTranslationPath(m);
-        const p = g.translation_cell.path || {};
-        if (!want)
-          errors.push(`R4: ${g.key}.translation_cell is published as ${p.ingress}->${p.egress} but re-deriving the selection from the raw artifact finds no eligible translation cell at all`);
-        else if (p.ingress !== want.ingress || p.egress !== want.egress)
-          errors.push(`R4: ${g.key}.translation_cell is published as ${p.ingress}->${p.egress}, but re-deriving the ` +
-            `selection from the raw artifact picks ${want.ingress}->${want.egress} (the fair openai-ingress tier ` +
-            `first, then lowest added-latency p99) - correct numbers under the wrong path`);
-      }
-      if (g.streaming && g.streaming.source && g.streaming.source.kind === "matrix") {
-        covered("R4.selection");
-        // Streaming projects from THE SAME diagonal best_cell was projected from (gen-data: one source
-        // of truth). A streaming record naming a different dialect is two headline lanes describing
-        // two different cells under one gateway's name.
-        const sd = g.streaming.path && g.streaming.path.dialect;
-        if (bestDialect && sd !== bestDialect)
-          errors.push(`R4: ${g.key}.streaming is published on the ${sd} diagonal but best_cell is the ${bestDialect} ` +
-            `diagonal - the two headline lanes name different cells, and streaming is projected from the best cell`);
-      }
+      verifyRow(g, m, g.key);
+      if (!syntheticFixture) verifyStamps(g, resolved, g.key);
       if (oracleCompared > 0) covered("R1.oracle");
     }
+  }
+  // A row the projection lost is not in the bundle to be found there, so the manifests are asked.
+  if (!syntheticFixture) {
+    for (const key of declaredGatewayKeys()) {
+      const lost = (data.gateways || []).some((g) => g.key === key) ? null : rawMatrixFor(key);
+      if (lost) errors.push(`R3: ${key} has a run on disk (${lost.file}) but no row on the board`);
+    }
+    verifyArchived();
+    verifyRankBaseline();
   }
 
   // ---- C3 lint: per-datum provenance captions ROUTE through the one renderer -------------------------
@@ -1259,6 +1411,8 @@ export function checkConsistency(data, app, opts = {}) {
     "C1.field", "C1.certified", "C1.mock_bound", "C2.suppressed",
     "C3.stamp", "C3.lint", "C3.route", "C4.cell", "C4.leak", "C6.cell", "R1.oracle",
     "R3.selection", "R4.selection", "C7.hwm", "C5.route", "C5.lint", "C8.engine", "C1.timings", "C1.absences",
+    // Driven by the files on disk, not by the bundle, so a bundle cannot leave them out.
+    "R1.dollars", "R1.archived", "R1.baseline",
     // Not REQUIRED: a board where every row is on the current engine suppresses nothing, and that is
     // the normal, healthy state. Declared so the branch is guarded when it does fire.
     "C9.suppressed",
@@ -1311,7 +1465,7 @@ export function checkConsistency(data, app, opts = {}) {
   // C8: one engine per board. Same guard as the oracle - a hand-built fixture has no snapshots on
   // disk to stamp, so there is nothing to agree about.
   if (publishesMatrix && !syntheticFixture) {
-    const eng = engineAgreement([...matrixPublishers].sort());
+    const eng = engineAgreement([...matrixPublishers].sort(), (k) => resolvedRuns.get(k) ?? null);
     if (eng.checked > 0) covered("C8.engine");
     errors.push(...eng.errors);
   }
@@ -1372,7 +1526,8 @@ export function checkConsistency(data, app, opts = {}) {
 }
 
 /* CLI: node site/check-consistency.mjs [data.json] */
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// Real paths on both sides: through a symlink the two differ, and the check would exit 0 having checked nothing.
+if (existsSync(process.argv[1] ?? "") && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const bundle = process.argv[2] || join(HERE, "data.json");
   const data = JSON.parse(readFileSync(bundle, "utf8"));
   const app = createRequire(import.meta.url)(join(HERE, "app.js"));
@@ -1383,5 +1538,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.error(`check-consistency: ${errors.length} structural-invariant violation(s); the build must not ship.`);
     process.exit(1);
   }
-  console.log(`check-consistency: ${data.gateways.length} gateways - sealed-envelope invariants C1–C5 hold (${warnings.length} warning(s))`);
+  console.log(`check-consistency: ${data.gateways.length} gateways - invariants C1-C9 and oracle checks R1-R4 hold (${warnings.length} warning(s))`);
 }

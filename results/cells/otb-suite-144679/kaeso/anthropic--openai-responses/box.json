@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-068b316becf388e3a",
+  "run_id": "otb-suite-144679-kaeso-anthropic--openai-responses-q1c2",
+  "attempt": 1,
+  "cells": [
+    "anthropic>openai-responses"
+  ],
+  "region": "ap-south-2",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T04:46:36Z"
+}

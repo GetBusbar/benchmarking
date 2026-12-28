@@ -27,8 +27,8 @@ pub struct RunConfig {
     /// directly, so no call site can accidentally send the diagonal's model to a translation cell.
     pub egress_models: std::collections::BTreeMap<String, String>,
     pub auth: String,
-    /// Dialects to walk. Both axes use the same set: ingress is what the client speaks, egress is
-    /// what the upstream speaks.
+    /// Dialects to walk. Ingress is what the client speaks and takes every one of them; egress is what
+    /// the upstream speaks and takes the ones a provider serves (`egress_dialects`).
     pub dialects: Vec<Dialect>,
     pub sweep_duration_s: u64,
     pub probe_timeout: Duration,
@@ -50,6 +50,10 @@ pub struct RunConfig {
     /// value the launcher's --name and the stop path take: there is no second name for a reader to
     /// disagree with.
     pub runtime: crate::manifest::Runtime,
+    /// Run-scoped identities for any companion containers the gateway requires. Empty for
+    /// single-container or native gateways. Memory and CPU cost sum across `[runtime]` plus every
+    /// entry here so companion footprint is never hidden.
+    pub companion_runtimes: Vec<crate::manifest::Runtime>,
     /// THE INGRESS PATH THIS GATEWAY DECLARES, when it is not the dialect's standard one.
     ///
     /// Most gateways serve the OpenAI API at `/v1/chat/completions`. Some mount their compatible
@@ -70,6 +74,8 @@ pub struct RunConfig {
     /// probed, unchanged from before this field existed.
     pub matrix: Vec<String>,
     pub matrix_note: String,
+    /// The reasoning behind the inbound-only rows of `matrix`. See `Manifest::inbound_note`.
+    pub inbound_note: String,
     pub untestable_cells: Vec<String>,
     pub untestable_note: String,
     /// HOW TO PUT THE GATEWAY BACK AT REST. The memory group needs a process that has not served
@@ -80,6 +86,10 @@ pub struct RunConfig {
     /// a run against an already-up target). The memory group then publishes idle as ABSENT rather
     /// than as a reading it knows was taken under load - see `Memory::measure`.
     pub relaunch: Option<crate::launch::LaunchSpec>,
+    /// Companion specs restarted alongside `relaunch` (stopped AFTER the gateway in reverse order,
+    /// started BEFORE the gateway in declaration order) so every cold-start memory window measures
+    /// a clean stack.
+    pub relaunch_companions: Vec<crate::launch::CompanionSpec>,
     /// The manifest's post-boot `commands`, REPLAYED ON EVERY RESTART. A gateway with no config
     /// file is configured through its own admin API after it boots, and for docker a stop is
     /// `docker rm -f`: the container's writable layer - the database those commands wrote - is
@@ -101,16 +111,18 @@ pub struct RunConfig {
     pub relaunch_launcher: std::sync::Mutex<crate::launch::RealLauncher>,
 }
 
-/// Every header one request carries: how this INGRESS dialect authenticates, then whatever the
-/// gateway needs to select this EGRESS column.
-///
-/// Two axes, and they are genuinely different things. The auth header belongs to the protocol the
-/// client is speaking and is identical across gateways, so it comes from `Dialect`. The routing
-/// header belongs to the gateway and is how some of them decide which upstream to call, so it comes
-/// from the manifest, keyed by column. Collapsing them into one hardcoded shape is what sent
-/// `authorization: Bearer` to dialects that do not use one.
-/// Where to send this dialect's probe: the gateway's declared path when it is a longer form of this
-/// dialect's standard one, otherwise the standard.
+impl RunConfig {
+    /// The egress columns of this run: the walked dialects an upstream can speak. An inbound-only
+    /// dialect is a row and never a column.
+    pub fn egress_dialects(&self) -> Vec<Dialect> {
+        self.dialects
+            .iter()
+            .copied()
+            .filter(|d| !d.is_inbound_only())
+            .collect()
+    }
+}
+
 /// The model name this cell must send to reach ITS egress column.
 ///
 /// Every request the grid makes goes through here rather than reading `cfg.model`, because reading
@@ -127,6 +139,8 @@ pub fn model_for(cfg: &RunConfig, egress: &str) -> String {
         .unwrap_or_else(|| cfg.model.clone())
 }
 
+/// Where to send this cell's requests: the cell's own declared path, else the gateway's declared path
+/// when it is a longer form of this dialect's standard one, else the standard.
 pub fn path_for(cfg: &RunConfig, ingress: Dialect, egress: &str) -> String {
     let standard = ingress.path(&model_for(cfg, egress));
     // Most specific first: a cell's own path, then the gateway's declared one, then the standard.
@@ -148,26 +162,30 @@ pub fn path_for(cfg: &RunConfig, ingress: Dialect, egress: &str) -> String {
 /// The exact header list one cell is driven with: the dialect's own credential headers, then the
 /// manifest's always-on headers, then the ones that select this egress column.
 ///
+/// Two axes, and they are genuinely different things. The auth header belongs to the protocol the
+/// client is speaking and is identical across gateways, so it comes from `Dialect`. The routing
+/// header belongs to the gateway and is how some of them decide which upstream to call, so it comes
+/// from the manifest, keyed by column.
+///
 /// ONE HEADER PER NAME ON THE WIRE, and the rig's own copy is the one that goes.
 ///
 /// Ledger RIG-12's remainder. This used to concatenate all three sources unfiltered, and nothing
 /// stopped a manifest declaring a name the dialect already sends - `gateways/litellm-rust` declares
-/// `Authorization: Bearer {GW_AUTH}`, which collides with the bearer header the openai,
-/// openai-responses, cohere and bedrock ingress dialects each send. Two `authorization` headers left
-/// on one request, and HTTP does not define which a server honours: first, last, or comma-joined and
-/// rejected, by implementation. Nothing errors, the gateway authenticates as SOMEBODY, and a clean
-/// number is published for a request whose credential and therefore whose tenant and route we cannot
-/// state. A wrong measurement that looks entirely right.
+/// `x-api-key: {GW_AUTH}` and `anthropic-version` for every dialect, and the anthropic one sends both
+/// itself. Two credential headers of one name left on one request, and HTTP does not define which a
+/// server honours: first, last, or comma-joined and rejected, by implementation. Nothing errors, the
+/// gateway authenticates as SOMEBODY, and a clean number is published for a request whose credential
+/// and therefore whose tenant and route we cannot state. A wrong measurement that looks entirely right.
 ///
 /// The dialect's wins because the credential is the HARNESS's to assert: `cfg.auth` is the token
 /// this run holds (one gateway mints it at launch), and the shape is what a real client of that
 /// dialect sends. A manifest able to override it could have a gateway measured under an identity the
-/// harness cannot name. Disclosed rather than silent: `Manifest::rig_owned_headers_declared` reports
-/// the collision through `otb validate`, naming the file and the header.
+/// harness cannot name. Disclosed rather than silent: `otb run` prints what
+/// `Manifest::rig_owned_headers_declared` finds, naming the header.
 ///
 /// Dropping, not refusing at load, because the one manifest that trips this is a first-party file
 /// and refusing would stop the whole benchmark rather than measure it unambiguously. The comparison
-/// is exact today - that manifest's value is byte-identical to the header it duplicates - so this
+/// is exact today - that manifest's values are byte-identical to the headers they duplicate - so this
 /// changes what goes on the wire only in the case that was undefined anyway.
 pub(crate) fn headers_for(
     cfg: &RunConfig,
@@ -195,7 +213,6 @@ pub(crate) fn headers_for(
     out
 }
 
-/// Ask the gateway whether it serves this pairing. The answer comes only from what was OBSERVED:
 /// THE MOST SIMULTANEOUS CONNECTIONS THIS HOST CAN ACTUALLY MAKE TO ONE DESTINATION.
 ///
 /// A TCP connection is identified by (src ip, src port, dst ip, dst port). Every load window drives
@@ -240,6 +257,9 @@ pub fn host_connection_ceiling() -> u32 {
     ceiling
 }
 
+/// The runaway backstop of the stream ladder; see `stream_connection_ceiling`.
+const STREAM_RUNAWAY_CAP: u32 = 65_536;
+
 /// The concurrency ceiling for a HELD-OPEN STREAM, which is a different physical bound from a request.
 ///
 /// `host_connection_ceiling` derives its answer from the ephemeral port range, and for short requests
@@ -258,7 +278,7 @@ pub fn host_connection_ceiling() -> u32 {
 /// of this derivation has never once participated in a result. The 2026-07-29 run climbing apisix to
 /// c=32,768 held-open streams is what that looks like: the guard written to stop it was inert.
 ///
-/// NOT PAPERED OVER WITH A SMALLER NUMBER, deliberately. The note above on `STREAM_RUNAWAY_CAP`
+/// NOT PAPERED OVER WITH A SMALLER NUMBER, deliberately. The note below on `STREAM_RUNAWAY_CAP`
 /// explains why - litellm-rust reached c=6,144 and aisix c=4,096 with every window passing, so a cap
 /// chosen anywhere near where measurements live would have clipped three gateways and published a
 /// smaller rung as their peak, which is worse than an honest hole. A ceiling chosen near where
@@ -290,13 +310,10 @@ pub fn host_connection_ceiling() -> u32 {
 /// three gateways and published a smaller rung as their peak - a wrong number, which is worse than an
 /// honest hole. A ceiling chosen near where measurements live becomes part of the measurement.
 ///
-/// So the ladder's real stopping condition is MEASURED: it climbs until its rungs stop holding, and
-/// `saturation_plateau` publishes the best rung that actually passed (see the bound-versus-ceiling
-/// note there). `STREAM_RUNAWAY_CAP` exists only so a bug cannot climb forever - it sits far above
+/// So the ladder's real stopping condition is MEASURED: `search::bisect_ceiling` climbs until a rung
+/// stops holding. `STREAM_RUNAWAY_CAP` exists only so a bug cannot climb forever - it sits far above
 /// anything this field has produced or plausibly could, so it never participates in a result. If a
 /// search ever reaches it, that is a runaway to investigate and not a gateway's ceiling to publish.
-const STREAM_RUNAWAY_CAP: u32 = 65_536;
-
 pub fn stream_connection_ceiling() -> u32 {
     // Read the process's own limit rather than assuming a distro default: run-on-ec2.sh raises it,
     // and a derived ceiling means raising it is the only thing anyone has to change.
@@ -336,6 +353,7 @@ fn stream_ceiling_from(soft_fds: u32, port_ceiling: u32) -> u32 {
 /// restarting the gateway cannot give this host a free port.
 const NO_CONNECTION_PREFIX: &str = "no connection to the gateway";
 
+/// Ask the gateway whether it serves this pairing. The answer comes only from what was OBSERVED:
 /// a real status with a healthy rig is the gateway's own answer, no HTTP answer at all is not.
 pub fn probe_cell(cfg: &RunConfig, id: &CellId, mock_healthy: bool) -> Served {
     let (attempts, pause_s) = crate::probe::transient_budget();
@@ -402,8 +420,8 @@ pub fn probe_cell_within(
 /// ask, and they arrive through different doors:
 ///
 ///   - a transient STATUS (503 and friends), which is the gateway saying "not right now"
-///   - a transient TRANSPORT failure (no answer at all, or a refused connection), which is the
-///     gateway not saying anything right now
+///   - a transient TRANSPORT failure (no answer at all, a refused connection, or one closed before
+///     a byte of a response), which is the gateway not saying anything right now
 ///
 /// Both are moments. The harness manufactures both: cells run back to back with no settle and the
 /// metric before each probe is a heavy load, so the next cell asks its question of a gateway still
@@ -436,6 +454,16 @@ fn probe_cell_once(cfg: &RunConfig, id: &CellId, mock_healthy: bool) -> (Served,
         Outcome::Response(r) if (200..300).contains(&r.status) => {
             match ing.nonstream_response_problem(r.body()) {
                 None => (Served::Yes, None),
+                // The body came from the mock, so a mock that cannot answer for itself leaves the
+                // fault unassigned, as it does for a non-2xx below.
+                Some(why) if !mock_healthy => (
+                    Served::Untestable(format!(
+                        "status {} with an unusable body ({why}), but the rig could not confirm \
+                         itself, so this says nothing about the gateway",
+                        r.status
+                    )),
+                    None,
+                ),
                 Some(why) => (
                     Served::No(
                         Verdict::Failed,
@@ -521,6 +549,15 @@ fn probe_cell_once(cfg: &RunConfig, id: &CellId, mock_healthy: bool) -> (Served,
             Served::Untestable("the gateway accepted the connection and never answered".into()),
             Some("the gateway did not answer in time".to_string()),
         ),
+        // Closed or reset before a byte of a response: no answer, like the timeout above. Not worded
+        // with `NO_CONNECTION_PREFIX`, because a gateway that took the connection is running and
+        // that text restarts it.
+        Outcome::Malformed { seen, message } if seen.is_empty() => (
+            Served::Untestable(format!(
+                "the gateway accepted the connection and closed it without answering: {message}"
+            )),
+            Some("the gateway closed the connection without answering".to_string()),
+        ),
         // A response we cannot parse is a real answer the gateway keeps giving; asking again spends
         // the budget to be handed the same bytes.
         Outcome::Malformed { message, .. } => (
@@ -566,13 +603,13 @@ struct SweepProbe<'a> {
     stop: Option<SweepInterruption>,
 }
 
-/// A throughput sweep the RIG stopped: the rung whose window could not run, and why.
+/// A search the RIG stopped, throughput or streams: the rung whose window could not run, and why.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SweepInterruption {
     pub conc: u32,
-    /// `RigLimited` when the rig itself refused (a thread, or its own connections);
-    /// `NotMeasured` when the loadgen child gave back no readable stats line, which does not say
-    /// whether the rig or the harness was at fault.
+    /// `RigLimited` when the rig itself refused (a thread, or its own connections); `HarnessError`
+    /// when the engine or a manifest of ours was at fault, or our own loadgen child gave back no
+    /// readable stats line.
     pub reason: Absent,
     pub cause: String,
 }
@@ -592,20 +629,27 @@ fn sweep_sample(
         cause,
     };
     let Some(stats) = stats else {
+        // The same finding Memory and Cost publish for the same fault.
         return Err(stop(
-            Absent::NotMeasured,
+            Absent::HarnessError,
             "the load generator child returned no readable stats line (it could not be run, or its \
              output could not be parsed)"
                 .to_string(),
         ));
     };
-    // The OS refusing a thread means the window never ran at the requested concurrency: a RIG
-    // limit, not a gateway result, so the search must stop rather than read a turnover.
+    // The generator could not pose the window at the requested concurrency: a RIG limit, not a
+    // gateway result, so the search must stop rather than read a turnover. Which of the three faults
+    // it was is only on the child's stderr (`GenStats::spawn_failed`).
     if stats.spawn_failed {
-        eprintln!("loadgen: could not reach c={concurrency}; the rig refused a thread");
+        eprintln!(
+            "loadgen: could not run c={concurrency}; its runtime, its request or a connection task \
+             failed (see its stderr)"
+        );
         return Err(stop(
             Absent::RigLimited,
-            "the rig refused a load-generator thread, so the window never ran at this concurrency"
+            "the load generator could not run this window at this concurrency: its runtime could \
+             not be built, its request could not be built, or a connection task was lost (see its \
+             stderr)"
                 .to_string(),
         ));
     }
@@ -635,12 +679,13 @@ fn sweep_sample(
     }
     // A WINDOW THE RIG RAN AND THE GATEWAY ANSWERED NOTHING IN IS A FAILED RUNG, not an interruption.
     //
-    // The generator only counts exchanges that finish inside the window, so a gateway whose requests
-    // all take longer than the window (plano near c=512: p99 5.9 s at c=256 against a 6 s window)
-    // reports ok=0 fail=0. Nothing on the rig went wrong - the child ran, nothing refused - so this
-    // is the turnover the climb is looking for. It ends the climb normally, the frontier keeps every
-    // rung below it, and this rung becomes the boundary evidence. No percentile: nothing completed,
-    // and a 0 us tail would be the best on the board.
+    // The rate only counts a SUCCESS that finishes inside the window (a failure counts whenever it
+    // was sent in it, a late success only in `GenStats::late_ok`), so a gateway whose requests all
+    // succeed but take longer than the window (plano near c=512: p99 5.9 s at c=256 against a 6 s
+    // window) reports ok=0 fail=0. Nothing on the rig went wrong - the child ran, nothing refused - so
+    // this is the turnover the climb is looking for. It ends the climb normally, the frontier keeps
+    // every rung below it, and this rung becomes the boundary evidence. No percentile: nothing
+    // completed inside the window, and a 0 us tail would be the best on the board.
     if stats.ok == 0 && stats.fail == 0 {
         eprintln!(
             "loadgen: the window at c={concurrency} completed no request in {:.3}s; recorded as a \
@@ -774,6 +819,37 @@ mod sweep_interruption_tests {
         );
     }
 
+    // Our own child giving nothing back is our fault, here exactly as in Memory and Cost.
+    #[test]
+    fn a_window_whose_child_gave_no_stats_line_is_a_harness_error_with_its_cause() {
+        let why = sweep_sample(64, None, Duration::from_secs(6)).expect_err("no window ran");
+        assert_eq!((why.conc, &why.reason), (64, &Absent::HarnessError));
+        assert!(
+            why.cause.contains("no readable stats line"),
+            "{}",
+            why.cause
+        );
+    }
+
+    // Box qualification reads one window; a fault of ours there must not read as an unexplained gap.
+    #[test]
+    fn a_point_measurement_the_rig_could_not_run_names_the_rigs_cause() {
+        let stop = SweepInterruption {
+            conc: 32,
+            reason: Absent::RigLimited,
+            cause: "this host refused 3 of its own connections".to_string(),
+        };
+        let Measurement::Absent { reason, detail } = no_window_at(32, Some(stop)) else {
+            panic!("no window ran, so there is no value");
+        };
+        assert_eq!(reason, Absent::RigLimited);
+        let d = detail.expect("it says why");
+        assert!(
+            d.contains("c=32") && d.contains("this host refused 3"),
+            "{d}"
+        );
+    }
+
     // C2(a): plano near c=512 finishes nothing inside the window. The climb must end there as a
     // turnover, and every published rate must be the one August published from the rungs below.
     #[test]
@@ -895,7 +971,10 @@ mod sweep_interruption_tests {
             .detail()
             .unwrap_or_default();
         assert!(d.contains("sweep interrupted by the rig at c=64"), "{d}");
-        assert!(d.contains("thread"), "the cause is named: {d}");
+        assert!(
+            d.contains("runtime could not be built"),
+            "the cause is named: {d}"
+        );
         for r in frontier.iter().filter(|r| r.rps.is_measured()) {
             assert!(
                 r.lower_bound,
@@ -922,6 +1001,32 @@ mod sweep_interruption_tests {
         assert_eq!(e.reason, Absent::RigLimited);
     }
 
+    // This host running out of ports or descriptors is a rig limit even when the rest of the window
+    // succeeded: never a passed rung, and never the gateway's turnover.
+    #[test]
+    fn a_window_this_host_refused_connections_in_is_a_named_rig_limit() {
+        let mut p = StubSweep {
+            window: |c: u32| {
+                Some(GenStats {
+                    rig_refused: if c >= 64 { 3 } else { 0 },
+                    ..clean(c)
+                })
+            },
+            stop: None,
+        };
+        let climb = climb_rungs_report(&mut p, 1, 65_536);
+        assert_eq!(climb.interrupted_at, Some(64));
+        assert!(climb.points.iter().all(|pt| pt.concurrency < 64));
+        let stop = p.stop.take().expect("the probe records why it stopped");
+        assert_eq!(stop.conc, 64);
+        assert_eq!(stop.reason, Absent::RigLimited);
+        assert!(
+            stop.cause.contains("refused 3 of its own connections"),
+            "{}",
+            stop.cause
+        );
+    }
+
     #[test]
     fn an_uninterrupted_boundary_that_ran_out_of_range_stays_out_of_the_absences_map() {
         let mut p = StubSweep {
@@ -941,11 +1046,6 @@ mod sweep_interruption_tests {
     }
 }
 
-/// Drive one pinned load window against the gateway and read the generator's stats line back.
-///
-/// Shared by the throughput search and the memory window so both put load on the box the same way:
-/// same binary, same pinning, its own process. A memory number taken under a differently-generated
-/// load is not comparable with a throughput number taken under this one.
 /// Stop the gateway and start it again, returning only once it is ready to serve.
 ///
 /// This exists for ONE reason: an idle memory reading has to come from a process that has not served
@@ -961,18 +1061,70 @@ pub fn restart_to_rest(
     launcher: &std::sync::Mutex<crate::launch::RealLauncher>,
     commands: &[String],
 ) -> Result<(), String> {
+    restart_to_rest_with_companions(spec, &[], launcher, commands)
+}
+
+/// Cold-restart the gateway AND any companion containers it depends on.
+/// Ordering invariant: stop gateway FIRST, stop companions in reverse order, start companions in
+/// declaration order (waiting on healthchecks), start gateway, then replay `commands`.
+pub fn restart_to_rest_with_companions(
+    spec: &crate::launch::LaunchSpec,
+    companions: &[crate::launch::CompanionSpec],
+    launcher: &std::sync::Mutex<crate::launch::RealLauncher>,
+    commands: &[String],
+) -> Result<(), String> {
+    let mut runner = crate::launch::RealCompanionRunner;
+    restart_stack(spec, companions, &mut runner, launcher, commands).map_err(|why| {
+        eprintln!("restart: {why}");
+        published_restart_error(&why)
+    })
+}
+
+/// A failed restart as the artifact carries it: the stage and the start of the evidence. The whole text
+/// can hold sixty lines of the gateway's log, and every cell left in the grid repeats this one.
+fn published_restart_error(why: &str) -> String {
+    let kept = crate::cell::Evidence::snippet_within(why, 600);
+    if kept.len() == why.trim().len() {
+        return kept;
+    }
+    format!("{kept} [cut here; the run log has the rest]")
+}
+
+/// The restart itself, over the companion runner, so its ordering can be tested without Docker.
+fn restart_stack<R: crate::launch::CompanionRunner>(
+    spec: &crate::launch::LaunchSpec,
+    companions: &[crate::launch::CompanionSpec],
+    runner: &mut R,
+    launcher: &std::sync::Mutex<crate::launch::RealLauncher>,
+    commands: &[String],
+) -> Result<(), String> {
     let mut launcher = launcher
         .lock()
         .map_err(|_| "the launcher lock was poisoned".to_string())?;
     crate::supervise::stop_and_wait(&spec.runtime, spec.port, Duration::from_secs(30))
         .map_err(|e| format!("stopping it failed: {e:?}"))?;
-    // The stop above already confirmed the previous native child (if any) is dead, so reaping it
-    // here through the SAME launcher that spawned it is a wait, never a hang - and it is the only
-    // safe way this process can collect a pid the next `pkill` is about to kill.
+    // Collect the previous native child (if any) through the SAME launcher that spawned it: only its
+    // parent can. One the stop above did not see is still running, and is killed before the wait.
     launcher.reap_previous_native_child();
-    crate::launch::launch_default(&mut *launcher, spec)
-        .map(|_| ())
-        .map_err(|e| format!("it did not come back up: {e:?}"))?;
+    if !companions.is_empty() {
+        let stop_errs = crate::launch::stop_companions_with(runner, companions);
+        if !stop_errs.is_empty() {
+            let detail = stop_errs
+                .into_iter()
+                .map(|(n, e)| format!("{n}: {e}"))
+                .collect::<Vec<_>>()
+                .join("; ");
+            return Err(format!("stopping companions failed: {detail}"));
+        }
+        crate::launch::start_companions_with(runner, companions, std::thread::sleep)
+            .map_err(|e| format!("companions did not come back up: {e}"))?;
+    }
+    if let Err(e) = crate::launch::launch_default(&mut *launcher, spec) {
+        if !companions.is_empty() {
+            let _ = crate::launch::stop_companions_with(runner, companions);
+        }
+        return Err(format!("it did not come back up: {e:?}"));
+    }
     // REPLAY THE POST-BOOT COMMANDS, exactly as the initial launch ran them. For docker the stop
     // above was `docker rm -f`: any configuration those commands wrote into the container (an
     // admin-API-configured gateway's database - its channels, its quota) died with the writable
@@ -981,12 +1133,23 @@ pub fn restart_to_rest(
     // worse than a down one, because every later metric would measure the missing configuration
     // and publish it as the gateway's own failure.
     for line in commands {
-        crate::launch::run_line(line, Duration::from_secs(120))
-            .map_err(|why| format!("its post-boot configuration failed: {line}: {why}"))?;
+        if let Err(why) = crate::launch::run_line(line, Duration::from_secs(120)) {
+            let _ =
+                crate::supervise::stop_and_wait(&spec.runtime, spec.port, Duration::from_secs(15));
+            if !companions.is_empty() {
+                let _ = crate::launch::stop_companions_with(runner, companions);
+            }
+            return Err(format!("its post-boot configuration failed: {line}: {why}"));
+        }
     }
     Ok(())
 }
 
+/// Drive one pinned load window against the gateway and read the generator's stats line back.
+///
+/// Shared by the throughput search and the memory window so both put load on the box the same way:
+/// same binary, same pinning, its own process. A memory number taken under a differently-generated
+/// load is not comparable with a throughput number taken under this one.
 pub fn load_window(
     cfg: &RunConfig,
     path: &str,
@@ -1000,19 +1163,22 @@ pub fn load_window(
 /// The same window, plus WHAT THE GATEWAY SPENT SERVING IT.
 ///
 /// The counters are read from the gateway's process tree immediately before and after the window, so
-/// the difference covers this window and nothing else. That ordering is the whole design: an absolute
-/// `utime` carries the process's startup, its config parse and every earlier window, and charging
-/// those to this window's requests would make CELL ORDER look like a gateway property - the first
-/// cell measured would always look the most expensive.
+/// the difference covers this window and its drain and nothing else. That ordering is the whole
+/// design: an absolute `utime` carries the process's startup, its config parse and every earlier
+/// window, and charging those to this window's requests would make CELL ORDER look like a gateway
+/// property - the first cell measured would always look the most expensive.
 ///
-/// The cost is `Absent`, never zero, whenever it cannot be taken: the pid may not resolve (the
-/// gateway is not up, or the runtime hides it), `/proc` may not exist (a non-Linux host), or a
-/// counter may go backwards (pid reuse - see `procsample::cost`). A gateway that we failed to
-/// measure must never read as a gateway that used no CPU.
+/// The cost is `Absent`, never zero, whenever it cannot be taken, and carries why: the pid may not
+/// resolve (the gateway is not up, or our own lookup failed), `/proc` may not exist (a non-Linux
+/// host), or a counter may go backwards (a process or thread counted at the start was gone by the
+/// end - see `procsample::cost`). A gateway that we failed to measure must never read as a gateway
+/// that used no CPU.
 ///
 /// SAMPLING IS NOT FREE AND IS DELIBERATELY OUTSIDE THE WINDOW. Both reads walk `/proc` once, which
 /// is the same scan the RSS sampler already performs on a timer; doing them before and after rather
 /// than during means the observation cost cannot land inside the interval being measured.
+///
+/// The last value is the seconds between the two reads: the span the cost and the utilisation cover.
 pub fn load_window_costed(
     cfg: &RunConfig,
     path: &str,
@@ -1023,54 +1189,59 @@ pub fn load_window_costed(
     Option<GenStats>,
     crate::procsample::WindowCost,
     crate::measurement::Measurement<f64>,
+    f64,
 ) {
     // The pinned-core utilisation is read from the SAME declaration taskset was given. An empty
     // spec (the `smoke` path, which drives a gateway this process never pinned) yields no cores and
     // therefore an absent utilisation - measuring some other process's cores and labelling the
     // result this gateway's would be worse than reporting nothing.
     let cores = crate::procsample::parse_cores(&cfg.gw_cores);
-    let cpu_before = if cores.is_empty() {
-        None
-    } else {
-        crate::procsample::cpu_busy_total(&crate::rss::RealProc, &cores)
-    };
-    let pid = crate::rss::root_pid(&cfg.runtime).copied();
-    let before = match pid {
-        Some(p) => crate::procsample::sample_live(p),
-        None => crate::measurement::Measurement::absent_because(
-            crate::measurement::Absent::NotMeasured,
-            "the gateway's root pid did not resolve, so its cost cannot be attributed to this window",
+    let pids = crate::rss::root_pids(&cfg.runtime, &cfg.companion_runtimes);
+    let before = match pids.value() {
+        Some(ps) => crate::procsample::sample_live_many(ps),
+        None => absent_following(
+            &pids,
+            "the gateway's root pid did not resolve before the window",
         ),
     };
     // THE CLOCK SPANS EXACTLY WHAT THE CPU DIFFERENCE SPANS: from the `before` read to the `after`
-    // read. It used to start ahead of the core parse, the /proc/stat scan and the first process-tree
-    // walk, and stop after `cost()` and a second /proc/stat scan - wall time with no gateway CPU
-    // counted against it, which biased utilisation low by an amount that grew with the size of the
-    // gateway's process tree and so differed by gateway.
+    // read. Anything wider is wall time with no gateway CPU counted against it, which biases
+    // utilisation low by an amount that grows with the size of the gateway's process tree.
     let started = std::time::Instant::now();
     let stats = load_window_at(cfg, cfg.gateway_addr, path, body, headers, concurrency);
-    // Re-resolve rather than reuse `pid`: a gateway is free to restart between the two reads, and a
-    // second sample taken from a DIFFERENT process would be subtracted from the first as though it
-    // were the same one. Re-resolving means a restart shows up as a backwards counter, which
-    // `procsample::cost` already refuses as a harness error rather than publishing a negative.
-    let after = match crate::rss::root_pid(&cfg.runtime).copied() {
-        Some(p) => crate::procsample::sample_live(p),
-        None => crate::measurement::Measurement::absent_because(
-            crate::measurement::Absent::NotMeasured,
+    // Re-resolve rather than reuse `pids`: a gateway or companion is free to restart between the
+    // two reads, and a second sample taken from a DIFFERENT process would be subtracted from the
+    // first as though it were the same one. Re-resolving means a restart shows up as a backwards
+    // counter, which `procsample::cost` already refuses as a harness error rather than publishing
+    // a negative.
+    let pids = crate::rss::root_pids(&cfg.runtime, &cfg.companion_runtimes);
+    let after = match pids.value() {
+        Some(ps) => crate::procsample::sample_live_many(ps),
+        None => absent_following(
+            &pids,
             "the gateway's root pid did not resolve after the window",
         ),
     };
-    let elapsed_s = started.elapsed().as_secs_f64();
-    // Requests come from the window's OWN completed count, never from its published rate: the rate is
-    // already a derived figure, and deriving cost from a derivation makes one number's error the
-    // other's too.
-    let requests = stats.as_ref().map(|s| s.ok).unwrap_or(0);
-    let cost = crate::procsample::cost(&before, &after, requests, cfg.sweep_duration_s as f64);
-    let cpu_after = if cores.is_empty() {
-        None
-    } else {
-        crate::procsample::cpu_busy_total(&crate::rss::RealProc, &cores)
-    };
+    let span_s = started.elapsed().as_secs_f64();
+    let (cost, util) = charge_window(stats.as_ref(), &before, &after, span_s, cores.len());
+    (stats, cost, util, span_s)
+}
+
+/// What the counters read either side of a window say it cost: per request, and as a share of the
+/// `cores` the gateway was pinned to over the `span_s` between the two reads.
+pub(crate) fn charge_window(
+    stats: Option<&GenStats>,
+    before: &Measurement<crate::procsample::Counters>,
+    after: &Measurement<crate::procsample::Counters>,
+    span_s: f64,
+    cores: usize,
+) -> (crate::procsample::WindowCost, Measurement<f64>) {
+    // Requests come from the window's OWN counts, never from its published rate: the rate is already
+    // a derived figure, and deriving cost from a derivation makes one number's error the other's too.
+    // EVERY REQUEST ANSWERED, the drain's included: the child is not done until each one is, so the
+    // second counter read has their CPU in it. Dividing by `ok` alone charged that CPU to the others.
+    let requests = stats.map_or(0, GenStats::answered);
+    let cost = crate::procsample::cost(before, after, requests, span_s);
     // UTILISATION IS DERIVED FROM THE GATEWAY OWN CPU, NOT FROM /proc/stat. It was the other way
     // round for exactly one field run, and tensorzero proved it wrong.
     //
@@ -1085,30 +1256,37 @@ pub fn load_window_costed(
     // cross-check and only the bursty one failed. The error is therefore not uniform and cannot be
     // corrected for - it is worst exactly where "is this gateway CPU-bound?" is most interesting.
     //
-    // Wall time is MEASURED (above, around the two samples) rather than taken from
-    // `sweep_duration_s`, which is the CONFIGURED length and not what elapsed.
-    let util = match (cores.is_empty(), cost.cpu_us.copied()) {
+    // Wall time is MEASURED (around the two samples) rather than taken from `sweep_duration_s`, which
+    // is the CONFIGURED length and not what elapsed.
+    let util = match (cores == 0, cost.cpu_us.copied()) {
         (true, _) => crate::measurement::Measurement::absent_because(
             crate::measurement::Absent::NotMeasured,
             "this run declares no gateway core pinning, so there is no core set whose utilisation could be attributed to the gateway",
         ),
-        (false, None) => crate::measurement::Measurement::absent_because(
-            crate::measurement::Absent::NotMeasured,
+        (false, None) => absent_following(
+            &cost.cpu_us,
             "the gateway CPU for this window is absent, so its share of the pinned cores cannot be derived",
         ),
-        (false, Some(cpu_us)) if elapsed_s > 0.0 => crate::measurement::Measurement::Measured(
-            (cpu_us / 1_000_000.0) / (elapsed_s * cores.len() as f64),
+        (false, Some(cpu_us)) if span_s > 0.0 => crate::measurement::Measurement::Measured(
+            (cpu_us / 1_000_000.0) / (span_s * cores as f64),
         ),
         (false, Some(_)) => crate::measurement::Measurement::absent_because(
             crate::measurement::Absent::NotMeasured,
             "the window reported no elapsed time, so utilisation cannot be divided out",
         ),
     };
-    // The tick-sampled reading is computed but NOT published as utilisation. Kept so the two can be
-    // compared deliberately: where a gateway is continuously busy they agree, and a large gap is
-    // itself the signal that the workload is bursty.
-    let _tick_sampled = crate::procsample::utilisation(cpu_before, cpu_after);
-    (stats, cost, util)
+    (cost, util)
+}
+
+/// An absence caused by another one: `what` could not be had, for the source's own reason and detail.
+fn absent_following<T, U>(source: &Measurement<T>, what: &str) -> Measurement<U> {
+    Measurement::absent_because(
+        source.reason().cloned().unwrap_or(Absent::NotMeasured),
+        format!(
+            "{what}: {}",
+            source.detail().unwrap_or("no reason was recorded")
+        ),
+    )
 }
 
 /// The same load window, driven at an EXPLICIT address rather than the gateway's.
@@ -1223,8 +1401,8 @@ pub fn load_window_at(
         // `parse_ugen_line` classifies a stats line missing a required field, or carrying a
         // non-numeric one, as `HarnessError` with a detail naming the field and quoting the line -
         // and `.into_value()` erased both one call later. `None` then travels up through
-        // `load_window`, `SweepProbe::probe` and the search until the cell publishes
-        // `NotMeasured("no load window completed at c=X")`, the same message an idle or killed window
+        // `load_window`, `SweepProbe::probe` and the search until the cell publishes a harness error
+        // that says only "no readable stats line", the same message a child that never ran
         // gets. The one piece of evidence that would tell an operator "this is the engine
         // disagreeing with its own loadgen child, not the gateway and not the rig" was generated and
         // then thrown away.
@@ -1252,14 +1430,18 @@ fn gen_stats_from_child(u: crate::loadgen::UgenStats) -> GenStats {
     // A WINDOW THAT COMPLETED NOTHING HAS NO PERCENTILE. The child computes p50/p99 over its
     // successes only and prints 0 for an empty set, so passing that through published a collapsed
     // rung (every request failed) as `p99_us: 0` - an absence dressed as the best tail on the board.
+    // Answers that all came after the close (`late_ok`) leave it without one too: it has no rate.
     let percentile = |v: i64| (u.ok > 0).then_some(v.max(0) as u64);
     GenStats {
         ok: u.ok.max(0) as u64,
+        late_ok: u.late_ok.max(0) as u64,
         fail: u.fail.max(0) as u64,
-        // `u.rps` is f64 now (fractional below 1/s), so the comparison and the division are
-        // both float. A sub-1/s window previously could not even reach here: it failed the i64
-        // parse and the whole window was classified as a HarnessError.
-        elapsed_s: if u.rps > 0.0 {
+        // The child truncates at or above 1/s, so its true rate lies in [rps, rps + 1). Dividing by
+        // the bare integer can land one ulp below it, and `GenStats::rps` then truncates away a whole
+        // request per second; the middle of that interval gives the child's figure back exactly.
+        elapsed_s: if u.rps >= 1.0 {
+            u.ok as f64 / (u.rps + 0.5)
+        } else if u.rps > 0.0 {
             u.ok as f64 / u.rps
         } else {
             0.0
@@ -1339,8 +1521,9 @@ pub struct CellPerf {
     /// the evidence for every reading taken from them.
     pub points: Vec<crate::search::ProbedPoint>,
     /// Set when the RIG stopped the climb (a thread or connection it could not make, or a loadgen
-    /// child with no readable stats line). `points` then holds every rung below that one, and the
-    /// frontier read from them is a lower bound that names this cause and rung.
+    /// child with no readable stats line). `points` then holds every window that completed first,
+    /// which can include some of the stopped rung's own, and the frontier read from them is a lower
+    /// bound that names this cause and rung.
     pub interrupted: Option<SweepInterruption>,
 }
 
@@ -1373,10 +1556,16 @@ pub fn measure_at(cfg: &RunConfig, id: &CellId, concurrency: u32) -> Measurement
             Absent::NotMeasured,
             format!("the window at c={concurrency} did not complete cleanly, so its rate is not a throughput reading"),
         ),
-        None => Measurement::absent_because(
-            Absent::NotMeasured,
-            format!("no load window completed at c={concurrency}"),
-        ),
+        None => no_window_at(concurrency, p.stop),
+    }
+}
+
+/// The absence for a point measurement whose window did not run: what stopped it, when that is known.
+fn no_window_at(concurrency: u32, stop: Option<SweepInterruption>) -> Measurement<f64> {
+    let what = format!("no load window completed at c={concurrency}");
+    match stop {
+        Some(stop) => Measurement::absent_because(stop.reason, format!("{what}: {}", stop.cause)),
+        None => Measurement::absent_because(Absent::NotMeasured, what),
     }
 }
 
@@ -1426,8 +1615,8 @@ pub fn sweep_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> CellPerf {
     });
     if let Some(i) = &interrupted {
         eprintln!(
-            "sweep: {id} interrupted by the rig at c={}: {}; keeping the {} window(s) below it as a \
-             lower-bound frontier",
+            "sweep: {id} interrupted by the rig at c={}: {}; keeping the {} window(s) that completed \
+             before it as a lower-bound frontier",
             i.conc,
             i.cause,
             climb.points.len()
@@ -1453,11 +1642,11 @@ pub const SUSTAINED_P99_CEILING_US: u64 = 20_000;
 /// "cannot serve this concurrency at all" into the same verdict. The README's own number is the bar.
 pub const SUSTAINED_MAX_FAIL_RATIO: f64 = 0.001;
 
-/// How many times the sustained ceiling may step down when it fails confirmation.
-///
-/// Each step halves the concurrency, so this bounds the walk at a few doublings below the
-/// bisection's answer - far enough to find a rung that genuinely holds, short enough that a cell
-/// cannot spend its whole budget here.
+/// How many times the stream ceiling may step down when it fails confirmation: far enough to find a
+/// rung that genuinely holds, short enough that a cell cannot spend its whole budget here.
+/// `bench-audit.py` carries a copy.
+const MAX_CEILING_STEPDOWNS: usize = 4;
+
 /// Rungs at or below this drive too few sockets for draining to matter, and pausing after them is
 /// pure schedule cost across a field sweep.
 const STREAM_SETTLE_FREE_BELOW: u32 = 512;
@@ -1498,14 +1687,25 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// The TIME_WAIT count that reads as drained for a cell that started at `tw`.
+fn drained_tw_target(tw: u64) -> u64 {
+    tw * STREAM_SETTLE_TW_TOLERANCE + 64
+}
+
+/// How long to pause after a window of `concurrency` streams when the drain cannot be observed: zero
+/// at or below the free threshold, proportional above it, never past the backstop.
+fn blind_settle_ms(concurrency: u32) -> u64 {
+    if concurrency <= STREAM_SETTLE_FREE_BELOW {
+        return 0;
+    }
+    (u64::from(concurrency) * STREAM_SETTLE_MS_PER_1K / 1000).min(STREAM_SETTLE_MAX_MS)
+}
+
 /// Record what "quiet" means for the cell about to be measured. Called once, before its ladder.
 pub fn arm_stream_settle_baseline() {
-    let tw = HostState::sample()
-        .tw
-        .map(|t| t * STREAM_SETTLE_TW_TOLERANCE + 64);
+    let tw = HostState::sample().tw.map(drained_tw_target);
     STREAM_SETTLE_TW_BASELINE.with(|b| *b.borrow_mut() = tw);
 }
-const MAX_CEILING_STEPDOWNS: usize = 4;
 
 /// WHY the sustained-stream search ended without a ceiling.
 ///
@@ -1521,7 +1721,7 @@ enum StreamStop {
     FloorReached { last: u32 },
     /// A stepped-down rung failed the gate on its very first window.
     SteppedRungFailed { at: u32 },
-    /// The window could not be taken at all at this concurrency.
+    /// A stepped-down rung's window could not be taken.
     WindowUnavailable { at: u32 },
     /// The step-down budget was genuinely spent without finding a rung that holds.
     BudgetExhausted,
@@ -1547,6 +1747,9 @@ enum StreamStop {
     /// FAILED. Ours: the harness could not put the process back, so nothing about the gateway was
     /// learned here. A failed reconfirmation alone does not establish which component caused it.
     RestartFailed { at: u32, proven: u32 },
+    /// The restart worked, but the window that would have judged the fresh process could not be taken.
+    /// Ours, like `RestartFailed`: nothing about the gateway was learned.
+    RestartUnjudged { at: u32, proven: u32 },
 }
 
 impl StreamStop {
@@ -1578,7 +1781,8 @@ impl StreamStop {
         match self {
             StreamStop::RigRanShort { .. }
             | StreamStop::WindowUnavailable { .. }
-            | StreamStop::RestartFailed { .. } => Absent::HarnessError,
+            | StreamStop::RestartFailed { .. }
+            | StreamStop::RestartUnjudged { .. } => Absent::HarnessError,
             // A gateway that does not recover from overload is the GATEWAY's result, so it must not
             // be filed under our own faults - that would be the attribution error in reverse.
             //
@@ -1611,8 +1815,8 @@ impl StreamStop {
                  stepped-down rung at c={at} failed the stream gate on its first window"
             ),
             StreamStop::WindowUnavailable { at } => format!(
-                "the bisection proved c={proved}, but re-measurement could not take a window at all \
-                 at c={at} - a rig failure, so nothing is published about the gateway here"
+                "the bisection proved c={proved}, but a re-measurement window at c={at} could not be \
+                 taken - a rig failure, so nothing is published about the gateway here"
             ),
             StreamStop::ReconfirmationUnresolved { at, proven } => format!(
                 "the bisection proved c={proved}, but re-measurement failed at c={at} - a concurrency \
@@ -1638,6 +1842,12 @@ impl StreamStop {
                  apart from the gateway failed - a harness fault, so nothing is published about the \
                  gateway here"
             ),
+            StreamStop::RestartUnjudged { at, proven } => format!(
+                "the bisection proved c={proved}, but re-measurement failed at c={at} although this \
+                 cell had already carried c={proven}, and the window after the restart that would \
+                 have told the rig apart from the gateway could not be taken - a rig failure, so \
+                 nothing is published about the gateway here"
+            ),
             StreamStop::BudgetExhausted => format!(
                 "the bisection proved c={proved}, but that concurrency did not hold the stream gate \
                  on re-measurement and stepping down found none that did within {budget} attempts"
@@ -1646,29 +1856,138 @@ impl StreamStop {
     }
 }
 
-/// One rung as the sustained-throughput GATE saw it, carrying the p99 and fail count behind its
-/// pass/fail verdict.
+/// What the attribution restart showed about a rung this cell had already carried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AfterRestart {
+    /// No declared relaunch: the harness does not own this process, so nothing was restarted.
+    NotRestarted,
+    /// The restart itself failed.
+    Failed,
+    /// It came back, but the rig could not take the window that would have judged it.
+    NoWindow,
+    /// It came back and the rung held.
+    Held,
+    /// It came back and the rung still failed.
+    StillFails,
+}
+
+/// Restart the gateway and drive `at` once more on the fresh process, to find out whether the old one
+/// had stopped serving. The second value is why no gateway is left, when the restart itself failed.
+fn restart_and_retake(
+    cfg: &RunConfig,
+    p: &mut StreamGateProbe,
+    at: u32,
+) -> (AfterRestart, Option<String>) {
+    // No declared relaunch means the harness does not own this process and must not bounce it.
+    let Some(spec) = cfg.relaunch.as_ref() else {
+        return (AfterRestart::NotRestarted, None);
+    };
+    eprintln!(
+        "streams: c={at} still fails after settling although this cell had carried it - restarting \
+         the gateway to find out whether it stopped serving or the rig is still dirty"
+    );
+    // A FAILED RESTART IS OURS, and it is named as one rather than folded into the undrained-host story.
+    if let Err(e) = restart_to_rest_with_companions(
+        spec,
+        &cfg.relaunch_companions,
+        &cfg.relaunch_launcher,
+        &cfg.relaunch_commands,
+    ) {
+        eprintln!("streams: the gateway could not be restarted: {e}");
+        return (
+            AfterRestart::Failed,
+            Some(format!(
+                "the gateway could not be restarted during the stream search: {e}"
+            )),
+        );
+    }
+    let after = match p.probe(at) {
+        Some(s) if s.passed => AfterRestart::Held,
+        Some(_) => AfterRestart::StillFails,
+        None => AfterRestart::NoWindow,
+    };
+    (after, None)
+}
+
+/// How the search ends once the attribution restart has run.
 ///
-/// Distinct from `search::ProbedPoint` because the two answer different questions about the same
-/// window: the point says what the SEARCH made of it, this says what the GATE made of it. They now
-/// describe the same windows - which is the whole change - but a reader comparing
-/// `sweep_max_proxy` to `sweep_sustained_20ms` is comparing two readings of one sweep, and
-/// collapsing them into one type would hide that there were ever two verdicts to reconcile.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SustainedPoint {
-    pub concurrency: u32,
-    pub passed: bool,
-    pub rps: f64,
-    pub p99_us: Option<u64>,
-    /// Failed requests in the window behind this rung, or `None` when no window carried a reading.
-    ///
-    /// `Option`, not `i64`, and that is the whole point: this was a bare `i64` whose only value for
-    /// "no window reported" was 0, and `metric.rs` mapped it to `Measurement::Measured(0)`
-    /// unconditionally - so a rung nothing was ever read from published `fail: 0` in
-    /// `sweep_sustained_20ms`, a fabricated zero that reads as "it served this rate losing nothing".
-    /// The board's central rule is that an absent measurement publishes null with a reason and is
-    /// never substituted by a number; the type had no way to obey it.
-    pub fail: Option<i64>,
+/// Held after a restart: the old process was wedged and the host was the same throughout, so it is
+/// the GATEWAY that did not recover. Still failing (or never restarted): an inconsistency that proves
+/// neither side. A restart that failed, or a window that could not run, is ours.
+fn stop_after_restart(after: AfterRestart, at: u32, proven: u32) -> StreamStop {
+    match after {
+        AfterRestart::Held => StreamStop::GatewayDidNotRecover {
+            at,
+            proven,
+            restart_cleared: true,
+        },
+        AfterRestart::StillFails | AfterRestart::NotRestarted => {
+            StreamStop::ReconfirmationUnresolved { at, proven }
+        }
+        AfterRestart::NoWindow => StreamStop::RestartUnjudged { at, proven },
+        AfterRestart::Failed => StreamStop::RestartFailed { at, proven },
+    }
+}
+
+/// The absence published when no rung could be confirmed: how the search ended, and which fault lost a
+/// window, when one was lost. That fault is the reason too where the ending is ours; a window lost while
+/// confirming the floor is only added evidence, because the search had already ended.
+fn unconfirmed_ceiling(
+    stop: StreamStop,
+    lost: Option<&SweepInterruption>,
+    proved: u32,
+) -> Measurement<u32> {
+    let ending = stop.describe(proved, MAX_CEILING_STEPDOWNS);
+    let Some(lost) = lost else {
+        return Measurement::absent_because(stop.absent_kind(), ending);
+    };
+    let reason = match stop.absent_kind() {
+        Absent::HarnessError => lost.reason.clone(),
+        ended => ended,
+    };
+    Measurement::absent_because(
+        reason,
+        format!(
+            "{ending}; the window lost at c={}: {}",
+            lost.conc, lost.cause
+        ),
+    )
+}
+
+/// Whether residue on the host could explain a failure at `at`: a rung at or under one this cell
+/// already carried, and only where that much load leaves residue worth draining. Without the second
+/// half this would excuse every real gateway failure as ours.
+fn residue_could_explain(proven_clean: u32, at: u32) -> bool {
+    proven_clean > STREAM_SETTLE_FREE_BELOW && at <= proven_clean
+}
+
+/// The rung to try after `ceiling` failed its confirmation.
+///
+/// Inside the bracket when there is one: `proven_clean` is the top of the cell's own uncontaminated
+/// ascending prefix, so everything at or below it is already known and halving past it throws away
+/// what the search paid for. Halving is the fallback for a failure AT the proven rung, where nothing
+/// is left to bisect.
+fn next_rung(proven_clean: u32, lo: u32, ceiling: u32) -> u32 {
+    let known_good = proven_clean.max(lo);
+    if known_good < ceiling {
+        known_good + (ceiling - known_good) / 2
+    } else {
+        ceiling / 2
+    }
+}
+
+/// The absence a stream search publishes when the RIG stopped it: the stop's own reason and cause,
+/// then whatever bound the search had reached.
+fn interrupted_ceiling(bound: Option<&str>, stop: &SweepInterruption) -> Measurement<u32> {
+    let mut detail = format!(
+        "the rig could not run the stream window at c={}: {}",
+        stop.conc, stop.cause
+    );
+    if let Some(bound) = bound {
+        detail.push_str("; ");
+        detail.push_str(bound);
+    }
+    Measurement::absent_because(stop.reason.clone(), detail)
 }
 
 /// Whether one window satisfies the sustained-throughput gate: p99 under the latency ceiling AND
@@ -1720,8 +2039,8 @@ pub fn mock_stream_chunks() -> u32 {
     std::env::var("MOCK_STREAM_CHUNKS")
         .ok()
         .and_then(|v| v.trim().parse::<u32>().ok())
-        // Same reason `stream_pacing_interval_ms` rejects 0: the mock floors this at 1 (`chunks.max(1)`),
-        // so a 0 here would describe a stream neither side produces.
+        // A stream of no deltas is nothing to judge a delivery by, so 0 reads as unset here. The mock
+        // does accept it, and then sends none.
         .filter(|v| *v > 0)
         .unwrap_or(64)
 }
@@ -1742,22 +2061,34 @@ pub fn mock_stream_chunks() -> u32 {
 /// is structural rather than a fault - the partitioning is exactly right for comparing gateways.
 ///
 /// Measured on the 2026-07-29 box at c=1024: the direct leg took 2.53-3.37s per window where this
-/// arithmetic says 1.26s, delivering every frame with zero stalls - 38-50% of what the mock can emit.
-/// The gateway leg reached 83%. NEITHER exceeded the real ceiling; the gateway only exceeded the weak
+/// arithmetic says 1.24s, delivering every frame with zero stalls - 37-49% of what the mock can emit.
+/// The gateway leg reached 82%. NEITHER exceeded the real ceiling; the gateway only exceeded the weak
 /// measurement of it, by 1.67x, and a chosen 1.5x factor discarded it for that. Seven gateway/metric
 /// pairs on that board published nothing for the same reason.
 ///
-/// The mock cannot emit frames faster than it sleeps, and both terms are declared: `mock_stream_chunks`
-/// frames per stream, `stream_pacing_interval_ms` between them. It sleeps before every delta except the
-/// first, so a stream lasts `(chunks - 1) * interval` and carries `chunks` frames. Nothing is chosen.
-pub fn mock_frame_ceiling_fps(concurrency: u32) -> f64 {
-    let chunks = f64::from(mock_stream_chunks());
-    let interval_s = stream_pacing_interval_ms() as f64 / 1000.0;
-    let per_stream_s = (chunks - 1.0).max(1.0) * interval_s;
-    if per_stream_s <= 0.0 || concurrency == 0 {
+/// The mock cannot emit frames faster than it sleeps: it sends the prelude at once and sleeps before
+/// every delta except the first. A lane stops reading at its CONTENT budget (`stream_window`), so what
+/// it counts is the prelude plus that many deltas, over one interval fewer than the deltas. Both depend
+/// on the dialect, because the prelude does.
+pub fn mock_frame_ceiling_fps(dialect: Dialect, concurrency: u32) -> f64 {
+    let prelude = dialect.stream_prelude_frames();
+    let deltas = stream_content_budget(dialect).min(u64::from(mock_stream_chunks()));
+    frame_ceiling_fps(prelude, deltas, stream_pacing_interval_ms(), concurrency)
+}
+
+/// The arithmetic of `mock_frame_ceiling_fps` over explicit numbers.
+fn frame_ceiling_fps(prelude: u64, deltas: u64, interval_ms: u64, concurrency: u32) -> f64 {
+    let per_stream_s = (deltas.saturating_sub(1).max(1) * interval_ms) as f64 / 1000.0;
+    if per_stream_s <= 0.0 {
         return 0.0;
     }
-    f64::from(concurrency) * chunks / per_stream_s
+    f64::from(concurrency) * (prelude + deltas) as f64 / per_stream_s
+}
+
+/// The most content frames a lane's budget can hold: the budget minus what this dialect spends
+/// before its first token. See `Dialect::stream_prelude_frames`.
+fn stream_content_budget(dialect: Dialect) -> u64 {
+    (crate::metric::STREAM_FRAME_BUDGET as u64).saturating_sub(dialect.stream_prelude_frames())
 }
 
 /// The mock's own delta interval, READ FROM THE VARIABLE THE MOCK READS.
@@ -1783,18 +2114,20 @@ pub fn mock_frame_ceiling_fps(concurrency: u32) -> f64 {
 /// So both sides now read the same variable and the default matches the mock's own. Nothing in the
 /// field sets it today, which is exactly why the divergence would not have been noticed.
 pub fn stream_pacing_interval_ms() -> u64 {
-    std::env::var("MOCK_STREAM_INTERVAL_MS")
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
+    pacing_interval_from(std::env::var("MOCK_STREAM_INTERVAL_MS").ok().as_deref())
+}
+
+fn pacing_interval_from(raw: Option<&str>) -> u64 {
+    raw.and_then(|v| v.trim().parse().ok())
         // A PACE OF ZERO IS NOT A PACE. A parsed 0 drove `stall_bound_us()` to 0, which makes EVERY
         // inter-frame gap - including a gap of nothing - count as a stall, so both stream metrics fail
-        // on every rung of every cell and the board reads it as the gateway going quiet. The mock
-        // refuses 0 too (`chunks.max(1)` and a sleep it never takes), so the two sides would not even
-        // agree about what zero meant. Rejected in favour of the default, which is what an unset
+        // on every rung of every cell and the board reads it as the gateway going quiet. The mock does
+        // accept 0, and then sends without pausing. Read as the default here, which is what an unset
         // variable already gets.
         .filter(|v| *v > 0)
         .unwrap_or(20)
 }
+
 /// The stall bound as a multiple of the mock's pacing interval: a gap past this is a stream that
 /// WENT QUIET, not one that wobbled off the mock's clock.
 ///
@@ -2016,30 +2349,26 @@ pub fn streams_gate_verdict(w: &StreamWindow) -> Option<String> {
 
 /// The stall bound in microseconds: `STREAM_STALL_MULTIPLIER` times the mock's own delta pacing.
 fn stall_bound_us() -> u64 {
-    stream_pacing_interval_ms() * STREAM_STALL_MULTIPLIER * 1_000
+    stall_bound_us_at(stream_pacing_interval_ms())
 }
 
-/// How many gaps in one lane's frame arrivals exceeded the stall bound.
+fn stall_bound_us_at(interval_ms: u64) -> u64 {
+    interval_ms * STREAM_STALL_MULTIPLIER * 1_000
+}
+
+/// How many gaps in one lane's frame arrivals exceeded `bound_us`.
 ///
 /// GAPS, not the first frame's offset: time to first token is a latency the `Streaming` group already
 /// publishes as a difference, and charging it here would make every stream stall on a gateway that is
 /// merely slow to start rather than one that goes quiet mid-stream, which is what the README's rule
 /// is about.
-fn stalls_in(offsets: &[u64]) -> u64 {
+fn stalls_in(offsets: &[u64], bound_us: u64) -> u64 {
     offsets
         .windows(2)
-        .filter(|w| w[1].saturating_sub(w[0]) > stall_bound_us())
+        .filter(|w| w[1].saturating_sub(w[0]) > bound_us)
         .count() as u64
 }
 
-/// Whether one lane's outcome is a stream that never existed, as opposed to one that ran short.
-///
-/// ZERO FRAMES IS AN ERROR, NOT A SHORTFALL, and that is the case worth stating: the README's own
-/// rule is that "a gateway that answers 200 but buffers the stream (never frames)" is recorded as not
-/// having streamed. Such a peer answers a perfectly valid 200 and simply never sends an event, so
-/// every other signal here reads clean; folding it into the delivery ratio instead would let a
-/// gateway that streams NOTHING be averaged away against lanes that did, and at high concurrency a
-/// handful of buffering lanes would vanish entirely.
 /// WHAT THE HOST LOOKED LIKE WHEN A WINDOW RAN.
 ///
 /// A rung that fails at a concurrency the same cell already carried cleanly is either the gateway
@@ -2151,10 +2480,18 @@ impl StreamErrorKinds {
     }
 }
 
+/// Whether one lane's outcome is a stream that never existed, as opposed to one that ran short.
+///
+/// ZERO FRAMES IS AN ERROR, NOT A SHORTFALL, and that is the case worth stating: the README's own
+/// rule is that "a gateway that answers 200 but buffers the stream (never frames)" is recorded as not
+/// having streamed. Such a peer answers a perfectly valid 200 and simply never sends an event, so
+/// every other signal here reads clean; folding it into the delivery ratio instead would let a
+/// gateway that streams NOTHING be averaged away against lanes that did, and at high concurrency a
+/// handful of buffering lanes would vanish entirely.
 fn stream_errored(o: &crate::http::SseOutcome) -> bool {
     // THE RIG RUNNING OUT IS NOT AN ERRORED STREAM. A lane that could not get a source port never
     // asked the gateway anything, and counting it here published our own exhaustion as the gateway's
-    // stream ceiling. `stream_window` discards the whole window instead - see `rig_exhausted_in`.
+    // stream ceiling. `stream_window` discards the whole window instead.
     if matches!(o.end, crate::http::SseEnd::RigExhausted(_)) {
         return false;
     }
@@ -2184,24 +2521,6 @@ fn stream_errored(o: &crate::http::SseOutcome) -> bool {
     )
 }
 
-/// Drive `concurrency` concurrent streams against `addr` and read each one to the frame budget.
-///
-/// `None` means the window never ran at the requested concurrency - the OS refused a lane - which is
-/// a RIG limit exactly as `SweepProbe`'s `spawn_failed` is: nothing about the gateway was learned, so
-/// the search must stop rather than read the shortfall as a turnover.
-///
-/// IN-PROCESS THREADS, unlike `load_window`'s pinned child. Two reasons, and the second is the one
-/// that matters: a stream lane spends its life asleep between the mock's 20 ms deltas rather than
-/// saturating a core, so it does not contend for the orchestrator's CPU the way the request generator
-/// would; and the mock-ceiling reference below is taken with THIS SAME function against the mock, so
-/// whatever the instrument's own overhead is, it is charged identically to both legs of the
-/// comparison. What this does NOT get is the generator's core pinning, and at concurrencies high
-/// enough to saturate the box that is a real limitation on the absolute frames/sec - which is exactly
-/// why the mock-bound guardrail is applied to these numbers rather than them being published bare.
-///
-/// `dialect` is the wire the request speaks, and it is not optional here: without it the delivery
-/// ratio counts protocol scaffolding as delivered tokens (ledger RIG-11), which is the one place the
-/// distinction changes a published verdict.
 /// LET THE HOST DRAIN BETWEEN STREAM WINDOWS, SCALED TO WHAT THE LAST ONE DROVE.
 ///
 /// A window at c=6,176 leaves that many sockets working through FIN_WAIT/TIME_WAIT and that many
@@ -2212,10 +2531,7 @@ fn stream_errored(o: &crate::http::SseOutcome) -> bool {
 /// converge on 6 cells across 4 independent gateways, and every one carried the same impossible
 /// signature: a rung failing at a concurrency THAT SAME CELL had already carried cleanly minutes
 /// earlier (busbar failed c=3,088 after passing c=4,096 and c=6,144 with zero errors; agentgateway
-/// failed c=1,357 after c=2,048; one-api failed c=170 after c=256). The engine already knew this
-/// effect existed - `stream_rig_ceiling` sleeps for exactly this reason, in a comment that names
-/// draining sockets - but it settled only AFTER the ladder, protecting the reference measurement and
-/// not the ladder's own re-measurements, which are the numbers that actually get published.
+/// failed c=1,357 after c=2,048; one-api failed c=170 after c=256).
 ///
 /// WAIT FOR THE HOST TO SAY IT HAS DRAINED, RATHER THAN GUESSING HOW LONG THAT TAKES.
 ///
@@ -2237,7 +2553,8 @@ fn stream_errored(o: &crate::http::SseOutcome) -> bool {
 /// closed socket can physically need. Past it the host is not draining, it is broken, and that is a
 /// finding to report rather than a wait to extend.
 fn settle_after_streams(concurrency: u32) {
-    if concurrency <= STREAM_SETTLE_FREE_BELOW {
+    let blind_ms = blind_settle_ms(concurrency);
+    if blind_ms == 0 {
         return;
     }
     let baseline = STREAM_SETTLE_TW_BASELINE.with(|b| *b.borrow());
@@ -2245,10 +2562,7 @@ fn settle_after_streams(concurrency: u32) {
         // No baseline means no /proc to read (a non-Linux host, or the first call). Fall back to the
         // proportional sleep: an unobservable host still needs SOME pause, and the old behaviour is
         // the honest default when the condition cannot be evaluated.
-        let ms = u64::from(concurrency) * STREAM_SETTLE_MS_PER_1K / 1000;
-        std::thread::sleep(std::time::Duration::from_millis(
-            ms.min(STREAM_SETTLE_MAX_MS),
-        ));
+        std::thread::sleep(std::time::Duration::from_millis(blind_ms));
         return;
     };
     let started = std::time::Instant::now();
@@ -2263,10 +2577,7 @@ fn settle_after_streams(concurrency: u32) {
             // The counter stopped being readable mid-sweep. Waiting on a signal that no longer
             // exists would burn the whole backstop on every window, so this falls back to the clock.
             None => {
-                std::thread::sleep(std::time::Duration::from_millis(
-                    (u64::from(concurrency) * STREAM_SETTLE_MS_PER_1K / 1000)
-                        .min(STREAM_SETTLE_MAX_MS),
-                ));
+                std::thread::sleep(std::time::Duration::from_millis(blind_ms));
                 return;
             }
             Some(_) => {}
@@ -2284,6 +2595,20 @@ fn settle_after_streams(concurrency: u32) {
     }
 }
 
+/// Drive `concurrency` concurrent streams against `addr` and read each one to the frame budget.
+///
+/// `Err` is a window that measured nothing, with why: `RigLimited` when this host could not reach the
+/// concurrency, `HarnessError` when the engine or a manifest of ours was at fault. Nothing about the
+/// gateway was learned either way, so a search must stop rather than read a turnover.
+///
+/// IN-PROCESS TASKS, unlike `load_window`'s pinned child: a stream lane spends its life asleep between
+/// the mock's deltas rather than saturating a core, so it does not contend for the orchestrator's CPU
+/// the way the request generator would. What this does NOT get is the generator's core pinning, and at
+/// concurrencies high enough to saturate the box that is a real limitation on the absolute frames/sec.
+///
+/// `dialect` is the wire the request speaks, and it is not optional here: without it the delivery
+/// ratio counts protocol scaffolding as delivered tokens (ledger RIG-11), which is the one place the
+/// distinction changes a published verdict.
 pub fn stream_window(
     addr: SocketAddr,
     path: &str,
@@ -2291,11 +2616,14 @@ pub fn stream_window(
     headers: &[(String, String)],
     dialect: Dialect,
     concurrency: u32,
-) -> Option<StreamWindow> {
+) -> Result<StreamWindow, SweepInterruption> {
+    let unmeasured = |reason: Absent, cause: String| SweepInterruption {
+        conc: concurrency,
+        reason,
+        cause,
+    };
     let budget = crate::metric::STREAM_FRAME_BUDGET;
-    // The most content frames a lane's budget can hold: the budget minus what this dialect spends
-    // before its first token. See `Dialect::stream_prelude_frames`.
-    let content_budget = (budget as u64).saturating_sub(dialect.stream_prelude_frames());
+    let content_budget = stream_content_budget(dialect);
     // AND THE READ IS BUDGETED IN THOSE CONTENT FRAMES, not in events - which is what makes the
     // denominator above safe to compare against.
     //
@@ -2336,14 +2664,14 @@ pub fn stream_window(
         Ok(rt) => rt,
         Err(e) => {
             eprintln!("stream window: could not build a runtime for c={concurrency}: {e}");
-            return None;
+            return Err(unmeasured(
+                Absent::RigLimited,
+                format!("this host could not start the stream runtime: {e}"),
+            ));
         }
     };
-    let request_path = path.to_string();
-    let request_body = body.to_string();
-    let path = path.to_string();
-    let body = body.to_string();
-    let headers = headers.to_vec();
+    // One copy, shared by every lane.
+    let request = std::sync::Arc::new((path.to_string(), body.to_string(), headers.to_vec()));
 
     // DIAGNOSTICS ONLY: the first bytes of up to eight failing responses, shared by every lane.
     let failure_capture = std::sync::Arc::new(crate::gen::FailureCapture::default());
@@ -2357,17 +2685,20 @@ pub fn stream_window(
     let (outcomes, panicked, elapsed_s): (Vec<crate::http::SseOutcome>, usize, f64) =
         rt.block_on(async move {
             let mut lanes = Vec::with_capacity(concurrency as usize);
+            // The clock starts BEFORE the first lane is spawned, because a lane runs as soon as it
+            // is: a clock started after the loop would count the frames the early lanes had already
+            // read and leave out the time they took, which overstates fps.
+            let started = std::time::Instant::now();
             for _ in 0..concurrency {
-                let path = path.clone();
-                let body = body.clone();
-                let headers = headers.clone();
+                let request = std::sync::Arc::clone(&request);
                 let capture = std::sync::Arc::clone(&lane_capture);
                 lanes.push(tokio::spawn(async move {
+                    let (path, body, headers) = &*request;
                     crate::http::post_json_sse_async_captured(
                         addr,
-                        &path,
+                        path,
                         body.as_bytes(),
-                        &headers,
+                        headers,
                         crate::metric::STREAM_TIMEOUT,
                         lane_budget,
                         Some(dialect),
@@ -2376,22 +2707,14 @@ pub fn stream_window(
                     .await
                 }));
             }
-            // The clock starts once every lane exists, exactly as `gen.rs::run` does: the ramp of
-            // creating them must not land in the denominator, or fps() is depressed hardest at exactly
-            // the high rungs the search is climbing toward.
-            let started = std::time::Instant::now();
             let mut out = Vec::with_capacity(lanes.len());
             let mut panicked = 0usize;
             for l in lanes {
                 // A PANICKED LANE IS A HARNESS FAULT, not a gateway failure, and it is also not a
                 // stream: it is counted in neither column, because attributing our own defect to the
                 // gateway's error rate is the exact inversion this engine refuses everywhere else.
-                //
-                // COUNTED, THOUGH. Dropping it silently is what made a four-hour run undiagnosable: a
-                // lane that panicked left no number, no message, and no trace anywhere in the artifact
-                // or the log, so the only visible symptom was a metric that took 0.0s and published an
-                // absence. "Not the gateway's fault" is a reason to keep it out of the gateway's error
-                // rate, never a reason to lose it.
+                // Counted apart, so it is named rather than lost. Only a debug build gets here: the
+                // release profile aborts the whole process on a panic.
                 match l.await {
                     Ok(o) => out.push(o),
                     Err(_) => panicked += 1,
@@ -2424,7 +2747,10 @@ pub fn stream_window(
             "stream window: refused to send at c={concurrency} - {why}. The gateway was never asked, \
              so this window measured nothing about it; fix the manifest that declared it"
         );
-        return None;
+        return Err(unmeasured(
+            Absent::HarnessError,
+            format!("the request was refused before it was sent: {why}"),
+        ));
     }
     // A WINDOW THAT RAN OUT OF RIG NEVER RAN AT THE CONCURRENCY IT CLAIMS, exactly as a loadgen
     // window with `rig_refused` did not. Unmeasured, not a failing rung: the alternative is
@@ -2438,8 +2764,15 @@ pub fn stream_window(
             "stream window: could not reach c={concurrency}; this host refused {rig_exhausted} of its \
              own connections (ephemeral ports or descriptors exhausted) - the window never ran at that concurrency"
         );
-        return None;
+        return Err(unmeasured(
+            Absent::RigLimited,
+            format!(
+                "this host refused {rig_exhausted} of its own connections (ephemeral ports or \
+                 descriptors exhausted)"
+            ),
+        ));
     }
+    let stall_bound = stall_bound_us();
     for o in outcomes {
         if let Some(status) = o.status {
             *w.http_status_counts.entry(status).or_default() += 1;
@@ -2453,16 +2786,16 @@ pub fn stream_window(
         }
         w.frames += o.frame_offsets_us.len() as u64;
         w.content_frames += o.content_frames;
-        w.stalls += stalls_in(&o.frame_offsets_us);
+        w.stalls += stalls_in(&o.frame_offsets_us, stall_bound);
     }
     // DIAGNOSTICS ONLY, after every count above is final: nothing below reads what is logged here.
     if w.errored > 0 {
         let addr = addr.to_string();
-        log_request_once("stream-window", &addr, &request_path, &request_body);
+        log_request_once("stream-window", &addr, path, body);
         eprintln!(
             "[stream-window-evidence] {}",
             serde_json::json!({
-                "address": addr, "path": request_path, "concurrency": concurrency,
+                "address": addr, "path": path, "concurrency": concurrency,
                 "streams": w.streams, "errored": w.errored,
                 "http_status_counts": w.http_status_counts,
                 "failure_samples": failure_capture.samples(),
@@ -2485,8 +2818,8 @@ pub fn stream_window(
     // refusals that returned without saying anything, and it is the one that fired: busbar's cpu_fps
     // took 0.0s on every streamable cell across a four-hour run and left not one line to explain it.
     if let Some(why) = window_refusal(panicked, w.streams, concurrency) {
-        eprintln!("{why}");
-        return None;
+        eprintln!("stream window: {why}");
+        return Err(unmeasured(Absent::HarnessError, why));
     }
     // AND A WINDOW WHOSE OWN COUNTS CANNOT HAPPEN IS DISCARDED, for the same reason a panicked lane is:
     // it is a fault of ours, and publishing it would attribute our defect to the gateway. Loud and
@@ -2495,13 +2828,13 @@ pub fn stream_window(
     // itself, so it cannot misfire on a gateway that is merely fast or merely unusual.
     if let Some(why) = w.engine_fault() {
         eprintln!("stream window: c={concurrency} is an ENGINE FAULT, not a measurement - {why}");
-        return None;
+        return Err(unmeasured(Absent::HarnessError, why));
     }
-    Some(w)
+    Ok(w)
 }
 
 /// May a stream ceiling be PUBLISHED from these windows? Pure, so the rule can be tested without a
-/// socket - the same reason `window_refusal` and `cpu_fps_result_from_search` are separate.
+/// socket - the same reason `window_refusal` is separate.
 ///
 /// TWO CONDITIONS, and the stream path used to carry only the second. A window that could not run is
 /// skipped without incrementing `total`, so two absent repeats left the count at 1 of 1 and `1 * 2 > 1`
@@ -2510,25 +2843,23 @@ pub fn stream_window(
 /// lane - are reachable exactly at the top rung, so the shrinking denominator was likeliest precisely
 /// where the published number matters most.
 ///
-/// `confirm_ceiling` refuses the same input on the throughput side, and its comment says why: one
-/// lucky window is how a sustained figure lands ABOVE the peak measured from the same sweep, which is
-/// the inversion class C6 catches downstream. Every other rate on this board is a median of
-/// `WINDOWS_PER_RUNG` windows; so is this one, or it is not published.
+/// One lucky window is also how a sustained figure lands ABOVE the peak measured from the same sweep.
+/// Every other rate on this board is a median of `WINDOWS_PER_RUNG` windows; so is this one, or it is
+/// not published.
 fn stream_ceiling_confirmed(total: usize, held: usize) -> bool {
     total >= crate::search::WINDOWS_PER_RUNG && held * 2 > total
 }
 
 /// Why a stream window must be DISCARDED rather than published, or `None` when it may stand.
 ///
-/// Pure, and separate from the window that feeds it, for the reason `apply_peak_verdict` and
-/// `cpu_fps_result_from_search` are separate from theirs: the rule is plain arithmetic, while the
-/// only part that needs a socket is opening one. Deciding it inline left it unreachable from any
-/// test - and the rule it encodes had already cost a four-hour run its cpu_fps on every streamable
-/// cell, silently, which is precisely the defect class this codebase treats as its worst.
+/// Pure, and separate from the window that feeds it: the rule is plain arithmetic, while the only
+/// part that needs a socket is opening one. Deciding it inline left it unreachable from any test - and
+/// the rule it encodes had already cost a four-hour run its cpu_fps on every streamable cell,
+/// silently, which is precisely the defect class this codebase treats as its worst.
 fn window_refusal(panicked: usize, streams: u64, concurrency: u32) -> Option<String> {
     if panicked > 0 {
         return Some(format!(
-            "stream window: {panicked} of {concurrency} lanes PANICKED - a harness fault, not the \
+            "{panicked} of {concurrency} lanes PANICKED - a harness fault, not the \
              gateway's. The window is discarded rather than published from the survivors, because \
              their delivery ratio would count neither the failures nor what they were expected to \
              deliver"
@@ -2536,8 +2867,7 @@ fn window_refusal(panicked: usize, streams: u64, concurrency: u32) -> Option<Str
     }
     if streams == 0 {
         return Some(format!(
-            "stream window: c={concurrency} produced no streams at all - unmeasured, not a failing \
-             window"
+            "c={concurrency} produced no streams at all - unmeasured, not a failing window"
         ));
     }
     None
@@ -2545,10 +2875,9 @@ fn window_refusal(panicked: usize, streams: u64, concurrency: u32) -> Option<Str
 
 /// One rung a stream search actually probed, carrying the counts behind its verdict.
 ///
-/// Its own type rather than `search::ProbedPoint` for the reason `SustainedPoint` is: the generic
-/// point carries a pass/fail and a value because that is all a generic gate search can observe, and
-/// widening it with delivery counts that two of its four callers never fill would make its shape a
-/// lie about what a search knows.
+/// Its own type rather than `search::ProbedPoint`: the generic point carries a pass/fail and a value
+/// because that is all a generic gate search can observe, and widening it with delivery counts no
+/// other caller fills would make its shape a lie about what a search knows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StreamPoint {
     pub concurrency: u32,
@@ -2653,21 +2982,40 @@ struct StreamGateProbe {
     headers: Vec<(String, String)>,
     dialect: Dialect,
     points: Vec<StreamPoint>,
+    /// Why the last window that could not be run was lost. A later window that runs does not clear it:
+    /// a confirmation takes its remaining windows before it reports the one it lost.
+    stop: Option<SweepInterruption>,
 }
+
+/// The pause before each repeat of a failed floor window, so one short outage cannot fail all three and
+/// publish a zero. `settle_after_streams` is free at the floor, so it is no pause there. Short in unit
+/// tests.
+const FLOOR_REPEAT_PAUSE_MS: u64 = if cfg!(test) { 50 } else { 1_000 };
 
 impl Probe for StreamGateProbe {
     fn probe(&mut self, concurrency: u32) -> Option<Sample> {
-        let w = stream_window(
+        match stream_window(
             self.addr,
             &self.path,
             &self.body,
             &self.headers,
             self.dialect,
             concurrency,
-        )?;
-        let passed = streams_gate_passes(&w);
-        self.points.push(point_of(&w, passed));
-        Some(Sample::new(w.fps(), passed))
+        ) {
+            Ok(w) => {
+                let passed = streams_gate_passes(&w);
+                self.points.push(point_of(&w, passed));
+                Some(Sample::new(w.fps(), passed))
+            }
+            Err(why) => {
+                self.stop = Some(why);
+                None
+            }
+        }
+    }
+
+    fn before_floor_repeat(&mut self) {
+        std::thread::sleep(Duration::from_millis(FLOOR_REPEAT_PAUSE_MS));
     }
 }
 
@@ -2677,6 +3025,9 @@ pub struct CellStreams {
     pub concurrency: Measurement<u32>,
     pub fps: Measurement<f64>,
     pub points: Vec<StreamPoint>,
+    /// Set when the search's own restart failed: it stopped the gateway and could not start it again,
+    /// so nothing after this search has a gateway to measure.
+    pub gateway_down: Option<String>,
 }
 
 /// Where a stream search drives, resolved ONCE: a cell whose path, streaming body and headers were
@@ -2711,9 +3062,9 @@ fn floor_fallback_due(proven_clean: u32, floor_refuted: bool, stop: StreamStop) 
 
 /// Find the highest concurrency at which the gateway still carries clean streams.
 ///
-/// `bisect_ceiling`, not `saturation_plateau`: this is a monotone pass/fail gate in concurrency, exactly like
-/// `sweep_sustained_cell`. Once enough concurrent streams are in flight that frames start arriving
-/// late or short, adding more does not bring them back.
+/// `bisect_ceiling`, because this is a monotone pass/fail gate in concurrency: once enough concurrent
+/// streams are in flight that frames start arriving late or short, adding more does not bring them
+/// back.
 pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> CellStreams {
     // WHAT "DRAINED" MEANS FOR THIS CELL, read before it drives anything. Every settle in this
     // ladder waits to come back to this level, so it has to be taken while the box is as quiet as it
@@ -2725,6 +3076,7 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
             concurrency: Measurement::absent(Absent::Untestable),
             fps: Measurement::absent(Absent::Untestable),
             points: Vec::new(),
+            gateway_down: None,
         };
     };
     let mut p = StreamGateProbe {
@@ -2734,6 +3086,7 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
         headers: t.headers,
         dialect: t.dialect,
         points: Vec::new(),
+        stop: None,
     };
     // The stream ceiling, not the caller's request ceiling: see `stream_connection_ceiling`.
     let hi = hi.min(stream_connection_ceiling());
@@ -2746,6 +3099,7 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
             concurrency: Measurement::Measured(0),
             fps: Measurement::Measured(0.0),
             points: p.points,
+            gateway_down: None,
         },
         // CONFIRMED, for the same reason the sustained ceiling is: `bisect_ceiling` walks up until ONE
         // window fails, so it lands exactly on the boundary - the highest concurrency that passed
@@ -2753,16 +3107,23 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
         // gate in only 1 of 3 windows. This gate is STRICTER (every expected frame must arrive, no
         // stalls), so a boundary rung here is if anything more likely to be marginal, and nothing was
         // re-measuring it at all.
-        Some(c) => match p.points.iter().find(|pt| pt.concurrency == c).map(|pt| pt.fps) {
+        // `passed`, because the floor's first window can fail and the rung still hold its majority:
+        // the rate and the vote this carries forward must come from a window that held.
+        Some(c) => match p.points.iter().find(|pt| pt.concurrency == c && pt.passed).map(|pt| pt.fps) {
             Some(v) => {
                 /* THE TOP OF THIS CELL'S OWN UNCONTAMINATED ASCENDING PREFIX - every rung from the
-                   first up to and including it passed, before anything in this cell had failed. It is
+                   floor up to and including it held, before anything above the floor had failed. It is
                    the only concurrency figure in scope that is certainly NOT an artefact of a busy
                    host, because nothing had been driven hard yet when it was taken. Used below as the
-                   line under which a failure cannot honestly be the gateway's. */
+                   line under which a failure cannot honestly be the gateway's.
+
+                   With a ceiling to confirm, the only failure that can open the trace is the floor's
+                   own first window, which its two repeats then outvoted. It is skipped: ending the
+                   prefix there would throw the whole ascent away. */
                 let proven_clean = p
                     .points
                     .iter()
+                    .skip_while(|pt| !pt.passed)
                     .take_while(|pt| pt.passed)
                     .map(|pt| pt.concurrency)
                     .max()
@@ -2773,6 +3134,7 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
                 // Defaults to the budget case, which is what the loop ends on when nothing else
                 // interrupts it; every other exit overwrites this at its own `break`.
                 let mut stop = StreamStop::BudgetExhausted;
+                let mut gateway_down: Option<String> = None;
                 // Whether `proven_clean` itself has already had a FULL confirmation and lost it.
                 // The floor fallback below exists to give that rung the vote the search never
                 // gave it; a rung that already had the vote and failed must not get a second one.
@@ -2790,7 +3152,9 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
                    nothing else - the rung is abandoned, the bracket narrows, and the search carries
                    on with the budget it has left. */
                 let mut seed_failed = false;
-                for _ in 0..MAX_CEILING_STEPDOWNS {
+                // One pass more than there are step-downs, so a rung seeded by the last one is
+                // confirmed like any other.
+                for steps_taken in 0..=MAX_CEILING_STEPDOWNS {
                     if seed_failed {
                         // The rung below is abandoned unconfirmed; fall straight to another
                         // step-down rather than voting on a window that never held.
@@ -2802,18 +3166,15 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
                     for _ in 1..crate::search::WINDOWS_PER_RUNG {
                         // The previous window at this same concurrency is still draining off the host.
                         settle_after_streams(ceiling);
-                        let Some(w) = stream_window(cfg.gateway_addr, &p.path, &p.body, &p.headers, p.dialect, ceiling) else {
-                            continue;
-                        };
-                        let passed = streams_gate_passes(&w);
-                        p.points.push(point_of(&w, passed));
+                        // A window the rig lost is no vote; `p.stop` keeps why it was lost.
+                        let Some(s) = p.probe(ceiling) else { continue };
                         total += 1;
-                        if passed {
+                        if s.passed {
                             held += 1;
-                            rates.push(w.fps());
+                            rates.push(s.value);
                         }
                     }
-                    // THE SAME TWO-PART RULE `confirm_ceiling` USES, not just its majority half.
+                    // A MINIMUM NUMBER OF WINDOWS AS WELL AS A MAJORITY OF THEM.
                     //
                     // A window that could not RUN takes the `continue` above without incrementing
                     // `total`, so two absent repeats left this at 1 of 1 - and `1 * 2 > 1` is true, so
@@ -2821,14 +3182,8 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
                     // along with its own raw fps. Both absent paths are reachable exactly here, at the
                     // top rung: `SseEnd::RigExhausted` when the host runs out of ephemeral ports or
                     // descriptors, and a panicked lane. So the shrinking denominator was likeliest
-                    // precisely where the number matters most.
-                    //
-                    // `confirm_ceiling` refuses this input on the throughput side and says why: one
-                    // lucky window is how a sustained figure lands ABOVE the peak from the same sweep.
-                    // The stream copy carried the majority test and dropped the minimum-window half,
-                    // and the comment claiming it "runs the same majority rule" was true only of the
-                    // half that survived. A rate here is a median of WINDOWS_PER_RUNG windows or it is
-                    // not published.
+                    // precisely where the number matters most. A rate here is a median of
+                    // WINDOWS_PER_RUNG windows or it is not published.
                     if stream_ceiling_confirmed(total, held) {
                         // The published rate is the median of the windows that HELD, matching how
                         // every other repeated measurement in this engine reports.
@@ -2842,7 +3197,7 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
                         // THE RIG RAN SHORT, NOT THE GATEWAY. Stepping down would walk the ceiling
                         // down on our own missing windows and charge the gateway for them, so this
                         // ends the search with no winner and the cell publishes an absence carrying
-                        // the reason - the same choice `confirm_ceiling` makes.
+                        // the reason.
                         eprintln!(
                             "streams: c={ceiling} could only be measured in {total} of {} windows - \
                              the rig ran short, so no ceiling is published rather than one taken from \
@@ -2858,6 +3213,9 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
                     if ceiling == proven_clean {
                         floor_refuted = true;
                     }
+                    }
+                    if steps_taken == MAX_CEILING_STEPDOWNS {
+                        break;
                     }
                     /* STEP DOWN INSIDE THE BRACKET, NOT BY HALVING.
                        Halving throws away everything the ascending sweep and the bisection just
@@ -2875,15 +3233,7 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
                        Halving survives only as the fallback for when there IS no bracket - the
                        confirmation failed at the known-good rung itself, so nothing below it is
                        known and there is no information to bisect. */
-                    let known_good = if proven_clean > 0 { proven_clean.max(lo) } else { lo };
-                    let next = if known_good < ceiling {
-                        let mid = known_good + (ceiling - known_good) / 2;
-                        // A bracket one rung wide bisects to its own floor; stepping to `ceiling`
-                        // would loop forever, so the floor is the honest next probe.
-                        if mid >= ceiling { known_good } else { mid }
-                    } else {
-                        ceiling / 2
-                    };
+                    let next = next_rung(proven_clean, lo, ceiling);
                     if next < lo.max(1) || next == ceiling {
                         stop = StreamStop::FloorReached { last: ceiling };
                         break;
@@ -2895,15 +3245,12 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
                     // whether the search ends with a number or with nothing.
                     settle_after_streams(next * 2);
                     // The stepped rung's own first window seeds the next iteration's `held = 1`,
-                    // so it must actually HOLD the gate to be that vote - `confirm_ceiling` has the
-                    // same rule. Seeding with a failing window let a rung reach majority with only
-                    // one real hold out of three, folding a gate-failing window's rate into the
-                    // published sustained figure.
-                    match stream_window(cfg.gateway_addr, &p.path, &p.body, &p.headers, p.dialect, ceiling) {
-                        Some(w) => {
-                            let passed = streams_gate_passes(&w);
-                            p.points.push(point_of(&w, passed));
-                            if !passed {
+                    // so it must actually HOLD the gate to be that vote. Seeding with a failing window
+                    // let a rung reach majority with only one real hold out of three, folding a
+                    // gate-failing window's rate into the published sustained figure.
+                    match p.probe(ceiling) {
+                        Some(seed) => {
+                            if !seed.passed {
                                 /* A RUNG CANNOT FAIL BELOW ONE IT HAS ALREADY PASSED, so when it does,
                                    the gateway is not what changed. `proven_clean` is the top of THIS
                                    cell's own uncontaminated ascending prefix; a failure at or under it
@@ -2922,19 +3269,20 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
                                    relabels every real gateway failure as our fault - the mirror image
                                    of the bug it fixes, and the more dangerous of the two, because it
                                    flatters the subject. */
-                                let contaminated =
-                                    proven_clean > STREAM_SETTLE_FREE_BELOW && ceiling <= proven_clean;
+                                let contaminated = residue_could_explain(proven_clean, ceiling);
                                 let recovered = if contaminated {
                                     eprintln!(
                                         "streams: c={ceiling} failed the gate although this cell already                                          carried c={proven_clean} cleanly - settling and re-taking the window"
                                     );
                                     std::thread::sleep(std::time::Duration::from_millis(STREAM_SETTLE_MAX_MS));
-                                    match stream_window(cfg.gateway_addr, &p.path, &p.body, &p.headers, p.dialect, ceiling) {
-                                        Some(w2) => {
-                                            let passed2 = streams_gate_passes(&w2);
-                                            p.points.push(point_of(&w2, passed2));
-                                            if passed2 { first_fps = w2.fps(); }
-                                            passed2
+                                    match p.probe(ceiling) {
+                                        Some(retry) => {
+                                            if retry.passed {
+                                                first_fps = retry.value;
+                                                // It holds after all: see the seed that holds below.
+                                                stop = StreamStop::BudgetExhausted;
+                                            }
+                                            retry.passed
                                         }
                                         // THE RETRY COULD NOT RUN, which is the rig, not a second
                                         // failure of the gateway. Falling through to the restart
@@ -2965,58 +3313,9 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
                                    two different processes as one measurement. What gets published
                                    instead is the finding: it did not recover. */
                                 if !recovered && contaminated {
-                                    let mut restart_failed = false;
-                                    let restart_cleared = match cfg.relaunch.as_ref() {
-                                        Some(spec) => {
-                                            eprintln!(
-                                                "streams: c={ceiling} still fails after settling although this cell \
-                                                 carried c={proven_clean} - restarting the gateway to find out whether \
-                                                 it stopped serving or the rig is still dirty"
-                                            );
-                                            match restart_to_rest(spec, &cfg.relaunch_launcher, &cfg.relaunch_commands) {
-                                                Ok(()) => stream_window(cfg.gateway_addr, &p.path, &p.body, &p.headers, p.dialect, ceiling)
-                                                    .map(|w3| {
-                                                        let passed3 = streams_gate_passes(&w3);
-                                                        p.points.push(point_of(&w3, passed3));
-                                                        passed3
-                                                    })
-                                                    .unwrap_or(false),
-                                                // A FAILED RESTART IS OURS, and it is named as one
-                                                // rather than folded into the undrained-host story.
-                                                Err(e) => {
-                                                    eprintln!("streams: the gateway could not be restarted: {e}");
-                                                    restart_failed = true;
-                                                    false
-                                                }
-                                            }
-                                        }
-                                        // No declared relaunch means the harness does not own this
-                                        // process and must not bounce it; the honest reading stays
-                                        // the rig-side one it already had.
-                                        None => false,
-                                    };
-                                    /* THE RESTART IS THE ATTRIBUTION TEST.
-
-                                       Cleared by a restart: the process that had been serving was
-                                       wedged, a fresh one is not, and the host was the same
-                                       throughout - so it is the GATEWAY that did not recover.
-
-                                       NOT cleared (or no restart was possible): a rung this cell
-                                       already carried still fails. That is an inconsistency, not
-                                       proof of either side: gateway state, upstream behaviour and
-                                       host residue all remain possible, so the cause is recorded as
-                                       unresolved rather than charged to the gateway or to us. */
-                                    stop = if restart_failed {
-                                        StreamStop::RestartFailed { at: ceiling, proven: proven_clean }
-                                    } else if restart_cleared {
-                                        StreamStop::GatewayDidNotRecover {
-                                            at: ceiling,
-                                            proven: proven_clean,
-                                            restart_cleared,
-                                        }
-                                    } else {
-                                        StreamStop::ReconfirmationUnresolved { at: ceiling, proven: proven_clean }
-                                    };
+                                    let (after, down) = restart_and_retake(cfg, &mut p, ceiling);
+                                    gateway_down = down;
+                                    stop = stop_after_restart(after, ceiling, proven_clean);
                                     break;
                                 }
                                 if !recovered {
@@ -3028,7 +3327,7 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
                                     continue;
                                 }
                             } else {
-                                first_fps = w.fps();
+                                first_fps = seed.value;
                                 // A seed that HOLDS supersedes an earlier rung's seed failure: if
                                 // the budget runs out from here, that is how the search ended.
                                 stop = StreamStop::BudgetExhausted;
@@ -3072,15 +3371,11 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
                     let mut total = 0usize;
                     let mut rates: Vec<f64> = Vec::new();
                     for _ in 0..crate::search::WINDOWS_PER_RUNG {
-                        if let Some(w) = stream_window(
-                            cfg.gateway_addr, &p.path, &p.body, &p.headers, p.dialect, proven_clean,
-                        ) {
-                            let passed = streams_gate_passes(&w);
-                            p.points.push(point_of(&w, passed));
+                        if let Some(s) = p.probe(proven_clean) {
                             total += 1;
-                            if passed {
+                            if s.passed {
                                 held += 1;
-                                rates.push(w.fps());
+                                rates.push(s.value);
                             }
                         }
                         settle_after_streams(proven_clean);
@@ -3105,6 +3400,7 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
                         concurrency: Measurement::Measured(conc),
                         fps: Measurement::Measured(fps),
                         points: p.points,
+                        gateway_down,
                     },
                     // THE REASON IS THE ONE THAT ACTUALLY HAPPENED, not one sentence for five outcomes.
                     //
@@ -3126,14 +3422,15 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
                     // delivering ZERO frames on re-measurement and litellm-rust degrading gracefully near
                     // a real ceiling of ~3,144 streams got the same words, so the site could not tell a
                     // gateway's collapse from our own instrument giving up.
-                    None => CellStreams {
-                        concurrency: Measurement::absent(Absent::NotMeasured),
-                        fps: Measurement::absent_because(
-                            stop.absent_kind(),
-                            stop.describe(c, MAX_CEILING_STEPDOWNS),
-                        ),
-                        points: p.points,
-                    },
+                    None => {
+                        let concurrency = unconfirmed_ceiling(stop, p.stop.as_ref(), c);
+                        CellStreams {
+                            fps: concurrency.clone().map(f64::from),
+                            concurrency,
+                            points: p.points,
+                            gateway_down,
+                        }
+                    }
                 }
             }
             // The search memoises every probe, so the winning rung is always in hand; if it somehow
@@ -3145,19 +3442,24 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
                     format!("the stream ceiling c={c} was proven, but its frames/sec reading was not retained"),
                 ),
                 points: p.points,
+                gateway_down: None,
             },
         },
-        None => CellStreams {
-            concurrency: Measurement::absent(r.ceiling.reason().cloned().unwrap_or(Absent::NotMeasured)),
-            // The search's own reason AND its evidence travel, exactly as `sweep_sustained_cell`
-            // carries `bisect_ceiling`'s.
-            fps: match (r.ceiling.reason().cloned(), r.ceiling.detail()) {
-                (Some(reason), Some(detail)) => Measurement::absent_because(reason, detail),
-                (Some(reason), None) => Measurement::absent(reason),
-                (None, _) => Measurement::absent(Absent::NotMeasured),
-            },
-            points: p.points,
-        },
+        // The search's own reason AND its evidence travel, on both fields. A window the RIG could not
+        // run is named as that instead: the search knows only that it was interrupted, and "not
+        // measured" would leave our fault unattributed.
+        None => {
+            let concurrency = match &p.stop {
+                Some(stop) => interrupted_ceiling(r.ceiling.detail(), stop),
+                None => r.ceiling,
+            };
+            CellStreams {
+                fps: concurrency.clone().map(f64::from),
+                concurrency,
+                points: p.points,
+                gateway_down: None,
+            }
+        }
     }
 }
 
@@ -3183,18 +3485,13 @@ pub fn sweep_streams_cell(cfg: &RunConfig, id: &CellId, lo: u32, hi: u32) -> Cel
 
 /// The MOCK's own frames/sec at one concurrency, driven straight at it.
 ///
-/// The streaming analogue of `suite::rig_ceiling`, and it takes the reference AT THE OPERATING POINT
-/// the gateway's own number was taken at, for the reason `rigbound.rs`'s header gives: the rig is not
-/// equally fast at every concurrency, so a reference from the top of the range would systematically
-/// understate how close the gateway came to it.
+/// Taken AT THE OPERATING POINT the gateway's own number was taken at: the rig is not equally fast at
+/// every concurrency, so a reference from the top of the range would systematically understate how
+/// close the gateway came to it. The median of `WINDOWS_PER_RUNG` clean windows, or an absence.
 ///
-/// A single window, not a search: a point measurement makes no turnover claim, so there is nothing
-/// for a flanking check to refuse.
-/// Takes the mock's address, model and token as arguments rather than a `RunConfig`. `rig_ceiling`
-/// has to build a mock-facing config because the request generator's search plumbing reads one, and
-/// every gateway-shaped field in it then has to be individually blanked with a comment explaining
-/// why, a shape that exists to be defused. A stream window takes where to send and what to send, so
-/// this says the same thing in three arguments with nothing to blank out.
+/// NOT ON THE LIVE PATH: `suite::stream_rig_ceiling` uses `mock_frame_ceiling_fps`, arithmetic from
+/// the mock's declared pacing, and nothing outside this file's tests calls this. Kept because it is
+/// the only measured cross-check of that arithmetic there is.
 pub fn stream_fps_at(
     mock_addr: SocketAddr,
     model: &str,
@@ -3213,8 +3510,7 @@ pub fn stream_fps_at(
     // This took ONE window, and its fps became the ceiling that judges a number the search built from
     // the median of `WINDOWS_PER_RUNG` windows - a bar chosen by a single sample, policing a figure
     // deliberately made "resistant to one unlucky window". When the single reference window came in
-    // low, the observation cleared it by more than `IMPOSSIBLE_FACTOR` and the gateway's real,
-    // repeatedly-measured number was thrown away as unvouchable.
+    // low, the gateway's real, repeatedly-measured number was thrown away as unvouchable.
     //
     // That is not hypothetical. The mock streams 64 frames at 20ms, so a lane carries ~50 frames/sec
     // and c=469 has a theoretical ceiling near 23,450. Bifrost was measured at 21,404 there - 91% of
@@ -3230,16 +3526,8 @@ pub fn stream_fps_at(
     // to be used as a ceiling. The median above defends against ONE unlucky window; it cannot defend
     // against a box that is uniformly busy, which is what this pause is for.
     //
-    // NOT ON THE LIVE PATH. `suite::stream_rig_ceiling` calls `mock_frame_ceiling_fps` - a pure arithmetic
-    // derivation from the mock's declared pacing - and nothing outside this file's tests calls this
-    // function. So the protocol described below (median of WINDOWS_PER_RUNG clean windows, settle first,
-    // IMPOSSIBLE_FACTOR guard) is NOT what any published streams_sustained_fps was checked against; the
-    // live reference is one-shot arithmetic with none of those safeguards. Kept because the arithmetic
-    // ceiling has no measured cross-check at all, and this is the only implementation of one - but a
-    // reader must not infer from the detail here that it is running.
-    // Short on purpose. It runs twice per served streaming cell, so it is minutes across a field run,
-    // and it does not need to outlast TIME_WAIT to be worth having - the queues and the run queue
-    // drain in far less than that, and those are what move this number.
+    // Short on purpose: it does not need to outlast TIME_WAIT to be worth having - the queues and the
+    // run queue drain in far less than that, and those are what move this number.
     std::thread::sleep(std::time::Duration::from_secs(2));
 
     let mut clean: Vec<f64> = Vec::with_capacity(crate::search::WINDOWS_PER_RUNG);
@@ -3258,7 +3546,7 @@ pub fn stream_fps_at(
             // which half of that fraction was wrong. Locally the same window at the same concurrency
             // is stable at 83-89% of theory with exactly 64 frames per stream, so whatever depresses
             // it is specific to the bench box and cannot be reasoned about from here.
-            Some(w) if w.errored == 0 && w.frames > 0 => {
+            Ok(w) if w.errored == 0 && w.frames > 0 => {
                 eprintln!(
                     "[ref] c={concurrency} streams={} frames={} content={}/{} stalls={} elapsed={:.3}s fps={:.0}",
                     w.streams, w.frames, w.content_frames, w.expected_content_frames, w.stalls,
@@ -3266,56 +3554,44 @@ pub fn stream_fps_at(
                 );
                 clean.push(w.fps())
             }
-            Some(w) => {
+            Ok(w) => {
                 why.get_or_insert(format!(
                     "the direct-to-mock stream window at c={concurrency} was not clean: {} of {} streams failed, {} frames",
                     w.errored, w.streams, w.frames
                 ));
             }
-            None => {
+            Err(stop) => {
                 why.get_or_insert(format!(
-                    "no direct-to-mock stream window ran at c={concurrency}"
+                    "no direct-to-mock stream window ran at c={concurrency}: {}",
+                    stop.cause
                 ));
             }
         }
     }
-    // A FULL SET, NOT MERELY A NON-EMPTY ONE.
-    //
-    // Taking the median of three windows was supposed to stop one unlucky window deciding a ceiling,
-    // and it did not: `median` returns a value whenever the vec is non-empty, so ONE clean window out
-    // of three still produced a published reference - the exact single-sample bar the change was
-    // written to remove. And the direction matters, because an UNDERSTATED reference is what suppresses
-    // a gateway's real number: the observation then clears it by more than IMPOSSIBLE_FACTOR and a
-    // measured figure is thrown away as unvouchable. Seven gateway/metric pairs on the 2026-07-29 board
-    // published nothing that way.
-    //
-    // So the bar here is the bar everywhere else - `confirm_ceiling` and `stream_ceiling_confirmed`
-    // both require WINDOWS_PER_RUNG - and falling short says so with the count, rather than quietly
-    // handing back a ceiling one window wide.
-    if clean.len() < crate::search::WINDOWS_PER_RUNG {
-        let got = clean.len();
-        let want = crate::search::WINDOWS_PER_RUNG;
-        return Measurement::absent_because(
-            Absent::NotMeasured,
-            why.unwrap_or_else(|| {
-                format!(
-                    "only {got} of {want} direct-to-mock stream windows at c={concurrency} came back \
-                     clean, so there is no reference this rig can stand behind - a ceiling taken from \
-                     fewer windows than the observation it judges is not a ceiling"
-                )
-            }),
-        );
-    }
-    // The median is what stops one slow window from deciding a ceiling on its own.
-    match crate::stats::median(&clean).value() {
-        Some(fps) => Measurement::Measured(*fps),
+    match reference_of(&clean) {
+        Some(fps) => Measurement::Measured(fps),
         None => Measurement::absent_because(
             Absent::NotMeasured,
             why.unwrap_or_else(|| {
-                format!("no clean direct-to-mock stream window ran at c={concurrency}")
+                format!(
+                    "only {} of {} direct-to-mock stream windows at c={concurrency} came back clean",
+                    clean.len(),
+                    crate::search::WINDOWS_PER_RUNG
+                )
             }),
         ),
     }
+}
+
+/// The reference a set of clean windows stands behind: their median, and only from a FULL set.
+///
+/// `median` answers for any non-empty set, so without the count one clean window out of three would
+/// still set the bar - and an understated reference is what suppresses a gateway's real number.
+fn reference_of(clean: &[f64]) -> Option<f64> {
+    if clean.len() < crate::search::WINDOWS_PER_RUNG {
+        return None;
+    }
+    crate::stats::median(clean).copied()
 }
 
 /// Is the mock answering? Every not-served verdict is conditioned on this, because a rig that went
@@ -3477,8 +3753,9 @@ pub fn run_grid_cells(
     on_cell: &mut dyn FnMut(CellResult),
 ) {
     let in_scope = |id: &CellId| cells.is_none_or(|s| s.contains(&id.to_string()));
+    let egresses = cfg.egress_dialects();
     let total_cells = match cells {
-        None => cfg.dialects.len() * cfg.dialects.len(),
+        None => cfg.dialects.len() * egresses.len(),
         Some(s) => s.len(),
     };
     let total = total_cells;
@@ -3487,7 +3764,7 @@ pub fn run_grid_cells(
     // gateway's state (it may be up but half-configured), so every remaining cell is recorded as
     // untestable naming our failure instead of being measured into a false gateway verdict.
     let mut restart_poisoned: Option<String> = None;
-    for eg in &cfg.dialects {
+    for eg in &egresses {
         for ing in &cfg.dialects {
             let id = CellId::new(ing.as_str(), eg.as_str());
             if !in_scope(&id) {
@@ -3536,13 +3813,18 @@ pub fn run_grid_cells(
             if crate::manifest::matrix_declared_capable(&cfg.matrix, ing.as_str(), eg.as_str())
                 == Some(false)
             {
-                let note = if cfg.matrix_note.is_empty() {
+                let declared_note = if ing.is_inbound_only() {
+                    &cfg.inbound_note
+                } else {
+                    &cfg.matrix_note
+                };
+                let note = if declared_note.is_empty() {
                     format!(
                         "{} is not one of this gateway's declared capable pairings",
                         id
                     )
                 } else {
-                    cfg.matrix_note.clone()
+                    declared_note.clone()
                 };
                 eprintln!("[cell {done}/{total}] {id}: not_configurable");
                 on_cell(CellResult {
@@ -3591,7 +3873,12 @@ pub fn run_grid_cells(
             if let (Served::Untestable(ref why), Some(spec)) = (&served, cfg.relaunch.as_ref()) {
                 if why.contains(NO_CONNECTION_PREFIX) {
                     eprintln!("[cell {done}/{total}] {id}: {why} - restarting the gateway before writing off the rest of the grid");
-                    match restart_to_rest(spec, &cfg.relaunch_launcher, &cfg.relaunch_commands) {
+                    match restart_to_rest_with_companions(
+                        spec,
+                        &cfg.relaunch_companions,
+                        &cfg.relaunch_launcher,
+                        &cfg.relaunch_commands,
+                    ) {
                         Ok(()) => {
                             served = probe_cell(cfg, &id, healthy);
                             eprintln!(
@@ -3655,6 +3942,21 @@ pub fn run_grid_cells(
                     max_conc: hi,
                 };
                 let (m, s, t) = metric::process_cell_with(&ctx, metrics);
+                // A group that left the gateway stopped must not leave the next cell to find out. One
+                // more restart now; if it fails too, the rest of the grid is ours to disclaim.
+                if let (Some(why), Some(spec)) = (&s.gateway_down, cfg.relaunch.as_ref()) {
+                    if let Err(e) = restart_to_rest_with_companions(
+                        spec,
+                        &cfg.relaunch_companions,
+                        &cfg.relaunch_launcher,
+                        &cfg.relaunch_commands,
+                    ) {
+                        eprintln!("[restart] {id}: {why}; restarting it again failed too: {e}");
+                        restart_poisoned = Some(format!(
+                            "{why}; a second restart failed too ({e}), so the harness can no longer vouch for the gateway's state; measuring on would publish our failure as the gateway's"
+                        ));
+                    }
+                }
                 // WHERE THE CELL'S TIME WENT, on one greppable line. A run that is slower than the
                 // last one is otherwise unanswerable from the artifact: the total says a cell took
                 // thirteen minutes and nothing says whether that was the TTFT samples, a stream
@@ -3752,13 +4054,16 @@ pub(crate) fn test_fixture(gw: SocketAddr, mock: SocketAddr) -> RunConfig {
         runtime: crate::manifest::Runtime::Native {
             proc_match: "test-fixture".into(),
         },
+        companion_runtimes: Vec::new(),
         declared_path: String::new(),
         cell_paths: Default::default(),
         matrix: Vec::new(),
         matrix_note: String::new(),
+        inbound_note: String::new(),
         untestable_cells: Vec::new(),
         untestable_note: String::new(),
         relaunch: None,
+        relaunch_companions: Vec::new(),
         relaunch_commands: Vec::new(),
         relaunch_launcher: Default::default(),
     }
@@ -3772,12 +4077,11 @@ mod tests {
     above the free-below threshold would become 27 HOURS of waiting in a field run. The tolerance
     is what keeps it reachable on a box that is never perfectly idle, so it is asserted directly. */
     #[test]
-    #[allow(clippy::erasing_op)] // clippy 1.98: the idle-box arithmetic is spelled out on purpose
     fn the_drain_target_is_reachable_on_a_box_that_is_never_perfectly_idle() {
         // The baseline is the cell's own starting count, scaled - not a number chosen here. A box
         // that starts with 200 sockets in TIME_WAIT must not be asked to return to 0.
         let quiet = 200u64;
-        let target = quiet * STREAM_SETTLE_TW_TOLERANCE + 64;
+        let target = drained_tw_target(quiet);
         assert!(
             target > quiet,
             "the target must sit ABOVE the level the cell started at"
@@ -3795,11 +4099,7 @@ mod tests {
         );
 
         // An idle box reads 0 and must still get a usable target rather than an impossible one.
-        assert_eq!(
-            0 * STREAM_SETTLE_TW_TOLERANCE + 64,
-            64,
-            "an idle box still has headroom"
-        );
+        assert_eq!(drained_tw_target(0), 64, "an idle box still has headroom");
     }
 
     /* AND THE BACKSTOP IS ONE TIME_WAIT GENERATION, which is the point of the number. It was 10s,
@@ -3841,6 +4141,11 @@ mod tests {
         }
         .floor_fallback_ok());
         assert!(!StreamStop::WindowUnavailable { at: 4096 }.floor_fallback_ok());
+        assert!(!StreamStop::RestartUnjudged {
+            at: 4096,
+            proven: 8192
+        }
+        .floor_fallback_ok());
         assert!(!StreamStop::ReconfirmationUnresolved {
             at: 4096,
             proven: 4096
@@ -3947,73 +4252,27 @@ mod tests {
 
     // A REFERENCE MUST REST ON AS MANY WINDOWS AS THE NUMBER IT JUDGES.
     //
-    // `stream_fps_at` takes WINDOWS_PER_RUNG windows and medians the clean ones - but `stats::median`
-    // returns a value whenever its input is non-empty, so ONE clean window out of three still produced
-    // a published reference. That is the single-sample bar the median was added to remove, still live
-    // inside the fix for it.
-    //
-    // The direction is what makes it costly: an UNDERSTATED reference is what suppresses a gateway's
-    // real number. The observation then clears it by more than IMPOSSIBLE_FACTOR and a measured figure
-    // is discarded as unvouchable - which is how seven gateway/metric pairs on the 2026-07-29 board
-    // published nothing at all.
+    // `stats::median` returns a value whenever its input is non-empty, so without the count ONE clean
+    // window out of three would still set the bar. An UNDERSTATED reference is what suppresses a
+    // gateway's real number, which is how seven gateway/metric pairs on the 2026-07-29 board published
+    // nothing at all.
     #[test]
     fn a_rig_reference_needs_a_full_set_of_clean_windows() {
-        let want = crate::search::WINDOWS_PER_RUNG;
-        // The rule as the function applies it: fewer clean windows than a rung is measured with means
-        // no reference, however many of them happened to be fast.
-        let enough = |clean: usize| clean >= want;
-        assert!(
-            !enough(1),
+        assert_eq!(reference_of(&[]), None);
+        assert_eq!(
+            reference_of(&[52_000.0]),
+            None,
             "one clean window is the bar the median was supposed to raise"
         );
-        assert!(
-            !enough(want - 1),
+        assert_eq!(
+            reference_of(&[52_000.0, 51_000.0]),
+            None,
             "one short is still short of what the observation rests on"
         );
-        assert!(
-            enough(want),
-            "a full set is the same bar every other rate on the board meets"
-        );
-        assert!(enough(want + 1), "and more is fine");
-    }
-
-    // A PACING INTERVAL OF ZERO WOULD FAIL EVERY STREAM ON THE BOARD.
-    //
-    // `stall_bound_us()` is this interval times STREAM_STALL_MULTIPLIER, so a parsed 0 makes the stall
-    // bound 0 and EVERY inter-frame gap counts as a stall - including a gap of nothing. Both stream
-    // metrics would then fail on every rung of every cell, and the artifact would read that as thirteen
-    // gateways going quiet rather than as one bad environment variable.
-    #[test]
-    fn a_zero_pacing_interval_is_refused_in_favour_of_the_default() {
-        // Driven through the parse+filter chain this function uses, since the function itself reads a
-        // process-global the test suite shares.
-        let read = |raw: &str| -> u64 {
-            raw.trim()
-                .parse::<u64>()
-                .ok()
-                .filter(|v| *v > 0)
-                .unwrap_or(20)
-        };
         assert_eq!(
-            read("0"),
-            20,
-            "zero is not a pace and must fall back to the default"
-        );
-        assert_eq!(read("  0  "), 20, "including with whitespace around it");
-        assert_eq!(read("40"), 40, "a real value is still honoured");
-        assert_eq!(
-            read(" 40 "),
-            40,
-            "and still trimmed, matching the mock's own reader"
-        );
-        assert_eq!(
-            read("nonsense"),
-            20,
-            "and an unparseable value still defaults"
-        );
-        assert!(
-            super::stream_pacing_interval_ms() > 0,
-            "the live reader can never return zero"
+            reference_of(&[52_000.0, 25_000.0, 51_000.0]),
+            Some(51_000.0),
+            "a full set is the same bar every other rate meets, and one slow window does not set it"
         );
     }
 
@@ -4026,10 +4285,8 @@ mod tests {
     // streams_sustained_fps. Both absent paths (RigExhausted on ports/descriptors, a panicked lane)
     // bite hardest at the top rung, which is exactly where the published number comes from.
     //
-    // `confirm_ceiling` refuses the same input on the throughput side and explains that one lucky
-    // window is how a sustained figure lands ABOVE the peak from the same sweep. The stream copy kept
-    // the majority half and dropped the minimum-window half, while its comment claimed to run "the
-    // same majority rule" - true only of the half that survived.
+    // One lucky window is how a sustained figure lands ABOVE the peak from the same sweep, so the rule
+    // is a minimum number of windows as well as a majority of them.
     #[test]
     fn a_stream_ceiling_needs_as_many_windows_as_any_other_rung() {
         let n = crate::search::WINDOWS_PER_RUNG;
@@ -4393,6 +4650,303 @@ while True:
         assert!(!last.passed);
     }
 
+    /// Run the real stream search against a peer scripted by WINDOW: `(concurrency, holds)` in the
+    /// order the search must drive them. Asserts it drove exactly those windows and no others.
+    fn scripted_search(lo: u32, hi: u32, script: &[(u32, bool)]) -> CellStreams {
+        // `sse_ladder_server` sees connections, so each window owns the next `concurrency` of them.
+        let mut opened = 0usize;
+        let windows: Vec<(usize, bool)> = script
+            .iter()
+            .map(|&(concurrency, holds)| {
+                opened += concurrency as usize;
+                (opened, holds)
+            })
+            .collect();
+        let gw = sse_ladder_server(move |n| {
+            windows
+                .iter()
+                .find(|(last, _)| n <= *last)
+                .is_some_and(|(_, holds)| *holds)
+        });
+        let r = sweep_streams_cell(&cfg_for(gw, gw), &CellId::new("openai", "openai"), lo, hi);
+        let driven: Vec<(u32, bool)> = r.points.iter().map(|p| (p.concurrency, p.passed)).collect();
+        assert_eq!(driven, script, "the search drove a different ladder");
+        r
+    }
+
+    // A PUBLISHED ZERO IS A VERDICT ON THE GATEWAY, so it rests on as many windows as any ceiling.
+    #[test]
+    fn a_stream_ceiling_of_zero_takes_a_full_set_of_failing_windows() {
+        let r = scripted_search(1, 4, &[(1, false), (1, false), (1, false)]);
+        assert_eq!(r.concurrency, Measurement::Measured(0));
+        assert_eq!(r.fps, Measurement::Measured(0.0));
+    }
+
+    // And one unlucky opening window costs the cell nothing: the floor holds its other two, and the
+    // rate it publishes comes from windows that held.
+    #[test]
+    fn one_failed_opening_window_does_not_zero_a_cell_that_streams() {
+        let r = scripted_search(
+            1,
+            4,
+            &[
+                (1, false),
+                (1, true),
+                (1, true),
+                (2, false),
+                (1, true),
+                (1, true),
+            ],
+        );
+        assert_eq!(r.concurrency, Measurement::Measured(1));
+        assert!(r.fps.copied().is_some_and(|fps| fps > 0.0), "{:?}", r.fps);
+    }
+
+    // Three floor windows taken back to back can all land inside one short outage, and a published zero
+    // would then describe the outage. The pause outlasts this one, so both repeats hold.
+    #[test]
+    fn a_short_outage_at_the_floor_is_not_published_as_a_zero() {
+        let down_since = std::sync::OnceLock::<std::time::Instant>::new();
+        let gw = sse_ladder_server(move |_| {
+            down_since
+                .get_or_init(std::time::Instant::now)
+                .elapsed()
+                .as_millis()
+                >= u128::from(FLOOR_REPEAT_PAUSE_MS / 2)
+        });
+        let r = sweep_streams_cell(&cfg_for(gw, gw), &CellId::new("openai", "openai"), 1, 1);
+        assert_eq!(
+            r.concurrency.reason(),
+            Some(&Absent::SearchExhausted),
+            "the floor held, so the ceiling is above this one-rung range: {:?}",
+            r.points
+        );
+    }
+
+    // THE FLOOR'S OWN FAILED FIRST WINDOW DOES NOT ERASE THE ASCENT. The climb carries c=8, so the
+    // ceiling that loses its confirmation (12) steps down inside 8..12, not halfway back to the floor.
+    #[test]
+    fn a_failed_opening_window_does_not_cost_the_search_its_bracket() {
+        let r = scripted_search(
+            1,
+            16,
+            &[
+                (1, false),
+                (1, true),
+                (1, true),
+                (2, true),
+                (4, true),
+                (8, true),
+                (16, false),
+                (12, true),
+                (14, false),
+                (13, false),
+                (12, false),
+                (12, false),
+                (10, true),
+                (10, true),
+                (10, true),
+            ],
+        );
+        assert_eq!(r.concurrency, Measurement::Measured(10));
+    }
+
+    // THE LAST STEP-DOWN'S RUNG GETS ITS VOTE. Four step-downs are paid for here (8, 4, 2, 1), and the
+    // rung the fourth one seeds holds every window it is given.
+    #[test]
+    fn the_rung_seeded_by_the_last_step_down_is_confirmed_like_any_other() {
+        let r = scripted_search(
+            1,
+            17,
+            &[
+                (1, true),
+                (2, true),
+                (4, true),
+                (8, true),
+                (16, true),
+                (17, false),
+                // c=16 and every stepped rung above 1 seeds, then loses both confirmations.
+                (16, false),
+                (16, false),
+                (8, true),
+                (8, false),
+                (8, false),
+                (4, true),
+                (4, false),
+                (4, false),
+                (2, true),
+                (2, false),
+                (2, false),
+                (1, true),
+                (1, true),
+                (1, true),
+            ],
+        );
+        assert_eq!(
+            r.concurrency,
+            Measurement::Measured(1),
+            "a rung that held three of three windows must be published: {:?}",
+            r.fps
+        );
+    }
+
+    // THE FLOOR FALLBACK, END TO END. The ceiling (6) loses its confirmation, the bracket is bisected
+    // to 5 and then 4, halved to 2 and 1, and no seed holds. c=4 was carried cleanly on the way up and
+    // has never had a vote, so it gets one - and only what it confirms is published.
+    #[test]
+    fn a_spent_search_confirms_and_publishes_the_floor_it_already_carried() {
+        let spent = [
+            (1, true),
+            (2, true),
+            (4, true),
+            (8, false),
+            (6, true),
+            (7, false),
+            (6, false),
+            (6, false),
+            (5, false),
+            (4, false),
+            (2, false),
+            (1, false),
+        ];
+        let mut holds = spent.to_vec();
+        holds.extend([(4, true), (4, false), (4, true)]);
+        let r = scripted_search(1, 8, &holds);
+        assert_eq!(r.concurrency, Measurement::Measured(4));
+        assert!(r.fps.copied().is_some_and(|fps| fps > 0.0), "{:?}", r.fps);
+
+        // The same search after a failed opening window: the ascent still counts, so c=4 is still voted.
+        let mut late = vec![(1, false), (1, true)];
+        late.extend(&holds);
+        let r = scripted_search(1, 8, &late);
+        assert_eq!(r.concurrency, Measurement::Measured(4));
+
+        let mut fails = spent.to_vec();
+        fails.extend([(4, true), (4, false), (4, false)]);
+        let r = scripted_search(1, 8, &fails);
+        assert_eq!(r.concurrency.copied(), None);
+        assert_eq!(r.concurrency.reason(), Some(&Absent::NotMeasured));
+        assert_eq!(
+            r.concurrency.detail(),
+            r.fps.detail(),
+            "both fields carry the search's own ending"
+        );
+    }
+
+    // A SEARCH THE RIG STOPPED SAYS SO, WITH THE CAUSE. The request below is refused before it is
+    // sent, so the gateway was never asked and "not measured" would leave our fault unattributed.
+    #[test]
+    fn a_stream_search_the_rig_stopped_is_published_as_the_rigs_fault_with_its_cause() {
+        let gw = serve(200);
+        let mut cfg = cfg_for(gw, gw);
+        cfg.static_headers = vec![("x-route".into(), "a\r\nx-injected: b".into())];
+        let r = sweep_streams_cell(&cfg, &CellId::new("openai", "openai"), 1, 4);
+        assert!(r.points.is_empty(), "no window ran: {:?}", r.points);
+        for (reason, detail) in [
+            (r.concurrency.reason(), r.concurrency.detail()),
+            (r.fps.reason(), r.fps.detail()),
+        ] {
+            assert_eq!(reason, Some(&Absent::HarnessError));
+            let detail = detail.unwrap_or_default();
+            assert!(
+                detail.contains("c=1") && detail.contains("refused before it was sent"),
+                "{detail}"
+            );
+        }
+
+        // Stopped mid-search, the bound the search had reached travels with the cause.
+        let stop = SweepInterruption {
+            conc: 3_072,
+            reason: Absent::RigLimited,
+            cause: "this host refused 9 of its own connections".into(),
+        };
+        let m = interrupted_ceiling(Some("last known pass=2048, last known fail=4096"), &stop);
+        assert_eq!(m.reason(), Some(&Absent::RigLimited));
+        let detail = m.detail().unwrap_or_default();
+        for part in ["c=3072", "refused 9 of its own", "pass=2048"] {
+            assert!(detail.contains(part), "{part} missing from: {detail}");
+        }
+    }
+
+    // A WINDOW LOST AFTER THE BISECTION NAMES ITS FAULT TOO. One the rig loses during the bisection is
+    // published with its own reason and cause, and the same loss one step later must be as well.
+    #[test]
+    fn a_window_lost_while_confirming_publishes_its_own_reason_and_cause() {
+        let gw = serve_sse(crate::metric::STREAM_FRAME_BUDGET, 0);
+        let t = stream_target(&cfg_for(gw, gw), &CellId::new("openai", "openai"))
+            .expect("a known dialect");
+        let mut p = StreamGateProbe {
+            addr: gw,
+            path: t.path,
+            body: t.body,
+            headers: vec![("x-route".into(), "a\r\nx-injected: b".into())],
+            dialect: t.dialect,
+            points: Vec::new(),
+            stop: None,
+        };
+        assert!(p.probe(2).is_none(), "refused before it was sent");
+        p.headers.clear();
+        assert!(p.probe(2).is_some(), "the next window of the same vote ran");
+
+        let short = StreamStop::RigRanShort {
+            measured: 2,
+            wanted: 3,
+        };
+        let m = unconfirmed_ceiling(short, p.stop.as_ref(), 2);
+        let detail = m.detail().unwrap_or_default();
+        assert!(detail.contains("refused before it was sent"), "{detail}");
+        assert_eq!(
+            unconfirmed_ceiling(short, None, 2).reason(),
+            Some(&Absent::HarnessError)
+        );
+
+        let ports = SweepInterruption {
+            conc: 3_072,
+            reason: Absent::RigLimited,
+            cause: "this host refused 9 of its own connections".into(),
+        };
+        for (stop, reason) in [
+            (short, Absent::RigLimited),
+            (
+                StreamStop::WindowUnavailable { at: 3_072 },
+                Absent::RigLimited,
+            ),
+            (
+                StreamStop::RestartUnjudged {
+                    at: 3_072,
+                    proven: 4_096,
+                },
+                Absent::RigLimited,
+            ),
+            // Lost while confirming the floor: the search had already ended for its own reason.
+            (StreamStop::BudgetExhausted, Absent::NotMeasured),
+        ] {
+            let m = unconfirmed_ceiling(stop, Some(&ports), 5_120);
+            assert_eq!(m.reason(), Some(&reason), "{stop:?}");
+            let detail = m.detail().unwrap_or_default();
+            for part in ["proved c=5120", "c=3072", "refused 9 of its own"] {
+                assert!(detail.contains(part), "{part} missing from: {detail}");
+            }
+        }
+    }
+
+    // WHY THE PROCESS LOOKUP FAILED TRAVELS WITH THE COST IT COST US. A lookup of ours that broke is not
+    // a gateway that is down, and a bare "did not resolve" says neither.
+    #[test]
+    fn a_failed_process_lookup_keeps_its_own_reason_in_the_cost_and_the_utilisation() {
+        let pids: Measurement<Vec<u32>> =
+            Measurement::absent_because(Absent::HarnessError, "the container runtime said no");
+        let sample: Measurement<crate::procsample::Counters> =
+            absent_following(&pids, "the gateway's root pid did not resolve");
+        let cost = crate::procsample::cost(&sample, &sample, 100, 1.0);
+        let util: Measurement<f64> = absent_following(&cost.cpu_us, "the gateway CPU is absent");
+        for m in [&cost.cpu_us, &util] {
+            assert_eq!(m.reason(), Some(&Absent::HarnessError));
+            let detail = m.detail().unwrap_or_default();
+            assert!(detail.contains("the container runtime said no"), "{detail}");
+        }
+    }
+
     // THE FLOOR FALLBACK IS A VOTE FOR A RUNG THAT NEVER HAD ONE, NOT A SECOND VOTE.
     //
     // When every bisection probe above the ascending prefix failed, the bisected ceiling IS the
@@ -4474,8 +5028,51 @@ while True:
         addr
     }
 
+    // An inbound-only dialect is a ROW: it is probed against every upstream column, its whole SSE run is
+    // the answer the probe judges, and it never becomes a column of its own.
+    #[test]
+    fn an_inbound_only_dialect_is_probed_as_a_stream_and_never_becomes_a_column() {
+        let gw = serve_once(concat!(
+            "data: {\"type\":\"RUN_STARTED\",\"threadId\":\"bench\",\"runId\":\"bench-1\"}\n\n",
+            "data: {\"type\":\"TEXT_MESSAGE_CONTENT\",\"messageId\":\"a\",\"delta\":\"ok\"}\n\n",
+            "data: {\"type\":\"RUN_FINISHED\",\"threadId\":\"bench\",\"runId\":\"bench-1\"}\n\n",
+        ));
+        let mut cfg = cfg_for(gw, gw);
+        cfg.dialects = vec![Dialect::Openai, Dialect::AgUi, Dialect::UiMessageStream];
+        let ids = |rows: &[CellResult]| -> Vec<String> {
+            rows.iter().map(|r| r.outcome.id.to_string()).collect()
+        };
+        let rows = run_grid_with(&cfg, 1, 2, &[]);
+        assert_eq!(
+            ids(&rows),
+            ["openai>openai", "ag-ui>openai", "ui-message-stream>openai"]
+        );
+        assert_eq!(rows[1].outcome.served, Served::Yes, "a complete AG-UI run");
+        assert!(
+            matches!(rows[2].outcome.served, Served::No(Verdict::Failed, _)),
+            "an AG-UI run is not a UI Message Stream: {:?}",
+            rows[2].outcome.served
+        );
+
+        // Declared out, the two rows are never probed and carry their own reason, not the grid's.
+        cfg.matrix = vec!["111111".into(); 6];
+        cfg.matrix.extend(["000000".into(), "000000".into()]);
+        cfg.matrix_note = "the six provider dialects".into();
+        cfg.inbound_note = "no client-only dialect".into();
+        let rows = run_grid_with(&cfg, 1, 2, &[]);
+        assert_eq!(rows.len(), 3);
+        for r in &rows[1..] {
+            assert_eq!(
+                r.outcome.served,
+                Served::NotConfigurable("no client-only dialect".into())
+            );
+            assert!(r.metrics.is_none());
+        }
+    }
+
     // A 2xx whose body is not a usable response of the INGRESS dialect is a failed probe, the body
-    // kept as evidence, and it is not retried (a real answer the gateway keeps giving).
+    // kept as evidence, and it is not retried (a real answer the gateway keeps giving). From a mock
+    // that cannot answer for itself, the same body convicts nobody.
     #[test]
     fn a_2xx_without_a_usable_ingress_response_is_a_failed_probe_with_evidence() {
         for (ingress, body) in [
@@ -4507,6 +5104,12 @@ while True:
                     assert!(ev.body_snippet.contains(&body[..20]), "{}", ev.body_snippet);
                 }
                 other => panic!("{ingress}: {body} -> {other:?}"),
+            }
+            match probe_cell_once(&cfg, &CellId::new(ingress, "openai"), false) {
+                (Served::Untestable(why), None) => {
+                    assert!(why.contains("could not confirm itself"), "{why}");
+                }
+                other => panic!("{ingress}: {body} with an unhealthy mock -> {other:?}"),
             }
         }
         let gw = serve_once(r#"{"content":[{"type":"text","text":"ok"}]}"#);
@@ -4647,6 +5250,7 @@ while True:
             p50_us: p50,
             p99_us: p99,
             ok,
+            late_ok: 0,
             rig_refused: 0,
             budget_exceeded: 0,
             spawn_failed: false,
@@ -4664,6 +5268,70 @@ while True:
         });
         assert_eq!(served.p50_us, Some(1_200));
         assert_eq!(served.p99_us, Some(9_000));
+    }
+
+    // Answers that all came after the close are still an empty window: no rate, so no tail to put
+    // beside one, and a failed rung for the climb.
+    #[test]
+    fn a_child_window_answered_only_after_it_closed_is_a_failed_rung_without_a_tail() {
+        let late = gen_stats_from_child(crate::loadgen::UgenStats {
+            rps: 0.0,
+            fail: 0,
+            p50_us: 6_900_000,
+            p99_us: 7_100_000,
+            ok: 0,
+            late_ok: 512,
+            rig_refused: 0,
+            budget_exceeded: 0,
+            spawn_failed: false,
+            failure_samples: Vec::new(),
+        });
+        assert_eq!((late.ok, late.late_ok, late.p99_us), (0, 512, None));
+        let s = sweep_sample(512, Some(late), Duration::from_secs(6))
+            .expect("the rig ran this window, so it is an observation");
+        assert!(!s.passed);
+        assert_eq!(s.value, 0.0);
+        assert_eq!(
+            s.reading,
+            Some(crate::search::Reading {
+                p99_us: None,
+                ok: 0,
+                fail: 0
+            })
+        );
+    }
+
+    // THE CHILD'S RATE SURVIVES THE TRIP TO THE PARENT EXACTLY. The parent rebuilds a clock from the
+    // child's truncated rate and truncates again, and dividing by the bare integer landed one ulp low
+    // often enough to publish 31231 for a window the child reported as 31232.
+    #[test]
+    fn a_childs_rate_is_not_truncated_a_second_time() {
+        let parent_rps = |ok: i64, rps: f64| {
+            gen_stats_from_child(crate::loadgen::UgenStats {
+                rps,
+                fail: 0,
+                p50_us: 1,
+                p99_us: 1,
+                ok,
+                late_ok: 0,
+                rig_refused: 0,
+                budget_exceeded: 0,
+                spawn_failed: false,
+                failure_samples: Vec::new(),
+            })
+            .rps()
+        };
+        for (ok, rps) in [(187_527, 31_232.0), (177, 29.0), (92, 15.0), (6, 1.0)] {
+            assert_eq!(parent_rps(ok, rps), rps, "ok={ok}");
+        }
+        for rps in 1..=3_000i64 {
+            for ok in [rps, rps * 6 + rps % 6, rps * 6 + 5] {
+                assert_eq!(parent_rps(ok, rps as f64), rps as f64, "ok={ok}");
+            }
+        }
+        // Below one per second the wire carries the fraction itself.
+        assert!((parent_rps(1, 0.25) - 0.25).abs() < 1e-12);
+        assert_eq!(parent_rps(0, 0.0), 0.0);
     }
 
     // A pairing the manifest DECLARES supported cannot turn grey by answering 404/501: that is a
@@ -4881,6 +5549,141 @@ while True:
             boot_backoff: Duration::from_millis(10),
             pre_launch: None,
         }
+    }
+
+    // The stream search restarts the gateway to find out what failed. When that restart fails there is
+    // no gateway left, and whoever measures next has to hear it.
+    #[test]
+    fn a_failed_restart_inside_the_stream_search_says_the_gateway_is_down() {
+        let gw = serve(200);
+        let mut cfg = cfg_for(gw, gw);
+        let t = stream_target(&cfg, &CellId::new("openai", "openai")).expect("a known dialect");
+        let mut p = StreamGateProbe {
+            addr: cfg.gateway_addr,
+            path: t.path,
+            body: t.body,
+            headers: t.headers,
+            dialect: t.dialect,
+            points: Vec::new(),
+            stop: None,
+        };
+        assert_eq!(
+            restart_and_retake(&cfg, &mut p, 2),
+            (AfterRestart::NotRestarted, None),
+            "a gateway the harness does not own is never bounced"
+        );
+
+        cfg.relaunch = Some(unlaunchable_spec(&format!(
+            "otb-test-stream-restart-abort-{}",
+            std::process::id()
+        )));
+        let (after, down) = restart_and_retake(&cfg, &mut p, 2);
+        assert_eq!(after, AfterRestart::Failed);
+        assert!(
+            down.as_deref()
+                .is_some_and(|w| w.contains("could not be restarted during the stream search")),
+            "{down:?}"
+        );
+        assert!(
+            p.points.is_empty(),
+            "no window may be driven at a gateway that is not there"
+        );
+    }
+
+    /// Companions that always come up healthy, recording every start and stop in order.
+    #[derive(Default)]
+    struct RecordingCompanions(Vec<String>);
+
+    impl crate::launch::CompanionRunner for RecordingCompanions {
+        fn port_snapshot(&mut self, _port: u16) -> crate::supervise::PortState {
+            crate::supervise::PortState::Free
+        }
+        fn spawn(&mut self, spec: &crate::launch::CompanionSpec) -> Result<(), String> {
+            self.0.push(format!("spawn:{}", spec.name));
+            Ok(())
+        }
+        fn is_running(&mut self, _spec: &crate::launch::CompanionSpec) -> bool {
+            true
+        }
+        fn probe_health(&mut self, _spec: &crate::launch::CompanionSpec) -> Result<bool, String> {
+            Ok(true)
+        }
+        fn diagnostics(&mut self, _spec: &crate::launch::CompanionSpec) -> Option<String> {
+            None
+        }
+        fn stop(&mut self, spec: &crate::launch::CompanionSpec) -> Result<(), String> {
+            self.0.push(format!("stop:{}", spec.name));
+            Ok(())
+        }
+    }
+
+    // A RESTART TAKES THE COMPANIONS WITH IT: down in reverse order, up in declaration order, and down
+    // again when the gateway does not come back, so a failed restart leaves no container behind.
+    #[test]
+    fn a_restart_cycles_the_companions_in_order_and_removes_them_when_the_gateway_stays_down() {
+        let companion = |name: &str| crate::launch::CompanionSpec {
+            name: name.into(),
+            gateway_identity: "gw-bench".into(),
+            runtime: crate::manifest::Runtime::Docker {
+                container: format!("gw-{name}-bench"),
+                run_scope: Some("run42".into()),
+            },
+            image: format!("{name}:1.0@sha256:deadbeef"),
+            cores: "0-3".into(),
+            port: None,
+            env: vec![],
+            mounts: vec![],
+            command: vec![],
+            healthcheck: crate::launch::CompanionHealthcheckSpec::Exec {
+                cmd: vec!["true".into()],
+                interval: Duration::from_millis(1),
+                timeout: Duration::from_secs(1),
+                retries: 1,
+            },
+        };
+        let marker = format!("otb-test-companion-restart-{}", std::process::id());
+        let mut runner = RecordingCompanions::default();
+        let err = restart_stack(
+            &unlaunchable_spec(&marker),
+            &[companion("db"), companion("cache")],
+            &mut runner,
+            &Default::default(),
+            &[],
+        )
+        .expect_err("a binary that does not exist cannot come back up");
+        assert!(err.contains("did not come back up"), "{err}");
+        assert_eq!(
+            runner.0,
+            [
+                "stop:cache",
+                "stop:db",
+                "spawn:db",
+                "spawn:cache",
+                "stop:cache",
+                "stop:db"
+            ]
+        );
+    }
+
+    // Every cell left after a failed restart repeats its reason, so the reason is bounded: it names the
+    // stage and starts the evidence, and the run log has the whole of it.
+    #[test]
+    fn a_failed_restarts_published_reason_is_bounded_and_names_the_stage() {
+        let mut spec =
+            unlaunchable_spec(&format!("otb-test-restart-reason-{}", std::process::id()));
+        spec.pre_launch = Some(crate::launch::PreLaunchStep {
+            command: format!("/nonexistent-otb-step-{}", "x".repeat(5_000)),
+            args: vec![],
+            timeout: Duration::from_secs(1),
+        });
+        let err = restart_to_rest(&spec, &Default::default(), &[])
+            .expect_err("a step that does not exist fails the restart");
+        assert!(err.starts_with("it did not come back up: "), "{err}");
+        assert!(err.len() < 700, "{} bytes", err.len());
+        assert!(err.ends_with("the run log has the rest]"), "{err}");
+
+        let short = "stopping it failed: the port is still held";
+        assert_eq!(published_restart_error(short), short);
     }
 
     // THE UNVOUCHED-PROCESS DEFECT THIS PINS. A mid-grid restart that FAILED used to be one eprintln
@@ -5167,7 +5970,7 @@ while True:
         );
     }
 
-    // "no stream stalls past 2x the pacing interval". ONE stall anywhere fails the rung: a stall is a
+    // "no stream stalls past 10x the pacing interval". ONE stall anywhere fails the rung: a stall is a
     // user-visible gap in a token stream, not a rate to be averaged away across lanes.
     #[test]
     fn a_single_stall_anywhere_fails_the_whole_rung() {
@@ -5226,17 +6029,23 @@ while True:
     // group already publishes as a difference.
     #[test]
     fn a_late_first_frame_is_not_a_stall_but_a_late_second_one_is() {
-        let bound = stream_pacing_interval_ms() * STREAM_STALL_MULTIPLIER * 1_000;
+        let bound = stall_bound_us_at(20);
         // One enormous offset, no gaps at all: nothing to stall on.
-        assert_eq!(stalls_in(&[10 * bound]), 0);
+        assert_eq!(stalls_in(&[10 * bound], bound), 0);
         // Exactly the bound is not "past" it; one microsecond more is.
-        assert_eq!(stalls_in(&[0, bound]), 0, "the bound itself is not a stall");
-        assert_eq!(stalls_in(&[0, bound + 1]), 1);
+        assert_eq!(
+            stalls_in(&[0, bound], bound),
+            0,
+            "the bound itself is not a stall"
+        );
+        assert_eq!(stalls_in(&[0, bound + 1], bound), 1);
         // The mock's own pace (20 ms between deltas) must never register.
-        let paced: Vec<u64> = (0..64)
-            .map(|i| i * stream_pacing_interval_ms() * 1_000)
-            .collect();
-        assert_eq!(stalls_in(&paced), 0, "the mock's own pacing is not a stall");
+        let paced: Vec<u64> = (0..64).map(|i| i * 20_000).collect();
+        assert_eq!(
+            stalls_in(&paced, bound),
+            0,
+            "the mock's own pacing is not a stall"
+        );
     }
 
     // ── a real window against a real SSE peer ───────────────────────────────────────────────────
@@ -5313,7 +6122,7 @@ while True:
             w.expected_frames, w.frames,
             "a full-budget peer leaves no shortfall"
         );
-        // NOT `stalls == 0`. A stall is a frame gap wider than twice the mock's pace, so on a
+        // NOT `stalls == 0`. A stall is a frame gap wider than `stall_bound_us`, so on a
         // machine running the rest of this suite in parallel it is a fact about the machine: this
         // asserted zero and observed 2 whenever a neighbouring window test ran beside it. What the
         // window is actually being held to is that stalls do not stop a clean full-delivery window
@@ -5395,23 +6204,85 @@ while True:
         assert!(!streams_gate_passes(&w));
     }
 
-    // THE CLOCK STARTS AFTER THE LANES EXIST, and that is asserted at the clock site rather than
-    // through the stopwatch, because the stopwatch cannot see it.
-    //
-    // This test used to assert `elapsed_s < 0.25`. That constant is the speed of the machine that
-    // wrote it: green on CI, stably red at 0.355s on a developer's Mac, and red on any loaded
-    // runner. It was never measuring the ordering it is named for.
-    //
-    // Measured, rather than assumed: spawning the 200 lanes costs 2.4ms of a 380ms window - 0.6%.
-    // Starting the clock before the spawn loop instead of after it therefore moves `elapsed_s` by
-    // less than the run-to-run scatter, and an injected version of exactly that defect passes every
-    // timing bound loose enough not to fail on a slow machine. Lane setup stopped being expensive
-    // when it stopped being serial OS-thread creation, which is the same change that made the
-    // ordering matter less; the bound outlived the ramp it was written for.
-    //
-    // So this keeps what a window CAN be held to - every lane ran, every frame was counted, and the
-    // clock is positive and finite - and leaves the ordering to the comment at `started`, which is
-    // where a reader changing it will actually be standing.
+    /// When a timed fixture's first lane connected, and when its last lane's final token went out.
+    type ServedSpan =
+        std::sync::Arc<std::sync::Mutex<Option<(std::time::Instant, std::time::Instant)>>>;
+
+    /// `serve_sse` for a request of any size, delivering a whole stream of `tokens` at once and
+    /// recording the span it served over by its own clock.
+    fn serve_sse_timed(tokens: u64) -> (SocketAddr, ServedSpan) {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = l.local_addr().expect("addr");
+        l.set_nonblocking(true).expect("nonblocking SSE fixture");
+        let served = ServedSpan::default();
+        let span = std::sync::Arc::clone(&served);
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("SSE fixture runtime");
+            runtime.block_on(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let listener = tokio::net::TcpListener::from_std(l).expect("SSE listener");
+                while let Ok((mut c, _)) = listener.accept().await {
+                    let now = std::time::Instant::now();
+                    span.lock().expect("span").get_or_insert((now, now));
+                    let span = std::sync::Arc::clone(&span);
+                    tokio::spawn(async move {
+                        let mut request = Vec::new();
+                        let mut b = [0u8; 8192];
+                        while !request.ends_with(b"\r\n\r\n{}") {
+                            match c.read(&mut b).await {
+                                Ok(n) if n > 0 => request.extend_from_slice(&b[..n]),
+                                _ => return,
+                            }
+                        }
+                        let token = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"t\"}}]}\n\n";
+                        let mut reply = String::from(
+                            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nConnection: close\r\n\r\n\
+                             data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"}}]}\n\n",
+                        );
+                        for _ in 1..tokens {
+                            reply.push_str(token);
+                        }
+                        if c.write_all(reply.as_bytes()).await.is_err() {
+                            return;
+                        }
+                        // Taken BEFORE the write, so the client cannot have read the token earlier.
+                        if let Some(s) = span.lock().expect("span").as_mut() {
+                            s.1 = std::time::Instant::now();
+                        }
+                        let _ = c.write_all(token.as_bytes()).await;
+                    });
+                }
+            });
+        });
+        (addr, served)
+    }
+
+    // THE CLOCK COVERS EVERY FRAME IT DIVIDES: a window's clock is never shorter than the span its peer
+    // served it over, by the peer's own clock and not by how fast this machine is. This holds the bound
+    // and no more. A clock started after the spawn loop would usually pass too, because the lanes share
+    // one request and spawning them is too quick to show here.
+    #[test]
+    fn a_stream_windows_clock_covers_every_frame_it_counts() {
+        let tokens = stream_content_budget(Dialect::Openai);
+        let (gw, served) = serve_sse_timed(tokens);
+        let w = stream_window(gw, "/v1/chat/completions", "{}", &[], Dialect::Openai, 64)
+            .expect("the window ran");
+        assert_eq!((w.streams, w.errored), (64, 0), "{w:?}");
+        assert_eq!(w.content_frames, 64 * tokens, "{w:?}");
+        let (first, last) = served.lock().expect("span").expect("lanes connected");
+        let span_s = last.duration_since(first).as_secs_f64();
+        assert!(
+            w.elapsed_s >= span_s,
+            "the peer served this window over {span_s}s, but its clock read {}s",
+            w.elapsed_s
+        );
+    }
+
+    // What a window CAN be held to without timing the machine: every lane ran, every frame was counted,
+    // and the clock is positive and finite.
     #[test]
     fn a_stream_window_counts_every_lane_it_was_asked_for() {
         // A fleet, but not a stampede. 200 lanes here starved a neighbouring window test into
@@ -5447,8 +6318,8 @@ while True:
     }
 
     // The gateway leg's own frames/sec is meaningless without a reference, and the reference must be
-    // absent rather than zero when the mock could not be reached: `is_rig_bound` reads an unusable
-    // reference as "unknown", and a zero would read as "the gateway beat the rig".
+    // absent rather than zero when the mock could not be reached: a zero would read as "the gateway
+    // beat the rig".
     #[test]
     fn an_unreachable_mock_yields_an_absent_stream_reference_never_a_zero() {
         let dead: SocketAddr = "127.0.0.1:1".parse().expect("literal");
@@ -5459,10 +6330,7 @@ while True:
 
     #[test]
     fn a_window_with_ok_and_fail_both_zero_reads_as_all_failed_never_a_pass() {
-        // `sustained_gate_passes` is only ever called after `SustainedProbe::probe` has already
-        // filtered out the all-zero window as unmeasured (see its own `stats.ok == 0 && stats.fail
-        // == 0` guard). This pins the function's own behaviour on that input regardless: a fail
-        // ratio computed as 0/0 must never read as a CLEAN window by accident of floating-point
+        // A fail ratio computed as 0/0 must never read as a CLEAN window by accident of floating-point
         // division.
         assert!(!sustained_gate_passes(Some(1), 0, 0));
     }
@@ -5557,6 +6425,14 @@ while True:
     // and never answered". Both are the harness asking a question of a gateway still shedding the
     // load the harness itself just applied.
     fn serve_silent_then_ok(silent_times: usize) -> SocketAddr {
+        // Accept, then say nothing: exactly the shape that reads as "accepted the connection and
+        // never answered".
+        serve_unanswered_then_ok(silent_times, Duration::from_secs(30))
+    }
+
+    /// Leaves its first `times` requests unanswered, closing each connection after `hold`, then
+    /// serves every later one.
+    fn serve_unanswered_then_ok(times: usize, hold: Duration) -> SocketAddr {
         let l = TcpListener::bind("127.0.0.1:0").expect("bind");
         let addr = l.local_addr().expect("addr");
         let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -5568,10 +6444,8 @@ while True:
                     let mut b = [0u8; 4096];
                     while c.read(&mut b).unwrap_or(0) > 0 {
                         let n = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        if n < silent_times {
-                            // Accept, then say nothing: exactly the shape that reads as
-                            // "accepted the connection and never answered".
-                            std::thread::sleep(std::time::Duration::from_secs(30));
+                        if n < times {
+                            std::thread::sleep(hold);
                             return;
                         }
                         let body = super::TEST_PROTOCOL_OK;
@@ -5624,45 +6498,58 @@ while True:
         }
     }
 
+    // THE SAME MOMENT, THROUGH A CLOSE. A gateway that drops a connection while shedding has not
+    // answered either; it was filed with an unparseable response, which is not asked again.
+    #[test]
+    fn a_gateway_that_closes_without_answering_is_asked_again_and_never_restarted_for_it() {
+        let probe = |times: usize| {
+            let addr = serve_unanswered_then_ok(times, Duration::ZERO);
+            let cfg = test_fixture(addr, addr);
+            let id = CellId::new("openai", "openai");
+            probe_cell_within(&cfg, &id, true, 3, Duration::from_millis(10))
+        };
+        assert_eq!(probe(1), Served::Yes);
+        match probe(usize::MAX) {
+            Served::Untestable(why) => {
+                assert!(why.contains("without answering"), "got {why}");
+                assert!(
+                    !why.contains(NO_CONNECTION_PREFIX),
+                    "that text restarts a gateway that is running: {why}"
+                );
+            }
+            other => panic!("a gateway that never answers is untestable, got {other:?}"),
+        }
+    }
+
     // THE STALL BOUND FOLLOWS THE MOCK'S ACTUAL PACE, not a copy of its default.
     //
-    // A stall is a frame gap wider than twice the upstream's delta interval, so the bound is only
-    // meaningful if it tracks the interval the mock is really using. It was a 20 hardcoded in the
-    // engine to match MOCK_STREAM_INTERVAL_MS's default, described as a documented coupling - which
-    // is the same two-places-one-truth shape as the two hand-rolled ladders, and right up until
-    // someone uses the knob. Turn the mock's pacing down and every streaming rung is judged against
-    // a cadence nothing is producing, with no error anywhere.
+    // A stall is a frame gap wider than a multiple of the upstream's delta interval, so the bound is
+    // only meaningful if it tracks the interval the mock is really using. Driven through the parse
+    // itself: the variable is process-global, and other tests read it.
     #[test]
     fn the_stall_bound_tracks_the_pace_the_mock_was_actually_told_to_use() {
-        // Default: the mock's own default, so the field behaviour is unchanged.
-        std::env::remove_var("MOCK_STREAM_INTERVAL_MS");
-        assert_eq!(stream_pacing_interval_ms(), 20);
-        assert_eq!(stall_bound_us(), 20 * STREAM_STALL_MULTIPLIER * 1_000);
+        let bound = |raw: Option<&str>| stall_bound_us_at(pacing_interval_from(raw));
+        // Unset: the mock's own default.
+        assert_eq!(bound(None), 20 * STREAM_STALL_MULTIPLIER * 1_000);
 
-        // A slower model: gaps that were stalls at 20ms are ordinary at 100ms, and a bound that
-        // stayed at 20 would call a healthy stream stalled on every frame.
-        std::env::set_var("MOCK_STREAM_INTERVAL_MS", "100");
-        assert_eq!(stall_bound_us(), 100 * STREAM_STALL_MULTIPLIER * 1_000);
+        // A slower model: a stream keeping the mock's own pace never stalls.
+        assert_eq!(bound(Some("100")), 100 * STREAM_STALL_MULTIPLIER * 1_000);
         let gaps_at_100ms: Vec<u64> = (0..8).map(|i| i * 100_000).collect();
-        assert_eq!(
-            stalls_in(&gaps_at_100ms),
-            0,
-            "a stream keeping the mock's own pace never stalls"
-        );
+        assert_eq!(stalls_in(&gaps_at_100ms, bound(Some("100"))), 0);
 
         // A faster model: the bound tightens with it, so a gateway that lags is still caught.
-        std::env::set_var("MOCK_STREAM_INTERVAL_MS", "5");
-        assert_eq!(stall_bound_us(), 5 * STREAM_STALL_MULTIPLIER * 1_000);
-        assert!(
-            stalls_in(&gaps_at_100ms) > 0,
+        assert_eq!(bound(Some(" 5 ")), 5 * STREAM_STALL_MULTIPLIER * 1_000);
+        assert_eq!(
+            stalls_in(&gaps_at_100ms, bound(Some("5"))),
+            7,
             "at a 5ms pace those same 100ms gaps are stalls"
         );
 
-        // Garbage is not a pace: fall back to the mock's default rather than to zero, which would
-        // make every gap a stall.
-        std::env::set_var("MOCK_STREAM_INTERVAL_MS", "not-a-number");
-        assert_eq!(stream_pacing_interval_ms(), 20);
-        std::env::remove_var("MOCK_STREAM_INTERVAL_MS");
+        // Neither garbage nor ZERO is a pace: a bound of 0 would make every gap a stall, on every rung
+        // of every cell.
+        for raw in ["0", "  0  ", "-5", "", "not-a-number"] {
+            assert_eq!(pacing_interval_from(Some(raw)), 20, "{raw:?}");
+        }
     }
 
     // THE CEILING IS THE HOST'S, AND EVERY NUMBER IN IT IS READ OR DERIVED.
@@ -5777,116 +6664,58 @@ while True:
         assert!(stream_errored(&not_sse));
     }
 
-    // THE RIG MUST BE RE-CONFIRMED AS THE GRID RUNS, not once at the start.
-    //
-    // `mock_healthy` is the input that lets a verdict come back NotVerified: when the rig cannot
-    // vouch for itself, nothing observed is attributable to the gateway. Reading it once before a
-    // grid that runs for ninety minutes defeated that - a mock that degraded partway left every
-    // later cell graded as though the rig were fine, turning our failure into the gateway's verdict.
-    //
-    // Asserted on the verdict rule rather than by driving a whole grid, because the rule is where
-    // the consequence lives and a grid test cannot make a mock die halfway on demand.
-    #[test]
-    fn an_unconfirmed_rig_makes_the_same_observation_unattributable() {
-        use crate::probe::{persistent_transient_verdict, Observation, Verdict};
-
-        // The identical status, seen with the rig confirmed and unconfirmed, must not produce the
-        // same verdict - that is the whole reason the flag is threaded down here.
-        for status in [500u16, 503, 400, 404] {
-            let confirmed = persistent_transient_verdict(Observation {
-                status: Some(status),
-                mock_healthy: true,
-                pairing_supported: false,
-            });
-            let unconfirmed = persistent_transient_verdict(Observation {
-                status: Some(status),
-                mock_healthy: false,
-                pairing_supported: false,
-            });
-            assert_ne!(
-                confirmed, unconfirmed,
-                "HTTP {status} must not read the same when the rig could not confirm itself"
-            );
-            assert_eq!(
-                unconfirmed,
-                Verdict::NotVerified,
-                "an unconfirmed rig makes HTTP {status} unattributable"
-            );
-        }
-
-        // And with the rig confirmed, the gateway's own answers still classify normally.
-        assert_eq!(
-            persistent_transient_verdict(Observation {
-                status: Some(404),
-                mock_healthy: true,
-                pairing_supported: false,
-            }),
-            Verdict::NotConfigured
-        );
-        assert_eq!(
-            persistent_transient_verdict(Observation {
-                status: Some(503),
-                mock_healthy: true,
-                pairing_supported: false,
-            }),
-            Verdict::Failed
-        );
+    /// A mock that passes its first health check and fails every later one.
+    fn serve_mock_that_dies_after_one_check() -> SocketAddr {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = l.local_addr().expect("addr");
+        std::thread::spawn(move || {
+            let mut checks = 0usize;
+            for c in l.incoming() {
+                let Ok(mut c) = c else { continue };
+                let mut b = [0u8; 8192];
+                let n = c.read(&mut b).unwrap_or(0);
+                // The grid also GETs the mock's recorder state, which is not a health check.
+                if b[..n].starts_with(b"POST") {
+                    checks += 1;
+                }
+                let status = if checks > 1 { 500 } else { 200 };
+                let body = super::TEST_PROTOCOL_OK;
+                let r = format!(
+                    "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = c.write_all(r.as_bytes());
+            }
+        });
+        addr
     }
 
-    // A CEILING THE GATEWAY HOLDS ONE TIME IN THREE IS NOT A CEILING IT SUSTAINS.
-    //
-    // The bisection walks up until ONE window fails, so it lands exactly on the boundary: the
-    // highest concurrency that passed once. Re-measuring the 2026-07-28 field run's own published
-    // ceilings found 9 of 48 held the p99 gate in only 1 of 3 windows, and the shape is unmistakable
-    // - the first window passes and the rest fail. agentgateway c=252 saw 19866, 20036, 20404 against
-    // a 20000us gate; apisix c=171 saw 19980, 21114, 22530.
+    // THE RIG IS RE-CONFIRMED FOR EVERY CELL, not once at the start: when it cannot vouch for itself,
+    // nothing observed is attributable to the gateway. The same 404 is the gateway's answer while the
+    // mock is up, and nobody's once it has died partway through the grid.
     #[test]
-    fn a_ceiling_is_confirmed_by_a_majority_of_its_own_windows() {
-        // The rule the confirmation applies, with the bisection's own winning window counted as one
-        // vote - it is a real measurement at that concurrency and discarding it throws away evidence.
-        let holds = |repeats: &[bool]| {
-            let held = 1 + repeats.iter().filter(|ok| **ok).count();
-            let total = 1 + repeats.len();
-            held * 2 > total
-        };
-
-        // The field shape: bisection window passed, both confirmations failed. 1 of 3 is not a
-        // ceiling, and this is the case that was being published.
+    fn a_mock_that_dies_mid_grid_makes_every_later_cell_unattributable() {
+        let mut cfg = cfg_for(serve(404), serve_mock_that_dies_after_one_check());
+        cfg.dialects = vec![Dialect::Openai, Dialect::Anthropic];
+        let rows = run_grid_with(&cfg, 1, 2, &[]);
+        assert_eq!(rows.len(), 4);
         assert!(
-            !holds(&[false, false]),
-            "1 of 3 windows must not confirm a ceiling"
+            matches!(
+                rows[0].outcome.served,
+                Served::No(Verdict::NotConfigured, _)
+            ),
+            "{:?}",
+            rows[0].outcome.served
         );
-        // A genuine ceiling: the confirmations agree with the bisection.
-        assert!(holds(&[true, true]), "3 of 3 must confirm");
-        // The marginal case - 2 of 3 - is a majority and confirms. A gateway that holds two thirds of
-        // the time is sustaining it; demanding unanimity would reject real ceilings for one unlucky
-        // window, which is the opposite error.
-        assert!(
-            holds(&[true, false]),
-            "2 of 3 is a majority and must confirm"
-        );
-
-        // Stepping down halves the concurrency, so the walk is bounded and always moves toward a
-        // region already known to pass.
-        let mut c = 252u32;
-        let mut steps = 0;
-        while steps < MAX_CEILING_STEPDOWNS {
-            let next = c / 2;
-            assert!(next < c, "a step-down must make progress");
-            c = next;
-            steps += 1;
+        for row in &rows[1..] {
+            assert!(
+                matches!(row.outcome.served, Served::Untestable(_)),
+                "{}: {:?}",
+                row.outcome.id,
+                row.outcome.served
+            );
         }
-        assert!(
-            c < 252 / 8,
-            "four halvings must reach well below the failing ceiling, got {c}"
-        );
     }
-
-    // The sustained ceiling's own confirmation is driven end to end by
-    // `every_published_ceiling_was_measured_by_a_full_rung_of_windows`, against a scripted probe.
-    // The stream ceiling's confirmation (`sweep_streams_cell`) runs the same majority rule inline
-    // and is not reachable without a live SSE gateway, so it stays covered by the end-to-end run
-    // rather than by a unit test asserting against this file's own text.
 
     // ── the rig refuses to smuggle: the lanes run.rs owns ───────────────────────────────────────
 
@@ -5944,18 +6773,16 @@ while True:
     fn a_stream_window_the_rig_refuses_to_send_is_unmeasured_not_a_failing_rung() {
         let sse = serve_sse(crate::metric::STREAM_FRAME_BUDGET, 0);
         let hostile = vec![("authorization".to_string(), "Bearer t\r\nx: y".to_string())];
-        assert!(
-            stream_window(
-                sse,
-                "/v1/chat/completions",
-                "{}",
-                &hostile,
-                Dialect::Openai,
-                4
-            )
-            .is_none(),
-            "a window whose request we would not send has measured nothing about the gateway"
-        );
+        let stop = stream_window(
+            sse,
+            "/v1/chat/completions",
+            "{}",
+            &hostile,
+            Dialect::Openai,
+            4,
+        )
+        .expect_err("a request we would not send has measured nothing about the gateway");
+        assert_eq!((stop.conc, stop.reason), (4, Absent::HarnessError));
         // And the lane-level rule underneath it: a refusal is not the gateway erroring.
         let refused = crate::http::SseOutcome {
             status: None,
@@ -6310,56 +7137,63 @@ while True:
         );
     }
 
-    // ── a rung with no reading has no failure count ─────────────────────────────────────────────
-
     // ── the derived mock ceiling, and the engine-fault check that replaced the old suppression ──────
 
-    // ARITHMETIC, NOT A MEASUREMENT, and this is the arithmetic. The mock sleeps `interval` before every
-    // delta except the first, so `chunks` frames take `(chunks - 1) * interval` and c concurrent streams
-    // carry `c * chunks` of them in that time. Both terms come from the variables the MOCK reads, so
-    // this test states the identity rather than a remembered number.
+    // ARITHMETIC, NOT A MEASUREMENT, and this is the arithmetic at the rig's own settings (64 chunks,
+    // 20ms). The mock sends the prelude at once and sleeps before every delta except the first, and a
+    // lane stops at 64 frames: openai's are 1 + 63 deltas over 62 sleeps, anthropic's 2 + 62 over 61. A
+    // ceiling below what a perfect gateway delivers would publish it as over 100% of physics.
     #[test]
-    fn the_mock_ceiling_is_the_mocks_own_declared_pacing_and_nothing_else() {
-        let chunks = f64::from(mock_stream_chunks());
-        let interval_s = stream_pacing_interval_ms() as f64 / 1000.0;
-        for c in [1u32, 8, 256, 1024, 16_384] {
-            let want = f64::from(c) * chunks / ((chunks - 1.0) * interval_s);
-            let got = mock_frame_ceiling_fps(c);
+    fn the_mock_ceiling_counts_the_frames_a_lane_reads_over_the_sleeps_it_sits_through() {
+        for (dialect, deltas, per_stream) in [
+            (Dialect::Openai, 63, 64.0 / (62.0 * 0.020)),
+            (Dialect::Anthropic, 62, 64.0 / (61.0 * 0.020)),
+        ] {
+            assert_eq!(stream_content_budget(dialect), deltas, "{dialect:?}");
+            for c in [1u32, 8, 256, 1024, 16_384] {
+                let got = frame_ceiling_fps(dialect.stream_prelude_frames(), deltas, 20, c);
+                let want = f64::from(c) * per_stream;
+                assert!(
+                    (got - want).abs() < 1e-6,
+                    "{dialect:?} c={c}: {got} != {want}"
+                );
+            }
+            // Twice the streams is twice the frames at the same pace, through the live reader.
             assert!(
-                (got - want).abs() < 1e-6,
-                "c={c}: {got} is not {chunks} frames per stream over {interval_s}s gaps"
+                (mock_frame_ceiling_fps(dialect, 2048)
+                    - 2.0 * mock_frame_ceiling_fps(dialect, 1024))
+                .abs()
+                    < 1e-6,
+                "{dialect:?}"
             );
         }
-        // Linear in concurrency, because the mock's pacing is per stream and the streams are concurrent.
-        assert!(
-            (mock_frame_ceiling_fps(2048) - 2.0 * mock_frame_ceiling_fps(1024)).abs() < 1e-6,
-            "twice the streams is twice the frames at the same pace"
-        );
+        // One delta sits through no sleep at all: bounded by one interval rather than by nothing.
+        assert!((frame_ceiling_fps(1, 1, 20, 1) - 100.0).abs() < 1e-6);
     }
 
     // THE NUMBER THIS BOX ACTUALLY HAS, so a defaults change cannot quietly move the ceiling without a
-    // test noticing. 64 frames 20ms apart is 1.26s per stream; 1024 streams carry 65536 frames in that
-    // time, which is 52013 frames/sec - the figure the 2026-07-29 investigation turned on. The measured
-    // reference that day read 25893 (50% of physics) and the gateway leg 43297 (83%): the gateway beat
-    // the disadvantaged CONTROL by 1.67x while sitting comfortably under the real bound, and a chosen
-    // 1.5x factor discarded it on that basis.
+    // test noticing. An openai lane reads 64 frames over 62 gaps of 20ms, 1.24s; 1024 streams carry
+    // 65536 frames in that time, which is 52852 frames/sec. The measured reference on 2026-07-29 read
+    // 25893 (49% of physics) and the gateway leg 43297 (82%): the gateway beat the disadvantaged
+    // CONTROL by 1.67x while sitting comfortably under the real bound, and a chosen 1.5x factor
+    // discarded it on that basis.
     #[test]
     fn the_ceiling_reproduces_the_bench_boxs_own_measured_night() {
         // Only meaningful on the box's defaults; if either knob is set, the identity above is the test.
         if mock_stream_chunks() != 64 || stream_pacing_interval_ms() != 20 {
             return;
         }
-        let ceiling = mock_frame_ceiling_fps(1024);
+        let ceiling = mock_frame_ceiling_fps(Dialect::Openai, 1024);
         assert!(
-            (ceiling - 52_012.7).abs() < 1.0,
-            "1024 x 64 frames over 1.26s is 52013 frames/sec, got {ceiling}"
+            (ceiling - 52_851.6).abs() < 1.0,
+            "1024 x 64 frames over 1.24s is 52852 frames/sec, got {ceiling}"
         );
         for (leg, observed, want_share) in [
             ("direct control", 25_893.0),
             ("through the gateway", 43_297.0),
         ]
         .iter()
-        .zip([0.4978, 0.8325])
+        .zip([0.4899, 0.8192])
         .map(|((l, o), w)| (*l, *o, w))
         {
             let share = observed / ceiling;
@@ -6378,7 +7212,7 @@ while True:
     // every headroom fraction 0.0 and read as "miles below the rig" on every cell.
     #[test]
     fn no_streams_means_no_frame_rate_to_bound_against() {
-        assert_eq!(mock_frame_ceiling_fps(0), 0.0);
+        assert_eq!(mock_frame_ceiling_fps(Dialect::Openai, 0), 0.0);
     }
 
     // ── engine_fault: exact, and only where an exact bound exists ───────────────────────────────────
@@ -6503,6 +7337,14 @@ mod stream_stop_tests {
             StreamStop::FloorReached { last: 4 },
             StreamStop::SteppedRungFailed { at: 1572 },
             StreamStop::WindowUnavailable { at: 786 },
+            StreamStop::RestartFailed {
+                at: 786,
+                proven: 2048,
+            },
+            StreamStop::RestartUnjudged {
+                at: 786,
+                proven: 2048,
+            },
             StreamStop::BudgetExhausted,
         ];
         let texts: Vec<String> = cases.iter().map(|c| c.describe(proved, budget)).collect();
@@ -6577,18 +7419,24 @@ mod contamination_tests {
     /// subject and is the more dangerous mirror of the bug it fixes.
     #[test]
     fn the_contamination_guard_only_applies_where_draining_could_explain_it() {
-        let fires = |proven: u32, at: u32| proven > STREAM_SETTLE_FREE_BELOW && at <= proven;
-        assert!(fires(4096, 3088), "busbar's real case must be caught");
         assert!(
-            !fires(2, 1),
+            residue_could_explain(4096, 3088),
+            "busbar's real case must be caught"
+        );
+        assert!(
+            residue_could_explain(4096, 4096),
+            "the proven rung itself has been carried too"
+        );
+        assert!(
+            !residue_could_explain(2, 1),
             "a rung failing at c=1 under c=2 has no residue to blame"
         );
         assert!(
-            !fires(4096, 5000),
+            !residue_could_explain(4096, 5000),
             "a failure ABOVE the proven rung is ordinary evidence"
         );
         assert!(
-            !fires(STREAM_SETTLE_FREE_BELOW, 8),
+            !residue_could_explain(STREAM_SETTLE_FREE_BELOW, 8),
             "at or below the settle threshold, no excuse"
         );
     }
@@ -6611,7 +7459,21 @@ mod contamination_tests {
         );
         let detail = stop.describe(6176, 6);
         assert!(detail.contains("unresolved"), "{detail}");
-        assert!(!detail.contains("our rig not having drained"), "{detail}");
+        // It blames neither side: the words the endings that DO blame one use are not in it.
+        for (blame, ending) in [
+            ("a rig failure", StreamStop::WindowUnavailable { at: 3088 }),
+            (
+                "did not recover",
+                StreamStop::GatewayDidNotRecover {
+                    at: 3088,
+                    proven: 4096,
+                    restart_cleared: true,
+                },
+            ),
+        ] {
+            assert!(ending.describe(6176, 6).contains(blame), "{ending:?}");
+            assert!(!detail.contains(blame), "{detail}");
+        }
         // The endings that ARE about the gateway must stay that way, or this variant has just
         // laundered every real failure into a rig excuse.
         assert_eq!(
@@ -6653,13 +7515,7 @@ mod contamination_tests {
     walks through, and an uncapped one is a field sweep whose duration nobody predicted. */
     #[test]
     fn the_stream_settle_is_free_below_the_threshold_and_capped_above_it() {
-        let ms = |c: u32| {
-            if c <= STREAM_SETTLE_FREE_BELOW {
-                0
-            } else {
-                (u64::from(c) * STREAM_SETTLE_MS_PER_1K / 1000).min(STREAM_SETTLE_MAX_MS)
-            }
-        };
+        let ms = blind_settle_ms;
         assert_eq!(ms(1), 0, "a single stream leaves nothing to drain");
         assert_eq!(
             ms(STREAM_SETTLE_FREE_BELOW),
@@ -6816,25 +7672,7 @@ mod stream_error_kind_tests {
 
 #[cfg(test)]
 mod stepdown_tests {
-    /// The step-down rule, extracted so it can be exercised without a rig. Mirrors the branch in
-    /// `cell_streams`: bisect the bracket when there is one, halve only when there is not.
-    fn next_rung(proven_clean: u32, lo: u32, ceiling: u32) -> u32 {
-        let known_good = if proven_clean > 0 {
-            proven_clean.max(lo)
-        } else {
-            lo
-        };
-        if known_good < ceiling {
-            let mid = known_good + (ceiling - known_good) / 2;
-            if mid >= ceiling {
-                known_good
-            } else {
-                mid
-            }
-        } else {
-            ceiling / 2
-        }
-    }
+    use super::*;
 
     /* THE DEFECT THIS REPLACES, ON THE REAL NUMBERS. busbar proved every rung to 4,096, bisected to
     6,176, could not confirm it, and halved to 3,088 - below a concurrency it had already carried
@@ -6962,11 +7800,9 @@ mod gateway_recovery_tests {
         assert_eq!(stop.absent_kind(), Absent::HarnessError);
         assert!(!stop.floor_fallback_ok());
         let d = stop.describe(6176, MAX_CEILING_STEPDOWNS);
-        assert!(
-            d.contains("restart") && d.contains("c=3088") && d.contains("c=4096"),
-            "{d}"
-        );
-        assert!(!d.contains("drained"), "not the rig-drain story: {d}");
+        for part in ["the restart", "c=3088", "c=4096", "a harness fault"] {
+            assert!(d.contains(part), "{part} missing from: {d}");
+        }
     }
 }
 
@@ -6974,37 +7810,56 @@ mod gateway_recovery_tests {
 mod restart_attribution_tests {
     use super::*;
 
-    /* THE RESTART IS AN ATTRIBUTION TEST AND ITS TWO OUTCOMES BLAME OPPOSITE THINGS. Getting this
-    backwards is not a cosmetic error: "a restart fixed it" means the gateway was wedged, while
-    "a restart did not fix it" means a brand-new process still fails, which leaves our host as the
-    only thing that changed. The second is the flattering direction - it would let us print a
-    gateway limitation we caused - so it is the one worth a test. */
-    fn stop_for(restart_cleared: bool, at: u32, proven: u32) -> StreamStop {
-        if restart_cleared {
+    /* THE RESTART IS AN ATTRIBUTION TEST, and getting it backwards is not a cosmetic error: "a restart
+    fixed it" means the gateway was wedged, "a restart did not fix it" proves neither side, and a
+    restart or a window that never happened is OURS and proves nothing at all. */
+    #[test]
+    fn a_restart_that_helps_blames_the_gateway_and_one_that_does_not_stays_unresolved() {
+        let (at, proven) = (4096, 8192);
+        assert_eq!(
+            stop_after_restart(AfterRestart::Held, at, proven),
             StreamStop::GatewayDidNotRecover {
                 at,
                 proven,
-                restart_cleared,
-            }
-        } else {
-            StreamStop::ReconfirmationUnresolved { at, proven }
+                restart_cleared: true
+            },
+            "a restart clearing it proves the old process was wedged - that is the gateway's"
+        );
+        for after in [AfterRestart::StillFails, AfterRestart::NotRestarted] {
+            assert_eq!(
+                stop_after_restart(after, at, proven),
+                StreamStop::ReconfirmationUnresolved { at, proven },
+                "{after:?}: a rung it carried still failing leaves the cause unresolved"
+            );
         }
     }
 
+    // A WINDOW THE RIG COULD NOT TAKE IS NOT A RUNG THAT STILL FAILS, and neither is a restart that
+    // never happened: both are filed as ours, never as an open question about the gateway.
     #[test]
-    fn a_restart_that_helps_blames_the_gateway_and_one_that_does_not_stays_unresolved() {
-        assert_eq!(
-            stop_for(true, 4096, 8192).absent_kind(),
-            Absent::NotMeasured,
-            "a restart clearing it proves the old process was wedged - that is the gateway's"
-        );
-        assert_eq!(
-            stop_for(false, 4096, 8192),
-            StreamStop::ReconfirmationUnresolved {
-                at: 4096,
-                proven: 8192
-            },
-            "a FRESH gateway still failing a rung it carried leaves the cause unresolved"
+    fn a_restart_test_the_rig_could_not_finish_is_the_harnesss_fault() {
+        let (at, proven) = (4096, 8192);
+        for (after, stop) in [
+            (
+                AfterRestart::NoWindow,
+                StreamStop::RestartUnjudged { at, proven },
+            ),
+            (
+                AfterRestart::Failed,
+                StreamStop::RestartFailed { at, proven },
+            ),
+        ] {
+            assert_eq!(stop_after_restart(after, at, proven), stop);
+            assert_eq!(stop.absent_kind(), Absent::HarnessError, "{after:?}");
+            assert!(!stop.floor_fallback_ok(), "{after:?}");
+        }
+        // The rung HAD been driven before the restart, so only the window after it is named as lost.
+        let d = stop_after_restart(AfterRestart::NoWindow, at, proven).describe(proven, 6);
+        assert!(
+            d.contains("failed at c=4096")
+                && d.contains("the window after the restart")
+                && d.contains("could not be taken"),
+            "{d}"
         );
     }
 
@@ -7012,8 +7867,8 @@ mod restart_attribution_tests {
     /// the relation between them - either number alone reads like an ordinary failure.
     #[test]
     fn both_outcomes_explain_themselves_with_both_concurrencies() {
-        for cleared in [true, false] {
-            let d = stop_for(cleared, 4096, 8192).describe(8192, 6);
+        for after in [AfterRestart::Held, AfterRestart::StillFails] {
+            let d = stop_after_restart(after, 4096, 8192).describe(8192, 6);
             assert!(d.contains("c=4096") && d.contains("c=8192"), "{d}");
         }
     }
@@ -7053,18 +7908,19 @@ mod search_simulator {
         /// shortfall, which fails the gate without counting as an errored stream. plano's real
         /// failures had zero errors and looked exactly like this.
         Shortfall { cap: usize },
-        /// Serves up to `cap`, but once it has ever seen more than `wedge_at` concurrent lanes it
-        /// refuses everything from then on, permanently. aisix: seventeen consecutive failures
-        /// including rungs it had just carried.
-        Wedge { cap: usize, wedge_at: usize },
+        /// Serves up to `cap`, but once it has ever seen more than that it refuses everything from
+        /// then on, permanently. aisix: seventeen consecutive failures including rungs it had just
+        /// carried.
+        Wedge { cap: usize },
     }
 
-    /// A synthetic gateway. Returns its address and the counter of peak concurrency it ever saw.
-    fn sim_gateway(model: Model) -> SocketAddr {
+    /// A synthetic gateway. Returns its address and whether it has wedged (1) yet.
+    fn sim_gateway(model: Model) -> (SocketAddr, Arc<AtomicUsize>) {
         let l = TcpListener::bind("127.0.0.1:0").expect("bind");
         let addr = l.local_addr().expect("addr");
         let live = Arc::new(AtomicUsize::new(0));
         let wedged = Arc::new(AtomicUsize::new(0));
+        let has_wedged = Arc::clone(&wedged);
         std::thread::spawn(move || {
             for c in l.incoming() {
                 let Ok(mut c) = c else { continue };
@@ -7112,12 +7968,12 @@ mod search_simulator {
                     window's real concurrency. */
                     std::thread::sleep(std::time::Duration::from_millis(60));
                     let n = live.load(Ordering::SeqCst);
-                    let (cap, short, wedge_at) = match model {
-                        Model::KnifeEdge { cap } => (cap, false, usize::MAX),
-                        Model::Shortfall { cap } => (cap, true, usize::MAX),
-                        Model::Wedge { cap, wedge_at } => (cap, false, wedge_at),
+                    let (cap, short, wedges) = match model {
+                        Model::KnifeEdge { cap } => (cap, false, false),
+                        Model::Shortfall { cap } => (cap, true, false),
+                        Model::Wedge { cap } => (cap, false, true),
                     };
-                    if n > wedge_at {
+                    if wedges && n > cap {
                         wedged.store(1, Ordering::SeqCst);
                     }
                     let stuck = wedged.load(Ordering::SeqCst) == 1;
@@ -7152,19 +8008,25 @@ mod search_simulator {
                 });
             }
         });
-        addr
+        (addr, has_wedged)
     }
 
     fn search(model: Model, lo: u32, hi: u32) -> CellStreams {
-        let gw = sim_gateway(model);
+        search_and_wedge(model, lo, hi).0
+    }
+
+    /// `search`, also saying whether the gateway wedged while it ran.
+    fn search_and_wedge(model: Model, lo: u32, hi: u32) -> (CellStreams, bool) {
+        let (gw, wedged) = sim_gateway(model);
         // THE MOCK NEEDS ITS OWN SERVER. Pointing both legs at one address let the engine's probe and
         // its direct-to-mock reference open lanes that the capacity model counted as load, so a
         // window at c=8 presented far more than eight lanes to a gateway capped at 24 and the search
         // walked down to nothing. The model must see the GATEWAY's lanes and only those.
-        let mock = sim_gateway(Model::KnifeEdge { cap: usize::MAX });
+        let (mock, _) = sim_gateway(Model::KnifeEdge { cap: usize::MAX });
         let cfg = super::tests::cfg_for(gw, mock);
         let id = CellId::new("openai", "openai");
-        sweep_streams_cell(&cfg, &id, lo, hi)
+        let r = sweep_streams_cell(&cfg, &id, lo, hi);
+        (r, wedged.load(Ordering::SeqCst) == 1)
     }
     /* ── the assertions ──────────────────────────────────────────────────────────────────────────
     Each names the real defect it would have caught. They are about CORRECTNESS - the ceiling is
@@ -7261,25 +8123,25 @@ mod search_simulator {
         }
     }
 
-    /* THE WEDGE. Once the gateway stops serving, no number is knowable - so the only correct
-    outcomes are "no number" or "a number at or below the true cap". What must NEVER happen is a
-    number ABOVE the cap, which would be the search publishing the wedge as capacity. */
+    /* THE WEDGE. The climb passes the cap, the gateway stops serving for good, and every window after
+    that fails - so nothing can be confirmed any more and no number may be published, however many
+    rungs were carried on the way up. */
     #[test]
-    fn a_wedged_gateway_never_yields_a_number_above_its_real_ceiling() {
-        let r = search(
-            Model::Wedge {
-                cap: 16,
-                wedge_at: 32,
-            },
-            1,
-            128,
+    fn a_wedged_gateway_publishes_no_number() {
+        let (r, wedged) = search_and_wedge(Model::Wedge { cap: 16 }, 1, 128);
+        assert!(wedged, "the model must actually wedge: {:?}", r.points);
+        assert!(
+            r.points.iter().any(|p| p.passed),
+            "it served before it wedged: {:?}",
+            r.points
         );
-        if let Some(v) = r.concurrency.value().copied() {
-            assert!(
-                (v as f64) <= 16.0 * SLACK,
-                "gateway wedges above 32 and truly carries 16, but the search published {v}"
-            );
-        }
+        assert_eq!(
+            r.concurrency.copied(),
+            None,
+            "nothing it carried could be confirmed after it wedged: {:?}",
+            r.points
+        );
+        assert_eq!(r.concurrency.reason(), Some(&Absent::NotMeasured));
     }
 
     /// Whatever the model, a published rung must have actually held its own windows in the trace.
@@ -7289,10 +8151,7 @@ mod search_simulator {
         for m in [
             Model::KnifeEdge { cap: 20 },
             Model::Shortfall { cap: 20 },
-            Model::Wedge {
-                cap: 12,
-                wedge_at: 48,
-            },
+            Model::Wedge { cap: 12 },
         ] {
             let r = search(m, 1, 64);
             let Some(v) = r.concurrency.value().copied() else {

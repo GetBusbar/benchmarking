@@ -1,0 +1,16 @@
+{
+  "unit_id": "litellm-python-bedrock--bedrock",
+  "gateway": "litellm-python",
+  "cells": "bedrock>bedrock",
+  "snapshot": "result_litellm-python_2026-12-28T02-52-49Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "ap-southeast-6",
+      "reason": "pass",
+      "snapshot": "result_litellm-python_2026-12-28T02-52-49Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}

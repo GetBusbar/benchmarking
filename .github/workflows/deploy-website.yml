@@ -1,4 +1,4 @@
-# Publish onthebench.ai from main: every push that changes results, gateways or the site, nightly
+# Publish onthebench.ai from main: every push that changes results, gateways or the site, every 6 hours
 # (which is also what keeps the GitHub star counts current), and on demand.
 #
 # One pass, one artifact: gen-data.mjs builds site/data.json from gateways/*/definition.json and
@@ -18,7 +18,7 @@ on:
       - "site/**"
       - ".github/workflows/deploy-website.yml"
   schedule:
-    - cron: "0 11 * * *" # 03:00 America/Los_Angeles (PST)
+    - cron: "0 */6 * * *" # every 6 hours UTC (keeps GitHub star counts current)
   workflow_dispatch:
 
 permissions:
@@ -64,6 +64,7 @@ jobs:
           else
             node gateways/fetch-stars.mjs
           fi
+      - run: python3 bench-audit.py
       - run: npm ci --prefix site --ignore-scripts
       - run: node site/gen-data.mjs
       - run: node site/check-consistency.mjs site/data.json

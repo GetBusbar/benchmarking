@@ -1,0 +1,32 @@
+{
+  "unit_id": "portkey-openai-responses--openai-responses",
+  "gateway": "portkey",
+  "cells": "openai-responses>openai-responses",
+  "snapshot": "result_portkey_2026-12-28T02-58-31Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "qualify_retry",
+      "fast_fail": true,
+      "region": "eu-central-2",
+      "az": "eu-central-2c",
+      "reason": "fast-fail pre-benchmark box_qualify in eu-central-2/eu-central-2c (drift=-16.28%, windows=[404460.0, 404628.0, 404201.0])",
+      "observed_rps": 404460.0,
+      "windows_rps": [
+        404460.0,
+        404628.0,
+        404201.0
+      ],
+      "drift_pct": -16.281669150521612,
+      "launch_rounds": 1
+    },
+    {
+      "qualify_attempt": 2,
+      "status": "pass",
+      "region": "ap-south-1",
+      "reason": "pass",
+      "snapshot": "result_portkey_2026-12-28T02-58-31Z.json",
+      "launch_rounds": 2
+    }
+  ]
+}

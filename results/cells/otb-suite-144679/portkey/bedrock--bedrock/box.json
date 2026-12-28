@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-06ec35c286b62196b",
+  "run_id": "otb-suite-144679-portkey-bedrock--bedrock-q1c2",
+  "attempt": 1,
+  "cells": [
+    "bedrock>bedrock"
+  ],
+  "region": "ap-south-2",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T04:46:43Z"
+}

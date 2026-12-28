@@ -1,5 +1,7 @@
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
 import unittest
 
 import box_band
@@ -17,21 +19,21 @@ def units(gateway, n, est=600):
 
 class Units(unittest.TestCase):
     def test_declared_zero_and_untestable_cells_ride_on_the_first_box(self):
-        manifest = {'matrix': ['110000'] + ['000000'] * 5, 'untestable': ['anthropic/openai']}
+        manifest = {'matrix': ['110000'] + ['000000'] * 7, 'untestable': ['anthropic/openai']}
         measured, unsupported = per_cell.classify(manifest)
         self.assertEqual(measured, ['openai>openai', 'openai>openai-responses'])
-        self.assertEqual(len(unsupported), 34)
+        self.assertEqual(len(unsupported), 46)
         got = per_cell.units_for('gw', manifest)
         self.assertEqual(len(got), 2)
         self.assertEqual(got[0]['cells'][0], 'openai>openai')
-        self.assertEqual(len(got[0]['cells']), 35)
+        self.assertEqual(len(got[0]['cells']), 47)
         self.assertEqual(got[1]['cells'], ['openai>openai-responses'])
 
     def test_undeclared_matrix_probes_every_cell(self):
-        self.assertEqual(len(per_cell.units_for('gw', {})), 36)
+        self.assertEqual(len(per_cell.units_for('gw', {})), 48)
 
     def test_a_candidate_names_measurable_cells_only(self):
-        manifest = {'matrix': ['100000'] + ['000000'] * 5}
+        manifest = {'matrix': ['100000'] + ['000000'] * 7}
         self.assertEqual(per_cell.units_for('gw', manifest, ['openai>openai']), [{'gateway': 'gw', 'cells': ['openai>openai']}])
         with self.assertRaisesRegex(ValueError, 'unsupported'):
             per_cell.units_for('gw', manifest, ['cohere>openai'])
@@ -41,7 +43,40 @@ class Units(unittest.TestCase):
     def test_every_current_gateway_expands(self):
         for d in sorted((ROOT / 'gateways').glob('*/definition.json')):
             got = per_cell.units_for(d.parent.name, per_cell.load_manifest(ROOT, d.parent.name))
-            self.assertEqual(sum(len(u['cells']) for u in got), 36, d.parent.name)
+            self.assertEqual(sum(len(u['cells']) for u in got), 48, d.parent.name)
+
+    def test_the_field_buys_one_box_per_declared_cell(self):
+        declared, boxes = {}, {}
+        for d in sorted((ROOT / 'gateways').glob('*/definition.json')):
+            name = d.parent.name
+            definition = json.loads(d.read_text())
+            skip = set(definition.get('untestable') or [])
+            rows = dict(zip(per_cell.EGRESS_DIALECTS, definition['matrix']))
+            rows.update(json.loads((d.parent / 'inbound.json').read_text())['matrix'])
+            declared[name] = sum(bit == '1' and f'{ingress}/{egress}' not in skip for ingress, row in rows.items()
+                                 for egress, bit in zip(per_cell.EGRESS_DIALECTS, row))
+            boxes[name] = len(per_cell.units_for(name, per_cell.load_manifest(ROOT, name)))
+        self.assertEqual(boxes, declared)
+        self.assertEqual(sum(boxes.values()), sum(declared.values()))
+
+    def test_inbound_rows_follow_the_matrix_as_the_engine_loads_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gw = Path(tmp) / 'gateways' / 'gw'
+            gw.mkdir(parents=True)
+            rows = {'ui-message-stream': '000001', 'ag-ui': '100000'}
+            (gw / 'definition.json').write_text(json.dumps({'matrix': ['100000'] + ['000000'] * 5}))
+            (gw / 'inbound.json').write_text(json.dumps({'matrix': rows, 'note': 'n'}))
+            measured, unsupported = per_cell.classify(per_cell.load_manifest(tmp, 'gw'))
+            self.assertEqual(measured, ['openai>openai', 'ag-ui>openai', 'ui-message-stream>bedrock'])
+            self.assertEqual(len(unsupported), 45)
+            for bad in ({'ag-ui': '000000'}, {**rows, 'vertex': '000000'}):
+                (gw / 'inbound.json').write_text(json.dumps({'matrix': bad, 'note': 'n'}))
+                with self.assertRaisesRegex(ValueError, 'must declare exactly'):
+                    per_cell.load_manifest(tmp, 'gw')
+            (gw / 'inbound.json').write_text(json.dumps({'matrix': rows, 'note': 'n'}))
+            (gw / 'definition.json').write_text('{}')
+            with self.assertRaisesRegex(ValueError, '0 rows instead of 6'):
+                per_cell.load_manifest(tmp, 'gw')
 
 
 class Schedule(unittest.TestCase):
@@ -84,11 +119,11 @@ class Band(unittest.TestCase):
             observed = baseline * (1.0 + drift / 100.0)
         return {'rig': {'box_qualify': {'outcome': outcome, 'drift_pct': drift, 'observed_rps': observed, 'baseline_rps': baseline}}}
 
-    def test_two_sided_band(self):
+    def test_one_sided_floor_with_upper_sanity(self):
         self.assertIsNone(box_band.check(self.snap(-7.9), 8))
-        self.assertIsNone(box_band.check(self.snap(+7.9), 8))
+        self.assertIsNone(box_band.check(self.snap(+11.33), 8))
         self.assertIn('outside', box_band.check(self.snap(-9.58), 8))
-        self.assertIn('outside', box_band.check(self.snap(+11.33), 8))
+        self.assertIn('outside', box_band.check(self.snap(+35.0), 8))
 
     def test_absent_reading_or_engine_fail_is_refused(self):
         self.assertIn('no drift', box_band.check(self.snap(None, 'seed'), 8))

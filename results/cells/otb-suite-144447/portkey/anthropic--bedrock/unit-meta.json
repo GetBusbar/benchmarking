@@ -1,0 +1,16 @@
+{
+  "unit_id": "portkey-anthropic--bedrock",
+  "gateway": "portkey",
+  "cells": "anthropic>bedrock",
+  "snapshot": "result_portkey_2026-12-28T02-52-03Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "eu-west-2",
+      "reason": "pass",
+      "snapshot": "result_portkey_2026-12-28T02-52-03Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}

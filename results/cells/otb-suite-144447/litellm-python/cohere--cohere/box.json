@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-021f7521495a37f62",
+  "run_id": "otb-suite-144447-litellm-python-cohere--cohere-q1c1",
+  "attempt": 1,
+  "cells": [
+    "cohere>cohere"
+  ],
+  "region": "il-central-1",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T02:47:50Z"
+}

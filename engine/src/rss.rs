@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 Busbar Inc and contributors
 //
-// RESIDENT MEMORY OF A PROCESS TREE, ported from lib/harness.sh's `_proc_tree_field_mib` and its
-// two callers `_rss_tree_mib` / `_hwm_tree_mib`.
+// RESIDENT MEMORY OF A SET OF PROCESS TREES: the gateway's, plus every companion container's.
+//
+// SUMMED PER PROCESS, so a page several processes map (a forked worker's copy-on-write heap, a shared
+// library) is counted once in EACH of them. That is what `VmRSS` is, and the published memory
+// definition says so.
 //
 // THE CONTRACT (the shell defect this preserves, in types): a live process cannot be 0 KiB
 // resident, so a summed 0 is a measurement failure wearing a real number's clothes, never a real
@@ -172,16 +175,85 @@ fn sum_field_mib<S: ProcSource>(source: &S, root_pid: u32, field: &str) -> Measu
     Measurement::Measured(total_kb as f64 / 1024.0)
 }
 
-/// Sum of `VmRSS` (current resident memory) across `root_pid` and all descendants, in MiB.
-pub fn rss_tree_mib(root_pid: u32) -> Measurement<f64> {
-    sum_field_mib(&RealProc, root_pid, "VmRSS")
+/// Pure core for summing `field` across a set of root PIDs (the gateway plus every companion
+/// container it requires). Every declared root PID must be non-zero and readable: silently omitting
+/// a companion's tree would understate the entrant's real memory footprint.
+pub fn sum_trees_field_mib<S: ProcSource>(
+    source: &S,
+    root_pids: &[u32],
+    field: &str,
+) -> Measurement<f64> {
+    if root_pids.is_empty() || root_pids.contains(&0) {
+        return Measurement::absent_because(Absent::NotMeasured, "no root pid to measure");
+    }
+    if root_pids.len() == 1 {
+        return sum_field_mib(source, root_pids[0], field);
+    }
+    let ppid_map = source.ppid_map();
+    let mut pids = BTreeSet::new();
+    for &root in root_pids {
+        pids.extend(tree_pids(root, &ppid_map));
+    }
+
+    let mut total_kb: u64 = 0;
+    let mut read_any = false;
+    let mut roots_read = BTreeSet::new();
+    for pid in pids {
+        let Some(status) = source.status(pid) else {
+            continue;
+        };
+        let Some(kb) = parse_field_kb(&status, field) else {
+            continue;
+        };
+        read_any = true;
+        if root_pids.contains(&pid) {
+            roots_read.insert(pid);
+        }
+        total_kb += kb;
+    }
+
+    if !read_any {
+        return Measurement::absent_because(
+            Absent::NotMeasured,
+            format!("no /proc entry in the trees rooted at {root_pids:?} was readable"),
+        );
+    }
+    let missing_roots: Vec<u32> = root_pids
+        .iter()
+        .copied()
+        .filter(|r| !roots_read.contains(r))
+        .collect();
+    if !missing_roots.is_empty() {
+        return Measurement::absent_because(
+            Absent::NotMeasured,
+            format!(
+                "{field} of root pid(s) {missing_roots:?} was unreadable while other members were \
+                 readable, so the stack total would be incomplete"
+            ),
+        );
+    }
+    if total_kb == 0 {
+        return Measurement::absent_because(
+            Absent::NotMeasured,
+            format!(
+                "{field} summed to 0 across readable process trees rooted at {root_pids:?}, which \
+                 a live stack cannot be"
+            ),
+        );
+    }
+    Measurement::Measured(total_kb as f64 / 1024.0)
 }
 
-/// Sum of `VmHWM` (the kernel's own per-process high-water mark) across `root_pid` and all
-/// descendants, in MiB. Unlike a periodic `VmRSS` poll, the kernel updates `VmHWM` on every charge,
+/// Sum of `VmRSS` across the gateway tree and every companion tree, in MiB.
+pub fn rss_trees_mib(root_pids: &[u32]) -> Measurement<f64> {
+    sum_trees_field_mib(&RealProc, root_pids, "VmRSS")
+}
+
+/// Sum of `VmHWM` (the kernel's own per-process high-water mark) across the gateway tree and every
+/// companion tree, in MiB. Unlike a periodic `VmRSS` poll, the kernel updates `VmHWM` on every charge,
 /// so it cannot miss a sub-interval spike between polls.
-pub fn hwm_tree_mib(root_pid: u32) -> Measurement<f64> {
-    sum_field_mib(&RealProc, root_pid, "VmHWM")
+pub fn hwm_trees_mib(root_pids: &[u32]) -> Measurement<f64> {
+    sum_trees_field_mib(&RealProc, root_pids, "VmHWM")
 }
 
 // ── the bridge from a declared identity to a process tree ────────────────────────────────────────
@@ -314,6 +386,30 @@ pub fn root_pid(runtime: &Runtime) -> Measurement<u32> {
     root_pid_from(&RealPids, runtime)
 }
 
+/// The root PIDs of the gateway and every companion container it requires. If any required
+/// identity fails to resolve, the whole lookup is absent rather than silently omitting a companion.
+pub fn root_pids(runtime: &Runtime, companions: &[Runtime]) -> Measurement<Vec<u32>> {
+    root_pids_from(&RealPids, runtime, companions)
+}
+
+/// Testable core for resolving the gateway and all companion root PIDs together.
+pub fn root_pids_from<S: PidSource>(
+    source: &S,
+    runtime: &Runtime,
+    companions: &[Runtime],
+) -> Measurement<Vec<u32>> {
+    let mut pids = Vec::with_capacity(1 + companions.len());
+    for rt in std::iter::once(runtime).chain(companions.iter()) {
+        match root_pid_from(source, rt) {
+            Measurement::Measured(pid) => pids.push(pid),
+            Measurement::Absent { reason, detail } => {
+                return Measurement::Absent { reason, detail };
+            }
+        }
+    }
+    Measurement::Measured(pids)
+}
+
 /// The testable core.
 pub fn root_pid_from<S: PidSource>(source: &S, runtime: &Runtime) -> Measurement<u32> {
     let found = match runtime {
@@ -404,6 +500,33 @@ mod pid_tests {
                 (None, None) => PidLookup::NotRunning,
             }
         }
+    }
+
+    // A COMPANION THAT CANNOT BE FOUND VOIDS THE WHOLE LOOKUP. Going on without it would publish the
+    // stack's memory and CPU minus that companion, on a board that ranks both ascending.
+    #[test]
+    fn a_companion_that_does_not_resolve_makes_the_whole_pid_list_absent() {
+        let gateway = Runtime::Docker {
+            container: "gw-bench".into(),
+            run_scope: None,
+        };
+        let companion = Runtime::Native {
+            proc_match: "companion-db".into(),
+        };
+        let mut f = FakePids {
+            docker: Some(10),
+            ..Default::default()
+        };
+        let got = root_pids_from(&f, &gateway, std::slice::from_ref(&companion));
+        assert!(got.value().is_none(), "{got:?}");
+        assert_eq!(got.reason(), Some(&Absent::NotMeasured));
+
+        f.native = Some(20);
+        assert_eq!(
+            root_pids_from(&f, &gateway, &[companion]).value(),
+            Some(&vec![10, 20]),
+            "both resolved: the gateway first, then its companions"
+        );
     }
 
     // OUR LOOKUP FAILING IS NOT THE GATEWAY BEING DOWN. A `docker inspect` that could not reach the
@@ -847,10 +970,46 @@ mod tests {
         fn total_depends_only_on_the_set_of_pids_not_on_path_multiplicity(
             kb1 in 1u64..100_000,
             kb2 in 1u64..100_000,
+            kb3 in 1u64..100_000,
         ) {
-            let star = FakeProc::default().rss(1, kb1).child(2, 1).rss(2, kb2);
-            let chain = FakeProc::default().rss(1, kb1).child(2, 1).rss(2, kb2);
-            prop_assert_eq!(rss(&star, 1).copied(), rss(&chain, 1).copied());
+            let read = |f: FakeProc| f.rss(1, kb1).rss(2, kb2).rss(3, kb3);
+            let star = read(FakeProc::default().child(2, 1).child(3, 1));
+            let chain = read(FakeProc::default().child(2, 1).child(3, 2));
+            let total = Some((kb1 + kb2 + kb3) as f64 / 1024.0);
+            prop_assert_eq!(rss(&star, 1).copied(), total);
+            prop_assert_eq!(rss(&chain, 1).copied(), total);
         }
+    }
+
+    #[test]
+    fn multi_tree_rss_sums_gateway_and_companions_without_double_counting() {
+        // Gateway root 10 (1024 kB) + worker 11 (512 kB); companion root 20 (2048 kB) + worker 21 (512 kB).
+        let f = FakeProc::default()
+            .rss(10, 1024)
+            .child(11, 10)
+            .rss(11, 512)
+            .rss(20, 2048)
+            .child(21, 20)
+            .rss(21, 512);
+        assert_eq!(
+            sum_trees_field_mib(&f, &[10, 20], "VmRSS").copied(),
+            Some(4.0)
+        );
+        // Repeating a root pid must not double count it.
+        assert_eq!(
+            sum_trees_field_mib(&f, &[10, 20, 20], "VmRSS").copied(),
+            Some(4.0)
+        );
+    }
+
+    #[test]
+    fn multi_tree_rss_refuses_partial_total_when_a_companion_root_is_unreadable() {
+        let f = FakeProc::default().rss(10, 1024).child(21, 20).rss(21, 512);
+        let got = sum_trees_field_mib(&f, &[10, 20], "VmRSS");
+        assert_eq!(got.reason(), Some(&Absent::NotMeasured), "{got:?}");
+        assert!(
+            got.detail().is_some_and(|d| d.contains("20")),
+            "detail must identify missing companion root: {got:?}"
+        );
     }
 }

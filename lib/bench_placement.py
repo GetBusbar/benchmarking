@@ -2,6 +2,10 @@
 """Choose from current AWS on-demand prices without changing the benchmark hardware."""
 import datetime
 from decimal import Decimal
+import re
+
+# Service Quotas L-1216C47A, "Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances"; im and is are I.
+STANDARD_FAMILIES={'a','c','d','h','i','im','is','m','r','t','z'}
 
 
 def products(pricing, service, filters):
@@ -20,7 +24,7 @@ def price(product, unit):
     return min(prices) if prices else None
 
 
-def live_prices(sdk, instance_type='m7g.4xlarge', disk_gb=60):
+def live_prices(sdk, instance_type='m7g.4xlarge', disk_gb=200):  # run-on-ec2.sh attaches 200 GB
     pricing=sdk.client('pricing',region_name='us-east-1')  # API endpoint, not placement.
     enabled={r['RegionName'] for r in sdk.client('ec2').describe_regions()['Regions']}
     storage={}
@@ -45,16 +49,19 @@ def live_prices(sdk, instance_type='m7g.4xlarge', disk_gb=60):
     return sorted(rows,key=lambda r:(r['estimated_hour_usd'],r['region']))
 
 
-def capacity(sdk, region, instance_type):
+def capacity(sdk, region, instance_type, needs_vpc=True):
+    """Boxes that fit in a region now. needs_vpc=False when the network already exists: its VPC is not a shortage."""
     ec2=sdk.client('ec2',region_name=region)
-    network_quota=sdk.client('service-quotas',region_name=region).get_service_quota(ServiceCode='vpc',QuotaCode='L-F678F1CE')['Quota']['Value']
-    if len(ec2.describe_vpcs()['Vpcs']) >= network_quota:
-        return {'slots':0,'reason':'regional VPC quota exhausted'}
+    if needs_vpc:
+        network_quota=sdk.client('service-quotas',region_name=region).get_service_quota(ServiceCode='vpc',QuotaCode='L-F678F1CE')['Quota']['Value']
+        if len(ec2.describe_vpcs()['Vpcs']) >= network_quota:
+            return {'slots':0,'reason':'regional VPC quota exhausted'}
     zones=ec2.describe_instance_type_offerings(LocationType='availability-zone',Filters=[{'Name':'instance-type','Values':[instance_type]}])['InstanceTypeOfferings']
     if not zones:return {'slots':0,'reason':'instance type unavailable'}
     quota=sdk.client('service-quotas',region_name=region).get_service_quota(ServiceCode='ec2',QuotaCode='L-1216C47A')['Quota']['Value']
     active=ec2.describe_instances(Filters=[{'Name':'instance-state-name','Values':['pending','running']}])
     types=[i['InstanceType'] for r in active['Reservations'] for i in r['Instances'] if i.get('InstanceLifecycle')!='spot']
+    types=[t for t in types if re.match('[a-z]*',t)[0] in STANDARD_FAMILIES]
     cores={}
     if types:
         cores={t['InstanceType']:t['VCpuInfo']['DefaultVCpus'] for t in ec2.describe_instance_types(InstanceTypes=list(set(types)))['InstanceTypes']}

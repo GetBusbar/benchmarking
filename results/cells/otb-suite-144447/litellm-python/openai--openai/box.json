@@ -1,0 +1,33 @@
+{
+  "instance_id": "i-0ccf9ac41cd2c5966",
+  "run_id": "otb-suite-144447-litellm-python-openai--openai-q1c1",
+  "attempt": 1,
+  "cells": [
+    "openai>openai",
+    "cohere>openai",
+    "bedrock>openai",
+    "ag-ui>openai",
+    "ui-message-stream>openai",
+    "cohere>openai-responses",
+    "bedrock>openai-responses",
+    "ag-ui>openai-responses",
+    "ui-message-stream>openai-responses",
+    "cohere>anthropic",
+    "bedrock>anthropic",
+    "ag-ui>anthropic",
+    "ui-message-stream>anthropic",
+    "cohere>gemini",
+    "bedrock>gemini",
+    "ag-ui>gemini",
+    "ui-message-stream>gemini",
+    "bedrock>cohere",
+    "ag-ui>cohere",
+    "ui-message-stream>cohere",
+    "cohere>bedrock",
+    "ag-ui>bedrock",
+    "ui-message-stream>bedrock"
+  ],
+  "region": "ap-east-2",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T02:47:45Z"
+}

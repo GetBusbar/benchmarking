@@ -55,14 +55,20 @@
 // shape check and its allocations OUTSIDE the critical section, so the lock is held for a handful of
 // moves rather than for a substring scan over the body plus two heap allocations.
 //
-// STREAMING: when (and only when) the request body says "stream":true, the OpenAI and Anthropic
-// paths answer a valid SSE stream instead - role/message_start, then N content deltas paced at a
-// fixed interval, then finish + [DONE] (message_stop for Anthropic). The pacing is the "model
-// generating tokens"; the stream suite measures what a gateway ADDS on top of it. Knobs:
+// STREAMING: every provider dialect streams in that provider's own framing - an opening, then N
+// content deltas paced at a fixed interval, then the closing events. A request asks for it the way the
+// provider's API does: `"stream":true` in the body for OpenAI, Responses, Anthropic and Cohere, and the
+// PATH for the other two (`:streamGenerateContent?alt=sse`, `/converse-stream`,
+// `/invoke-with-response-stream`). OpenAI, Responses, Anthropic, Gemini and Cohere v2 are SSE; Cohere v1
+// is newline-delimited JSON; Bedrock is AWS's binary event stream (eventstream.rs), which is not SSE.
+// The pacing is the "model generating tokens" and is identical in all of them; the stream suite
+// measures what a gateway ADDS on top of it. Knobs:
 //   MOCK_STREAM_CHUNKS=64        content-delta frames per stream
 //   MOCK_STREAM_INTERVAL_MS=20   pause before each content delta after the first
 //   MOCK_STREAM_CHUNK_BYTES=16   text payload bytes per content delta
-// Other protocols (Gemini/Bedrock/Cohere) ignore stream:true and answer their normal JSON.
+// No client-only dialect (AG-UI, the Vercel UI Message Stream) is served: this stands in for model
+// providers, and a gateway that forwarded one here unchanged must not be answered as if it had
+// translated it.
 //
 // HTTPS AND CATCH-ALL DNS (engine v1.2, opt-in by flag): `--tls-port 443` adds a TLS 1.3 listener
 // serving these same handlers (tls.rs), and `--dns 127.0.0.1:53` answers every A query with that
@@ -70,6 +76,7 @@
 // certificate so the engine can make the gateway trust it.
 
 mod dns;
+mod eventstream;
 mod tls;
 
 use std::convert::Infallible;
@@ -86,17 +93,14 @@ use hyper_util::server::conn::auto;
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::ReceiverStream;
 
-// Streaming dispatch compares these two response allocations by identity. Static storage keeps
-// that identity stable across codegen units; const values may be instantiated separately.
-static OPENAI: &[u8] = br#"{"id":"chatcmpl-x","object":"chat.completion","created":1,"model":"mock","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}"#;
+const OPENAI: &[u8] = br#"{"id":"chatcmpl-x","object":"chat.completion","created":1,"model":"mock","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}"#;
 const RESPONSES: &[u8] = br#"{"id":"resp_x","object":"response","created_at":1,"status":"completed","model":"mock","output":[{"type":"message","id":"msg_x","status":"completed","role":"assistant","content":[{"type":"output_text","text":"ok","annotations":[]}]}],"usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":12},"error":null,"incomplete_details":null,"instructions":null,"parallel_tool_calls":true,"tools":[],"tool_choice":"auto","temperature":1.0,"top_p":1.0,"metadata":{},"previous_response_id":null,"truncation":"disabled","max_output_tokens":null,"store":false}"#;
-static ANTHROPIC: &[u8] = br#"{"id":"msg_x","type":"message","role":"assistant","model":"mock","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":2}}"#;
+const ANTHROPIC: &[u8] = br#"{"id":"msg_x","type":"message","role":"assistant","model":"mock","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":2}}"#;
 const GEMINI: &[u8] = br#"{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2,"totalTokenCount":12}}"#;
 // InvokeModel for an Anthropic model on Bedrock answers the Anthropic Messages document as its raw
-// body. Its own static, not ANTHROPIC: the stream dispatch below compares by identity, and an
-// InvokeModel stream is AWS event-stream framing, never Anthropic SSE.
-static BEDROCK_INVOKE: &[u8] = br#"{"id":"msg_bdrk_x","type":"message","role":"assistant","model":"mock","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":2}}"#;
-const BEDROCK: &[u8] = br#"{"output":{"message":{"role":"assistant","content":[{"text":"ok"}]}},"stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":2,"totalTokens":12}}"#;
+// body.
+const BEDROCK_INVOKE: &[u8] = br#"{"id":"msg_bdrk_x","type":"message","role":"assistant","model":"mock","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":2}}"#;
+const BEDROCK: &[u8] = br#"{"output":{"message":{"role":"assistant","content":[{"text":"ok"}]}},"stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":2,"totalTokens":12},"metrics":{"latencyMs":1}}"#;
 const COHERE: &[u8] = br#"{"id":"x","finish_reason":"COMPLETE","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]},"usage":{"tokens":{"input_tokens":10,"output_tokens":2}}}"#;
 // Cohere v1 adapters read top-level text and meta.tokens, not the v2 message envelope.
 const COHERE_V1: &[u8] = br#"{"response_id":"x","generation_id":"x","text":"ok","finish_reason":"COMPLETE","meta":{"api_version":{"version":"1"},"tokens":{"input_tokens":10,"output_tokens":2},"billed_units":{"input_tokens":10,"output_tokens":2}}}"#;
@@ -113,6 +117,9 @@ const MODELS_COHERE: &[u8] = br#"{"models":[{"name":"command-r","endpoints":["ch
 /// the provider is inferred from the request PATH: a gateway configured for the anthropic/gemini/
 /// cohere base uses that provider's models path shape, which carries a distinguishing marker. Order
 /// matters: match the specific provider markers before the generic openai /v1/models fallback.
+///
+/// Anthropic's own path is that same bare /v1/models, so `handle` tells it apart by the
+/// `anthropic-version` header its API requires.
 fn models_for(path: &str) -> &'static [u8] {
     if path.contains("/v1beta/") || path.contains("generateContent") {
         MODELS_GEMINI
@@ -126,10 +133,17 @@ fn models_for(path: &str) -> &'static [u8] {
 }
 
 /// Bedrock InvokeModel (`POST /model/{modelId}/invoke`), as opposed to Converse on the same prefix.
-/// The streaming variant answers the same JSON, like every non-SSE dialect here.
+/// The streaming variant is the same request, answered as an event stream (`stream_lane`).
 fn is_bedrock_invoke(path: &str) -> bool {
     path.contains("/model/")
         && (path.ends_with("/invoke") || path.ends_with("/invoke-with-response-stream"))
+}
+
+/// Gemini's generate routes, streaming or not (`:streamGenerateContent` capitalises the G).
+fn is_gemini(path: &str) -> bool {
+    path.contains("generateContent")
+        || path.contains("streamGenerateContent")
+        || path.contains("/v1beta/")
 }
 
 /// Pick the response body from the request path - protocol detection, ordered so specific paths win.
@@ -144,7 +158,7 @@ fn body_for(path: &str) -> &'static [u8] {
         RESPONSES
     } else if path.contains("/messages") {
         ANTHROPIC
-    } else if path.contains("generateContent") || path.contains("/v1beta/") {
+    } else if is_gemini(path) {
         GEMINI
     } else if path.contains("/converse") || path.contains("/model/") || path.contains("/invoke") {
         BEDROCK
@@ -175,12 +189,23 @@ fn dialect_for(path: &str) -> &'static str {
         "openai-responses"
     } else if path.contains("/messages") {
         "anthropic"
-    } else if path.contains("generateContent") || path.contains("/v1beta/") {
+    } else if is_gemini(path) {
         "gemini"
     } else if path.contains("/converse") || path.contains("/model/") || path.contains("/invoke") {
         "bedrock"
     } else if path.contains("/v2/chat") || path.contains("/v1/chat") {
         "cohere"
+    } else {
+        "other"
+    }
+}
+
+/// The dialect a request is COUNTED under: `dialect_for` its path, for a POST. Every chat endpoint is
+/// one, so any other method on a matching path (a single-model lookup, `GET /v1beta/models/{id}`) is
+/// not a request on the dialect, and counting it would overwrite the record of the one that was.
+fn recorded_dialect(is_post: bool, path: &str) -> &'static str {
+    if is_post {
+        dialect_for(path)
     } else {
         "other"
     }
@@ -380,79 +405,364 @@ fn state_json(rec: &Recorder, recording: bool, egress: &Egress) -> String {
     out
 }
 
-/// The SSE frames for one stream, prebuilt once at boot (Bytes clones are refcount bumps).
-/// `head` goes out immediately, then each `delta` after an interval sleep (first delta is
-/// unpaced so direct-to-mock TTFT stays near zero), then `tail`.
+/// One dialect's stream, prebuilt once at boot (Bytes clones are refcount bumps). `head` goes out
+/// immediately, then each `delta` after an interval sleep (first delta is unpaced so direct-to-mock
+/// TTFT stays near zero), then `tail`.
 ///
 /// The deltas are prebuilt as a VECTOR of `chunks` distinct frames, one per index, with the frame
 /// index embedded in the padding text so no two consecutive content frames are byte-identical. This
 /// costs nothing on the hot path (still a refcount bump per send) but keeps every gateway fair: a
 /// gateway with a repetition/loop guard (e.g. one gateway aborts a stream on identical consecutive
 /// chunks) is not tripped by synthetic identical tokens the way a single reused delta would trip it.
+struct Lane {
+    content_type: &'static str,
+    head: Vec<Bytes>,
+    deltas: Vec<Bytes>,
+    tail: Vec<Bytes>,
+}
+
+const SSE: &str = "text/event-stream";
+
+/// Every stream this mock can send, and the one pace they all share.
 struct StreamFrames {
-    openai_head: Vec<Bytes>,
-    openai_deltas: Vec<Bytes>,
-    openai_tail: Vec<Bytes>,
-    anthropic_head: Vec<Bytes>,
-    anthropic_deltas: Vec<Bytes>,
-    anthropic_tail: Vec<Bytes>,
+    openai: Arc<Lane>,
+    responses: Arc<Lane>,
+    anthropic: Arc<Lane>,
+    gemini: Arc<Lane>,
+    cohere: Arc<Lane>,
+    cohere_v1: Arc<Lane>,
+    bedrock: Arc<Lane>,
+    bedrock_invoke: Arc<Lane>,
     chunks: u32,
     interval: Duration,
 }
 
+/// `data: <json>` and the blank line that dispatches it.
+fn sse_data(json: &str) -> Bytes {
+    Bytes::from(format!("data: {json}\n\n"))
+}
+
+/// The same with an `event:` line, for the protocols that name their events.
+fn sse_event(name: &str, json: &str) -> Bytes {
+    Bytes::from(format!("event: {name}\ndata: {json}\n\n"))
+}
+
+/// An Anthropic Messages stream event by event, as (type, json): the direct API sends it as SSE and
+/// Bedrock's InvokeModelWithResponseStream wraps the same documents in its own framing.
+fn anthropic_events(id: &str, pads: &[String], chunks: u32) -> [Vec<(&'static str, String)>; 3] {
+    [
+        vec![
+            ("message_start", format!(r#"{{"type":"message_start","message":{{"id":"{id}","type":"message","role":"assistant","model":"mock","content":[],"stop_reason":null,"usage":{{"input_tokens":10,"output_tokens":0}}}}}}"#)),
+            ("content_block_start", r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#.to_string()),
+        ],
+        pads.iter()
+            .map(|pad| ("content_block_delta", format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":"{pad}"}}}}"#)))
+            .collect(),
+        vec![
+            ("content_block_stop", r#"{"type":"content_block_stop","index":0}"#.to_string()),
+            ("message_delta", format!(r#"{{"type":"message_delta","delta":{{"stop_reason":"end_turn"}},"usage":{{"output_tokens":{chunks}}}}}"#)),
+            ("message_stop", r#"{"type":"message_stop"}"#.to_string()),
+        ],
+    ]
+}
+
 impl StreamFrames {
     fn build(chunks: u32, interval_ms: u64, chunk_bytes: usize) -> Self {
-        let b = |s: String| Bytes::from(s);
         let width = chunk_bytes.max(1);
         // One distinct payload per frame index: the index (as decimal) followed by 'x' padding to
         // `width` bytes, so frame i differs from frame i-1 but every frame is the same size.
-        let pad_for = |i: u32| -> String {
-            let tag = i.to_string();
-            if tag.len() >= width {
-                // The LOW digits, which always differ between consecutive indices. Keeping the
-                // leading ones made frames 10..19 identical at width 1.
-                tag[tag.len() - width..].to_string()
-            } else {
-                let mut s = tag;
-                s.push_str(&"x".repeat(width - s.len()));
-                s
-            }
+        let pads: Vec<String> = (0..chunks.max(1))
+            .map(|i| {
+                let tag = i.to_string();
+                if tag.len() >= width {
+                    // The LOW digits, which always differ between consecutive indices. Keeping the
+                    // leading ones made frames 10..19 identical at width 1.
+                    tag[tag.len() - width..].to_string()
+                } else {
+                    let mut s = tag;
+                    s.push_str(&"x".repeat(width - s.len()));
+                    s
+                }
+            })
+            .collect();
+        let each =
+            |f: &dyn Fn(&str) -> Bytes| -> Vec<Bytes> { pads.iter().map(|p| f(p)).collect() };
+        // What the client receives in total. The closing Responses events repeat it in full.
+        let text: String = pads
+            .iter()
+            .take(chunks as usize)
+            .map(String::as_str)
+            .collect();
+
+        let [a_head, a_deltas, a_tail] = anthropic_events("msg_x", &pads, chunks);
+        let [i_head, i_deltas, i_tail] = anthropic_events("msg_bdrk_x", &pads, chunks);
+        let named = |v: Vec<(&'static str, String)>| -> Vec<Bytes> {
+            v.iter().map(|(name, json)| sse_event(name, json)).collect()
         };
-        let openai_deltas: Vec<Bytes> = (0..chunks.max(1)).map(|i| {
-            let pad = pad_for(i);
-            b(format!("data: {{\"id\":\"chatcmpl-x\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"mock\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{pad}\"}},\"finish_reason\":null}}]}}\n\n"))
-        }).collect();
-        let anthropic_deltas: Vec<Bytes> = (0..chunks.max(1)).map(|i| {
-            let pad = pad_for(i);
-            b(format!("event: content_block_delta\ndata: {{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{{\"type\":\"text_delta\",\"text\":\"{pad}\"}}}}\n\n"))
-        }).collect();
+        let wrapped = |v: Vec<(&'static str, String)>| -> Vec<Bytes> {
+            v.iter()
+                .map(|(_, json)| eventstream::invoke_chunk(json))
+                .collect()
+        };
+
+        // The Responses sequence_number counts every event of the stream from 0: four opening events,
+        // then the deltas, then the closing four.
+        let r_event = |name: &str, seq: usize, rest: &str| {
+            sse_event(
+                name,
+                &format!(r#"{{"type":"{name}","sequence_number":{seq},{rest}}}"#),
+            )
+        };
+        let r_response = |status: &str, output: &str, usage: &str| {
+            format!(
+                r#""response":{{"id":"resp_x","object":"response","created_at":1,"status":"{status}","model":"mock","output":[{output}],"usage":{usage},"error":null,"incomplete_details":null,"instructions":null,"parallel_tool_calls":true,"tools":[],"tool_choice":"auto","temperature":1.0,"top_p":1.0,"metadata":{{}},"previous_response_id":null,"truncation":"disabled","max_output_tokens":null,"store":false}}"#
+            )
+        };
+        let r_item = |status: &str, content: &str| {
+            format!(
+                r#"{{"type":"message","id":"msg_x","status":"{status}","role":"assistant","content":[{content}]}}"#
+            )
+        };
+        let r_part =
+            |text: &str| format!(r#"{{"type":"output_text","text":"{text}","annotations":[]}}"#);
+        let r_at = r#""item_id":"msg_x","output_index":0,"content_index":0"#;
+        let r_end = 4 + chunks as usize;
+        let r_done = r_item("completed", &r_part(&text));
+        let r_usage = format!(
+            r#"{{"input_tokens":10,"input_tokens_details":{{"cached_tokens":0,"cache_write_tokens":0}},"output_tokens":{chunks},"output_tokens_details":{{"reasoning_tokens":0}},"total_tokens":{}}}"#,
+            u64::from(chunks) + 10
+        );
+
+        let gemini = |text: &str, finish: &str, usage: &str| {
+            sse_data(&format!(
+                r#"{{"candidates":[{{"content":{{"role":"model","parts":[{{"text":"{text}"}}]}}{finish},"index":0}}]{usage},"modelVersion":"mock"}}"#
+            ))
+        };
+        let ndjson = |json: String| Bytes::from(json + "\n");
+
         StreamFrames {
-            openai_head: vec![b(r#"data: {"id":"chatcmpl-x","object":"chat.completion.chunk","created":1,"model":"mock","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}"#.to_string() + "\n\n")],
-            openai_deltas,
-            openai_tail: vec![
-                b(r#"data: {"id":"chatcmpl-x","object":"chat.completion.chunk","created":1,"model":"mock","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#.to_string() + "\n\n"),
-                b("data: [DONE]\n\n".to_string()),
-            ],
-            anthropic_head: vec![
-                b("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_x\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"mock\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":0}}}\n\n".to_string()),
-                b("event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n".to_string()),
-            ],
-            anthropic_deltas,
-            anthropic_tail: vec![
-                b("event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n".to_string()),
-                b(format!("event: message_delta\ndata: {{\"type\":\"message_delta\",\"delta\":{{\"stop_reason\":\"end_turn\"}},\"usage\":{{\"output_tokens\":{chunks}}}}}\n\n")),
-                b("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n".to_string()),
-            ],
+            openai: Arc::new(Lane {
+                content_type: SSE,
+                head: vec![sse_data(
+                    r#"{"id":"chatcmpl-x","object":"chat.completion.chunk","created":1,"model":"mock","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}"#,
+                )],
+                deltas: each(&|pad| {
+                    sse_data(&format!(
+                        r#"{{"id":"chatcmpl-x","object":"chat.completion.chunk","created":1,"model":"mock","choices":[{{"index":0,"delta":{{"content":"{pad}"}},"finish_reason":null}}]}}"#
+                    ))
+                }),
+                tail: vec![
+                    sse_data(
+                        r#"{"id":"chatcmpl-x","object":"chat.completion.chunk","created":1,"model":"mock","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#,
+                    ),
+                    sse_data("[DONE]"),
+                ],
+            }),
+            responses: Arc::new(Lane {
+                content_type: SSE,
+                head: vec![
+                    r_event(
+                        "response.created",
+                        0,
+                        &r_response("in_progress", "", "null"),
+                    ),
+                    r_event(
+                        "response.in_progress",
+                        1,
+                        &r_response("in_progress", "", "null"),
+                    ),
+                    r_event(
+                        "response.output_item.added",
+                        2,
+                        &format!(r#""output_index":0,"item":{}"#, r_item("in_progress", "")),
+                    ),
+                    r_event(
+                        "response.content_part.added",
+                        3,
+                        &format!(r#"{r_at},"part":{}"#, r_part("")),
+                    ),
+                ],
+                deltas: pads
+                    .iter()
+                    .enumerate()
+                    .map(|(i, pad)| {
+                        r_event(
+                            "response.output_text.delta",
+                            4 + i,
+                            &format!(r#"{r_at},"delta":"{pad}","logprobs":[]"#),
+                        )
+                    })
+                    .collect(),
+                tail: vec![
+                    r_event(
+                        "response.output_text.done",
+                        r_end,
+                        &format!(r#"{r_at},"text":"{text}","logprobs":[]"#),
+                    ),
+                    r_event(
+                        "response.content_part.done",
+                        r_end + 1,
+                        &format!(r#"{r_at},"part":{}"#, r_part(&text)),
+                    ),
+                    r_event(
+                        "response.output_item.done",
+                        r_end + 2,
+                        &format!(r#""output_index":0,"item":{r_done}"#),
+                    ),
+                    r_event(
+                        "response.completed",
+                        r_end + 3,
+                        &r_response("completed", &r_done, &r_usage),
+                    ),
+                ],
+            }),
+            anthropic: Arc::new(Lane {
+                content_type: SSE,
+                head: named(a_head),
+                deltas: named(a_deltas),
+                tail: named(a_tail),
+            }),
+            // Gemini has no opening event: its first chunk already carries text.
+            gemini: Arc::new(Lane {
+                content_type: SSE,
+                head: Vec::new(),
+                deltas: each(&|pad| gemini(pad, "", "")),
+                tail: vec![gemini(
+                    "",
+                    r#","finishReason":"STOP""#,
+                    &format!(
+                        r#","usageMetadata":{{"promptTokenCount":10,"candidatesTokenCount":{chunks},"totalTokenCount":{}}}"#,
+                        u64::from(chunks) + 10
+                    ),
+                )],
+            }),
+            cohere: Arc::new(Lane {
+                content_type: SSE,
+                head: vec![
+                    sse_event(
+                        "message-start",
+                        r#"{"type":"message-start","id":"x","delta":{"message":{"role":"assistant","content":[],"tool_plan":"","tool_calls":[],"citations":[]}}}"#,
+                    ),
+                    sse_event(
+                        "content-start",
+                        r#"{"type":"content-start","index":0,"delta":{"message":{"content":{"type":"text","text":""}}}}"#,
+                    ),
+                ],
+                deltas: each(&|pad| {
+                    sse_event(
+                        "content-delta",
+                        &format!(
+                            r#"{{"type":"content-delta","index":0,"delta":{{"message":{{"content":{{"text":"{pad}"}}}}}}}}"#
+                        ),
+                    )
+                }),
+                tail: vec![
+                    sse_event("content-end", r#"{"type":"content-end","index":0}"#),
+                    sse_event(
+                        "message-end",
+                        &format!(
+                            r#"{{"type":"message-end","delta":{{"finish_reason":"COMPLETE","usage":{{"billed_units":{{"input_tokens":10,"output_tokens":{chunks}}},"tokens":{{"input_tokens":10,"output_tokens":{chunks}}}}}}}}}"#
+                        ),
+                    ),
+                ],
+            }),
+            cohere_v1: Arc::new(Lane {
+                content_type: "application/stream+json",
+                head: vec![ndjson(
+                    r#"{"is_finished":false,"event_type":"stream-start","generation_id":"x"}"#
+                        .to_string(),
+                )],
+                deltas: each(&|pad| {
+                    ndjson(format!(
+                        r#"{{"is_finished":false,"event_type":"text-generation","text":"{pad}"}}"#
+                    ))
+                }),
+                tail: vec![ndjson(format!(
+                    r#"{{"is_finished":true,"event_type":"stream-end","finish_reason":"COMPLETE","response":{{"response_id":"x","generation_id":"x","text":"{text}","finish_reason":"COMPLETE","meta":{{"api_version":{{"version":"1"}},"tokens":{{"input_tokens":10,"output_tokens":{chunks}}},"billed_units":{{"input_tokens":10,"output_tokens":{chunks}}}}}}}}}"#
+                ))],
+            }),
+            // A real ConverseStream opens a text block with its first delta; contentBlockStart is for
+            // tool use.
+            bedrock: Arc::new(Lane {
+                content_type: eventstream::CONTENT_TYPE,
+                head: vec![eventstream::event(
+                    "messageStart",
+                    r#"{"role":"assistant"}"#,
+                )],
+                deltas: each(&|pad| {
+                    eventstream::event(
+                        "contentBlockDelta",
+                        &format!(r#"{{"contentBlockIndex":0,"delta":{{"text":"{pad}"}}}}"#),
+                    )
+                }),
+                tail: vec![
+                    eventstream::event("contentBlockStop", r#"{"contentBlockIndex":0}"#),
+                    eventstream::event("messageStop", r#"{"stopReason":"end_turn"}"#),
+                    eventstream::event(
+                        "metadata",
+                        &format!(
+                            r#"{{"usage":{{"inputTokens":10,"outputTokens":{chunks},"totalTokens":{}}},"metrics":{{"latencyMs":1}}}}"#,
+                            u64::from(chunks) + 10
+                        ),
+                    ),
+                ],
+            }),
+            bedrock_invoke: Arc::new(Lane {
+                content_type: eventstream::CONTENT_TYPE,
+                head: wrapped(i_head),
+                deltas: wrapped(i_deltas),
+                tail: wrapped(i_tail),
+            }),
             chunks,
             interval: Duration::from_millis(interval_ms),
         }
     }
 }
 
-/// Does the request body ask for streaming? Cheap substring scan - no JSON parse on the hot path.
+/// The stream this request asked for, or `None` for a request that wants one JSON document.
+///
+/// Asked the way each provider's own API is asked, so the routing mirrors `body_for`: the path decides
+/// for Gemini and Bedrock, the body's `stream` flag for the rest. Gemini without `alt=sse` answers a
+/// JSON array on the real API; no gateway in the field asks for that, so it gets the plain document.
+fn stream_lane<'a>(
+    frames: &'a StreamFrames,
+    path: &str,
+    query: Option<&str>,
+    body: &[u8],
+) -> Option<&'a Arc<Lane>> {
+    if path.ends_with("/models") || path.contains("/models?") {
+        return None;
+    }
+    let asked = wants_stream(body);
+    match dialect_for(path) {
+        "bedrock" if path.ends_with("/invoke-with-response-stream") => Some(&frames.bedrock_invoke),
+        "bedrock" => path
+            .ends_with("/converse-stream")
+            .then_some(&frames.bedrock),
+        "gemini" => {
+            let sse = query.is_some_and(|q| q.split('&').any(|p| p == "alt=sse"));
+            (sse && path.ends_with(":streamGenerateContent")).then_some(&frames.gemini)
+        }
+        "openai-responses" => asked.then_some(&frames.responses),
+        "anthropic" => asked.then_some(&frames.anthropic),
+        "cohere" if path.contains("/v2/chat") => asked.then_some(&frames.cohere),
+        "cohere" => asked.then_some(&frames.cohere_v1),
+        // The openai chat path, and the unrecognized paths `body_for` answers as openai.
+        _ => asked.then_some(&frames.openai),
+    }
+}
+
+/// Does the request body ask for streaming? Cheap substring scan - no JSON parse on the hot path -
+/// that takes whatever whitespace JSON allows around the colon.
 fn wants_stream(body: &[u8]) -> bool {
-    body.windows(13).any(|w| w == b"\"stream\":true")
-        || body.windows(14).any(|w| w == b"\"stream\": true")
+    const KEY: &[u8] = b"\"stream\"";
+    body.windows(KEY.len()).enumerate().any(|(i, w)| {
+        w == KEY
+            && body[i + KEY.len()..]
+                .trim_ascii_start()
+                .strip_prefix(b":")
+                .is_some_and(|v| v.trim_ascii_start().starts_with(b"true"))
+    })
 }
 
 // Same cap engine/src/http.rs enforces on the client side (MAX_BODY_BYTES there). A gateway (or a
@@ -483,48 +793,42 @@ async fn send_frame(
     )
 }
 
-fn sse_response(frames: Arc<StreamFrames>, anthropic: bool, ttft_ms: u64) -> Response<OutBody> {
+/// Send one lane, pacing its deltas at `interval`.
+fn stream_response(
+    lane: Arc<Lane>,
+    chunks: u32,
+    interval: Duration,
+    ttft_ms: u64,
+) -> Response<OutBody> {
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(8);
+    let content_type = lane.content_type;
     tokio::spawn(async move {
         if ttft_ms > 0 {
             tokio::time::sleep(Duration::from_millis(ttft_ms)).await;
         }
-        let (head, deltas, tail) = if anthropic {
-            (
-                &frames.anthropic_head,
-                &frames.anthropic_deltas,
-                &frames.anthropic_tail,
-            )
-        } else {
-            (
-                &frames.openai_head,
-                &frames.openai_deltas,
-                &frames.openai_tail,
-            )
-        };
-        for f in head {
+        for f in &lane.head {
             if !send_frame(&tx, f.clone()).await {
                 return;
             }
         }
-        for i in 0..frames.chunks {
+        // `chunks` of 0 sends none of the (never empty) delta vector. The frames are distinct per
+        // index (index embedded in the pad) so a gateway repeat-guard is fair.
+        for (i, delta) in lane.deltas.iter().take(chunks as usize).enumerate() {
             if i > 0 {
-                tokio::time::sleep(frames.interval).await;
+                tokio::time::sleep(interval).await;
             }
-            // distinct frame per index (index embedded in the pad) so a gateway repeat-guard is fair
-            let delta = &deltas[(i as usize) % deltas.len()];
             if !send_frame(&tx, delta.clone()).await {
                 return;
             }
         }
-        for f in tail {
+        for f in &lane.tail {
             if !send_frame(&tx, f.clone()).await {
                 return;
             }
         }
     });
     Response::builder()
-        .header("content-type", "text/event-stream")
+        .header("content-type", content_type)
         .header("cache-control", "no-cache")
         .body(StreamBody::new(ReceiverStream::new(rx)).boxed())
         .unwrap()
@@ -540,8 +844,10 @@ async fn handle(
     over_tls: bool,
 ) -> Result<Response<OutBody>, Infallible> {
     let path = req.uri().path().to_string();
+    let query = req.uri().query().map(str::to_string);
+    let is_post = req.method() == hyper::Method::POST;
     if over_tls {
-        egress.count_tls(dialect_for(&path));
+        egress.count_tls(recorded_dialect(is_post, &path));
     }
     // The run CA's certificate, for the engine to add to the gateway's trust bundle. 404 when the
     // TLS listener is off, so a caller can tell "no HTTPS on this mock" from an empty answer.
@@ -576,8 +882,8 @@ async fn handle(
     // TURN RECORDING ON AND OFF WHILE THE MOCK RUNS. The harness needs the recorder for one request
     // per cell and drives millions more through this process for its load windows; leaving recording
     // on for those would slow the mock, and the mock's own throughput is the reference every
-    // gateway's number is judged against, so it would suppress real gateway measurements as
-    // mock-bound. A body that says neither on nor off is REFUSED rather than defaulted: a caller who
+    // gateway's number is judged against, so it would understate every published number, with nothing
+    // to flag it. A body that says neither on nor off is REFUSED rather than defaulted: a caller who
     // believes it enabled the recorder and did not would read an empty record as a gateway failing to
     // translate.
     if path == "/__mock/record" {
@@ -608,7 +914,11 @@ async fn handle(
                 .unwrap(),
         });
     }
-    let body = body_for(&path);
+    let body = if path.ends_with("/v1/models") && req.headers().contains_key("anthropic-version") {
+        MODELS_ANTHROPIC
+    } else {
+        body_for(&path)
+    };
     // Drain the request body so the connection stays keep-alive; only the stream flag is looked at.
     // Capped at MAX_BODY_BYTES: an unbounded read here lets one oversized (or buggy) gateway request
     // exhaust this process's memory over an 8-hour run.
@@ -631,7 +941,7 @@ async fn handle(
         // allocations on every request - a serialization point in the one process whose throughput is
         // the reference every gateway's number is judged against. The critical section is now three
         // moves.
-        let d = dialect_for(&path);
+        let d = recorded_dialect(is_post, &path);
         let body_ok = request_shape_ok_at(d, &path, &reqbody);
         let last_path = path.clone();
         let last_snippet = String::from_utf8_lossy(&reqbody[..reqbody.len().min(200)]).into_owned();
@@ -642,8 +952,13 @@ async fn handle(
         r.last_path = last_path;
         r.last_snippet = last_snippet;
     }
-    if wants_stream(&reqbody) && (std::ptr::eq(body, OPENAI) || std::ptr::eq(body, ANTHROPIC)) {
-        return Ok(sse_response(frames, std::ptr::eq(body, ANTHROPIC), ttft_ms));
+    if let Some(lane) = stream_lane(&frames, &path, query.as_deref(), &reqbody) {
+        return Ok(stream_response(
+            lane.clone(),
+            frames.chunks,
+            frames.interval,
+            ttft_ms,
+        ));
     }
     if ttft_ms > 0 {
         tokio::time::sleep(Duration::from_millis(ttft_ms)).await;
@@ -694,9 +1009,38 @@ fn bind_listener(addr: SocketAddr) -> std::io::Result<TcpListener> {
     socket.listen(LISTEN_BACKLOG)
 }
 
+/// The plain listener's port: `-port`/`--port`, or 8000 when neither is given. A flag with no value,
+/// or one that is not a port, is the caller's to refuse (the value and why): defaulting it left the
+/// mock listening where nobody looks for it, and so would 0, which asks the kernel to pick one.
+fn port_arg(args: &[String]) -> Result<u16, (&str, String)> {
+    let Some(i) = args.iter().position(|a| a == "-port" || a == "--port") else {
+        return Ok(8000);
+    };
+    let Some(v) = args.get(i + 1) else {
+        return Err(("", "a value is required".to_string()));
+    };
+    match v.trim().parse::<u16>() {
+        Ok(p) if p != 0 => Ok(p),
+        Ok(_) => Err((v.as_str(), "port 0".to_string())),
+        Err(e) => Err((v.as_str(), e.to_string())),
+    }
+}
+
+/// Concurrent streams allowed on one HTTP/2 connection. hyper's default is 200, and a gateway that
+/// multiplexes everything onto one connection queues the rest inside itself, which publishes the
+/// mock's cap as the gateway's ceiling. Above the host's own connection ceiling (32,768), so it never
+/// binds; a number rather than no limit, because a client told of no limit may assume a low one.
+const MAX_H2_STREAMS: u32 = 65_536;
+
+/// The one connection builder behind both listeners.
+fn conn_builder() -> auto::Builder<TokioExecutor> {
+    let mut builder = auto::Builder::new(TokioExecutor::new());
+    builder.http2().max_concurrent_streams(MAX_H2_STREAMS);
+    builder
+}
+
 #[tokio::main]
 async fn main() {
-    let mut port: u16 = 8000;
     let args: Vec<String> = std::env::args().collect();
     // The tree this binary was built from, from the same build.rs stamp as the engine.
     if args.len() == 2 && args[1] == "build-commit" {
@@ -707,11 +1051,7 @@ async fn main() {
         println!("{}", env!("OTB_ENGINE_COMMIT"));
         return;
     }
-    if let Some(i) = args.iter().position(|a| a == "-port" || a == "--port") {
-        if let Some(v) = args.get(i + 1) {
-            port = v.parse().unwrap_or(8000);
-        }
-    }
+    let port = port_arg(&args).unwrap_or_else(|(v, why)| refuse_knob("--port", v, &why));
     // TRIMMED, for the reason the block below spells out at length: this knob sat three lines above a
     // comment explaining that exact bug for its neighbours and did not have the fix itself. A value
     // carrying whitespace - a shell export, a CI variable, a generated env file's trailing newline -
@@ -778,9 +1118,9 @@ async fn main() {
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     // Retry the bind for up to 20s on failure: the harness may relaunch the mock (after pkill'ing the
     // previous one) before the old process has released the port, so a transient EADDRINUSE here must
-    // not be fatal on the first try. lib/harness.sh's mock_stop_wait is the primary defense (it waits
-    // for the port to actually free); this retry only covers the race it occasionally still loses.
-    // Still fatal if the port never frees within the deadline.
+    // not be fatal on the first try. THIS RETRY IS THE DEFENCE: the runner kills the old mock and
+    // sleeps a second, and nothing waits for the port itself. Still fatal if the port never frees
+    // within the deadline.
     let listener = bind_retrying(addr).await;
     eprintln!("mock listening on {addr} (ttft={ttft_ms}ms, proto=h1+h2c, stream={s_chunks}x{s_bytes}B@{s_interval}ms on stream:true) - OpenAI/Responses/Anthropic/Gemini/Bedrock/Cohere");
     // Backstop against unbounded in-flight connections over an 8-hour run (a leak or a runaway
@@ -858,7 +1198,7 @@ async fn main() {
             // provider) exercise that path, while h1-only gateways are served exactly as before. No
             // TLS: keeps the mock cheap so it stays off the critical path. (An opt-in TLS+ALPN variant
             // can be added later for a separate full-realism column.)
-            let _ = auto::Builder::new(TokioExecutor::new())
+            let _ = conn_builder()
                 .serve_connection(
                     io,
                     service_fn(move |r| {
@@ -946,7 +1286,7 @@ async fn serve_tls(
                         return;
                     }
                 };
-            let _ = auto::Builder::new(TokioExecutor::new())
+            let _ = conn_builder()
                 .serve_connection(
                     TokioIo::new(tls),
                     service_fn(move |r| {
@@ -969,17 +1309,83 @@ async fn serve_tls(
 #[cfg(test)]
 mod tests {
     use super::{
-        body_for, dialect_for, handle, invoke_shape_ok, is_bedrock_invoke, json_escape, models_for,
-        request_shape_ok, request_shape_ok_at, send_frame, state_json, wants_recording,
-        wants_stream, Arc, BodyExt, Bytes, Egress, Frame, Full, Limited, RecordFlag, Recorder,
-        StreamFrames, ANTHROPIC, BEDROCK_INVOKE, DIALECTS, MAX_BODY_BYTES, OPENAI,
-        SSE_SEND_TIMEOUT,
+        body_for, conn_builder, dialect_for, handle, invoke_shape_ok, is_bedrock_invoke,
+        json_escape, models_for, port_arg, request_shape_ok, request_shape_ok_at, send_frame,
+        state_json, stream_lane, stream_response, wants_recording, wants_stream, Arc, BodyExt,
+        Bytes, Duration, Egress, Frame, Lane, RecordFlag, Recorder, StreamFrames, ANTHROPIC,
+        BEDROCK_INVOKE, DIALECTS, MAX_BODY_BYTES, OPENAI, SSE_SEND_TIMEOUT,
     };
     use hyper::service::service_fn;
     use hyper_util::rt::TokioIo;
     use std::convert::Infallible;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
+
+    /// `handle` on a loopback port, behind the same connection builder `main` serves it with.
+    async fn serve_mock(ttft_ms: u64, recording: bool) -> std::net::SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let frames = Arc::new(StreamFrames::build(1, 0, 1));
+        let recorder: Arc<Recorder> = Arc::default();
+        let recording = Arc::new(RecordFlag::new(recording));
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let frames = frames.clone();
+                let recorder = recorder.clone();
+                let recording = recording.clone();
+                tokio::spawn(async move {
+                    let _ = conn_builder()
+                        .serve_connection(
+                            TokioIo::new(stream),
+                            service_fn(move |r| {
+                                handle(
+                                    r,
+                                    ttft_ms,
+                                    frames.clone(),
+                                    recorder.clone(),
+                                    recording.clone(),
+                                    Arc::default(),
+                                    false,
+                                )
+                            }),
+                        )
+                        .await;
+                });
+            }
+        });
+        addr
+    }
+
+    /// One HTTP/1.1 request on its own connection, returning the raw response.
+    async fn call(addr: std::net::SocketAddr, method: &str, path: &str, body: &str) -> String {
+        call_with(addr, method, path, "", body).await
+    }
+
+    /// `call` with extra header lines, each ending in CRLF.
+    async fn call_with(
+        addr: std::net::SocketAddr,
+        method: &str,
+        path: &str,
+        headers: &str,
+        body: &str,
+    ) -> String {
+        let mut c = match TcpStream::connect(addr).await {
+            Ok(c) => c,
+            Err(e) => panic!("test client connect must succeed: {e}"),
+        };
+        let req = format!(
+            "{method} {path} HTTP/1.1\r\nHost: x\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        if let Err(e) = c.write_all(req.as_bytes()).await {
+            panic!("writing the request must succeed: {e}");
+        }
+        let mut resp = Vec::new();
+        if let Err(e) = c.read_to_end(&mut resp).await {
+            panic!("reading the response must succeed: {e}");
+        }
+        String::from_utf8_lossy(&resp).into_owned()
+    }
 
     // The mock must serve every dialect identically and the matrix's leg-3 body_ok must PROVE the
     // gateway spoke that dialect's request shape. These tests pin request_shape_ok per dialect,
@@ -1118,6 +1524,18 @@ mod tests {
         }
     }
 
+    // `metrics.latencyMs` is a documented member of a Converse response; a gateway that decodes
+    // strictly refuses a reply without it, and the cell is charged to the gateway.
+    #[test]
+    fn the_converse_body_carries_its_documented_members() {
+        let v: serde_json::Value =
+            serde_json::from_slice(body_for("/model/m/converse")).expect("valid json");
+        assert_eq!(v["output"]["message"]["content"][0]["text"], "ok");
+        assert_eq!(v["stopReason"], "end_turn");
+        assert_eq!(v["usage"]["totalTokens"], 12);
+        assert!(v["metrics"]["latencyMs"].is_u64());
+    }
+
     // An UNRECOGNIZED path still gets a valid answer rather than a broken one, because a gateway
     // whose egress path we did not anticipate must not be published as failing against the mock.
     // The safe default is the openai body, which is why dialect_for reports "other" instead: the
@@ -1159,6 +1577,20 @@ mod tests {
         assert!(String::from_utf8_lossy(body_for("/v1/models?limit=100")).contains("gpt-4o-mini"));
     }
 
+    // Anthropic and OpenAI list models on the same path; an Anthropic client says which it is.
+    #[tokio::test]
+    async fn an_anthropic_client_on_the_shared_models_path_gets_anthropics_list() {
+        let addr = serve_mock(0, false).await;
+        let version = "anthropic-version: 2023-06-01\r\n";
+        let r = call_with(addr, "GET", "/v1/models?limit=100", version, "").await;
+        assert!(
+            r.contains("claude-3-5-sonnet") && !r.contains("gpt-4o"),
+            "{r}"
+        );
+        let r = call(addr, "GET", "/v1/models?limit=100", "").await;
+        assert!(r.contains("gpt-4o-mini") && !r.contains("claude"), "{r}");
+    }
+
     // ── stream detection ────────────────────────────────────────────────────────────────────────
 
     // The whole streaming suite hangs off this one substring scan. A false negative answers plain
@@ -1166,13 +1598,18 @@ mod tests {
     // non-stream; a false positive opens an SSE stream to a client waiting for a JSON document,
     // which reads as a gateway timeout. Both directions publish a wrong number rather than an error.
     #[test]
-    fn a_stream_request_is_detected_with_or_without_the_space_after_the_colon() {
-        assert!(wants_stream(
-            br#"{"model":"m","stream":true,"messages":[]}"#
-        ));
-        assert!(wants_stream(
-            br#"{"model":"m","stream": true,"messages":[]}"#
-        ));
+    fn a_stream_request_is_detected_whatever_whitespace_surrounds_the_colon() {
+        for body in [
+            r#"{"model":"m","stream":true,"messages":[]}"#,
+            r#"{"model":"m","stream": true,"messages":[]}"#,
+            r#"{"model":"m","stream" : true,"messages":[]}"#,
+            r#"{"model":"m","stream" :true}"#,
+            "{\n\t\"stream\"\r\n\t:\n\t\ttrue\n}",
+            // The first match of the key is not the one that carries the flag.
+            r#"{"tags":["stream"],"stream":  true}"#,
+        ] {
+            assert!(wants_stream(body.as_bytes()), "{body}");
+        }
     }
 
     #[test]
@@ -1184,36 +1621,275 @@ mod tests {
         assert!(!wants_stream(
             br#"{"stream_options":{"include_usage":true}}"#
         ));
-        // Shorter than the marker itself: the windowed scan must not panic on a tiny body.
-        assert!(!wants_stream(b""));
-        assert!(!wants_stream(b"{}"));
+        for body in [
+            r#"{"stream" : false}"#,
+            r#"{"stream":"true"}"#,
+            r#"{"stream":null,"store":true}"#,
+            r#"{"tags":["stream"],"store":true}"#,
+            // Shorter than the marker, or cut off inside it: the scan must not run past the end.
+            "",
+            "{}",
+            r#"{"stream""#,
+            r#"{"stream": "#,
+        ] {
+            assert!(!wants_stream(body.as_bytes()), "{body}");
+        }
     }
 
-    // Only the openai and anthropic paths synthesise a stream; the others answer their normal JSON
-    // even when asked to stream, and the harness records that as untestable rather than measuring
-    // it. The handler decides by asking whether the body it picked is the openai or the anthropic
-    // one, so which paths select those two bodies is the whole of the streaming routing, and it is
-    // pinned here where it can be checked without standing up a server.
+    /// Every lane by name, so a test that must hold for all of them cannot forget one.
+    fn lanes(f: &StreamFrames) -> [(&'static str, &Arc<Lane>); 8] {
+        [
+            ("openai", &f.openai),
+            ("responses", &f.responses),
+            ("anthropic", &f.anthropic),
+            ("gemini", &f.gemini),
+            ("cohere", &f.cohere),
+            ("cohere_v1", &f.cohere_v1),
+            ("bedrock", &f.bedrock),
+            ("bedrock_invoke", &f.bedrock_invoke),
+        ]
+    }
+
+    // Each provider's stream is asked for the way that provider's API is asked, and answered in its
+    // own framing; the same endpoint without the ask still answers one JSON document.
     #[test]
-    fn exactly_the_openai_and_anthropic_paths_select_a_streamable_body() {
-        assert_eq!(body_for("/v1/chat/completions"), OPENAI);
-        assert_eq!(body_for("/v1/messages"), ANTHROPIC);
-        for path in [
-            "/v1beta/models/m:generateContent",
-            "/model/m/converse",
-            "/v2/chat",
-            "/v1/responses",
+    fn every_provider_dialect_streams_when_asked_its_own_way_and_only_then() {
+        let f = StreamFrames::build(2, 0, 16);
+        let on = br#"{"stream":true}"#;
+        let off = br#"{"messages":[]}"#;
+        let lane = |path: &str, query: Option<&str>, body: &[u8]| {
+            stream_lane(&f, path, query, body).map(|got| {
+                lanes(&f)
+                    .into_iter()
+                    .find(|(_, l)| Arc::ptr_eq(l, got))
+                    .expect("a known lane")
+                    .0
+            })
+        };
+        for (path, want) in [
+            ("/v1/chat/completions", "openai"),
+            // Google's OpenAI-compatible route is OpenAI's wire under Gemini's prefix.
+            ("/v1beta/openai/chat/completions", "openai"),
+            ("/v1/responses", "responses"),
+            ("/v1/messages", "anthropic"),
+            ("/v2/chat", "cohere"),
+            ("/v1/chat", "cohere_v1"),
         ] {
-            assert_ne!(
-                body_for(path),
-                OPENAI,
-                "{path} must not be answered with a streamable body"
+            assert_eq!(lane(path, None, on), Some(want), "{path}");
+            assert_eq!(
+                lane(path, None, off),
+                None,
+                "{path} was not asked to stream"
             );
-            assert_ne!(
-                body_for(path),
-                ANTHROPIC,
-                "{path} must not be answered with a streamable body"
-            );
+        }
+        for (path, query, want) in [
+            (
+                "/v1beta/models/m:streamGenerateContent",
+                Some("alt=sse"),
+                "gemini",
+            ),
+            (
+                "/v1/projects/p/models/m:streamGenerateContent",
+                Some("key=k&alt=sse"),
+                "gemini",
+            ),
+            ("/model/m/converse-stream", None, "bedrock"),
+            (
+                "/model/m/invoke-with-response-stream",
+                None,
+                "bedrock_invoke",
+            ),
+        ] {
+            assert_eq!(lane(path, query, off), Some(want), "{path}");
+        }
+        for (path, query) in [
+            ("/v1beta/models/m:generateContent", Some("alt=sse")),
+            ("/v1beta/models/m:streamGenerateContent", None),
+            ("/model/m/converse", None),
+            ("/model/m/invoke", None),
+            ("/v1/models", None),
+        ] {
+            assert_eq!(lane(path, query, on), None, "{path}");
+        }
+        // The streaming routes are recorded under the dialect they belong to.
+        assert_eq!(
+            dialect_for("/v1/projects/p/models/m:streamGenerateContent"),
+            "gemini"
+        );
+        assert_eq!(dialect_for("/model/m/converse-stream"), "bedrock");
+        // No provider speaks these, so they are neither streamed as themselves nor recorded as a
+        // dialect: a gateway forwarding one unchanged is caught by both.
+        for path in ["/v1/ag-ui/m", "/v1/ui-message-stream/m"] {
+            assert_eq!(dialect_for(path), "other");
+            assert_eq!(body_for(path), OPENAI);
+        }
+    }
+
+    /// What a client of each framing reads out of a whole stream: every event's JSON document.
+    fn documents(name: &str, lane: &Lane) -> Vec<serde_json::Value> {
+        use super::eventstream;
+        let bytes: Vec<u8> = [&lane.head, &lane.deltas, &lane.tail]
+            .into_iter()
+            .flatten()
+            .flat_map(|b| b.to_vec())
+            .collect();
+        let parse = |s: &str| {
+            serde_json::from_str::<serde_json::Value>(s)
+                .unwrap_or_else(|e| panic!("{name}: {e} in {s}"))
+        };
+        if lane.content_type == eventstream::CONTENT_TYPE {
+            return eventstream::decode(&bytes)
+                .into_iter()
+                .map(|(kind, payload)| {
+                    let mut v = parse(&String::from_utf8(payload).expect("utf8"));
+                    v["event"] = kind.into();
+                    v
+                })
+                .collect();
+        }
+        let text = String::from_utf8(bytes).expect("utf8");
+        if name == "cohere_v1" {
+            return text.lines().map(parse).collect();
+        }
+        assert_eq!(lane.content_type, "text/event-stream", "{name}");
+        text.split("\n\n")
+            .filter(|e| !e.is_empty())
+            .filter_map(|e| {
+                let mut lines = e.lines();
+                let first = lines.next().expect("a line");
+                // A named event's name must be the one its document carries.
+                let (named, data) = match first.strip_prefix("event: ") {
+                    Some(n) => (Some(n), lines.next().expect("a data line")),
+                    None => (None, first),
+                };
+                let data = data.strip_prefix("data: ").expect("a data line");
+                if data == "[DONE]" {
+                    return None;
+                }
+                let v = parse(data);
+                if let Some(n) = named {
+                    assert_eq!(v["type"], n, "{name}");
+                }
+                Some(v)
+            })
+            .collect()
+    }
+
+    // EVERY FRAME OF EVERY LANE IS WELL-FORMED, AND THE TEXT AND TERMINATOR ARE WHERE THAT PROVIDER
+    // PUTS THEM. The frames are assembled with format!, so a stray brace would fail every gateway on
+    // this column in a way that reads as the gateway failing to translate.
+    #[test]
+    fn every_lane_is_that_providers_own_stream_from_its_first_event_to_its_last() {
+        const CHUNKS: usize = 3;
+        let f = StreamFrames::build(CHUNKS as u32, 0, 8);
+        let want = "0xxxxxxx1xxxxxxx2xxxxxxx";
+        for (name, lane) in lanes(&f) {
+            let docs = documents(name, lane);
+            let text = |pointer: &str| {
+                docs.iter()
+                    .filter_map(|d| d.pointer(pointer).and_then(|t| t.as_str()))
+                    .collect::<String>()
+            };
+            let (first, last) = (&docs[0], docs.last().expect("an event"));
+            match name {
+                "openai" => {
+                    assert_eq!(text("/choices/0/delta/content"), want);
+                    assert_eq!(first["choices"][0]["delta"]["role"], "assistant");
+                    assert_eq!(last["choices"][0]["finish_reason"], "stop");
+                    assert_eq!(&lane.tail[1][..], b"data: [DONE]\n\n");
+                }
+                "responses" => {
+                    let deltas: String = docs
+                        .iter()
+                        .filter(|d| d["type"] == "response.output_text.delta")
+                        .filter_map(|d| d["delta"].as_str())
+                        .collect();
+                    assert_eq!(deltas, want);
+                    assert_eq!(first["type"], "response.created");
+                    assert_eq!(last["type"], "response.completed");
+                    let done = &last["response"];
+                    assert_eq!(done["status"], "completed");
+                    assert_eq!(done["output"][0]["content"][0]["text"], want);
+                    assert_eq!(done["usage"]["output_tokens"], CHUNKS);
+                    for (i, d) in docs.iter().enumerate() {
+                        assert_eq!(d["sequence_number"], i, "one gapless sequence");
+                    }
+                }
+                "anthropic" => {
+                    assert_eq!(text("/delta/text"), want);
+                    assert_eq!(first["type"], "message_start");
+                    assert_eq!(last["type"], "message_stop");
+                }
+                "gemini" => {
+                    assert_eq!(text("/candidates/0/content/parts/0/text"), want);
+                    assert_eq!(last["candidates"][0]["finishReason"], "STOP");
+                    assert_eq!(last["usageMetadata"]["candidatesTokenCount"], CHUNKS);
+                }
+                "cohere" => {
+                    assert_eq!(text("/delta/message/content/text"), want);
+                    assert_eq!(first["type"], "message-start");
+                    assert_eq!(last["type"], "message-end");
+                    assert_eq!(last["delta"]["usage"]["tokens"]["output_tokens"], CHUNKS);
+                }
+                "cohere_v1" => {
+                    assert_eq!(text("/text"), want);
+                    assert_eq!(first["event_type"], "stream-start");
+                    assert_eq!(last["is_finished"], true);
+                    assert_eq!(last["response"]["text"], want);
+                }
+                "bedrock" => {
+                    assert_eq!(text("/delta/text"), want);
+                    assert_eq!(first["event"], "messageStart");
+                    assert_eq!(last["event"], "metadata");
+                    assert_eq!(last["usage"]["outputTokens"], CHUNKS);
+                }
+                "bedrock_invoke" => {
+                    assert!(docs.iter().all(|d| d["event"] == "chunk"));
+                    assert!(docs.iter().all(|d| d["bytes"].is_string()));
+                    assert_eq!(docs.len(), 2 + CHUNKS + 3);
+                }
+                other => panic!("{other} has no assertions"),
+            }
+        }
+    }
+
+    // The writer sends the whole lane, in order, under the lane's own content type.
+    #[tokio::test]
+    async fn a_streamed_response_carries_every_frame_of_its_lane() {
+        let f = StreamFrames::build(3, 0, 8);
+        for (name, lane) in lanes(&f) {
+            let r = stream_response(lane.clone(), f.chunks, f.interval, 0);
+            assert_eq!(r.headers()["content-type"], lane.content_type, "{name}");
+            let body = r.into_body().collect().await.expect("body").to_bytes();
+            let want: Vec<u8> = [&lane.head, &lane.deltas, &lane.tail]
+                .into_iter()
+                .flatten()
+                .flat_map(|b| b.to_vec())
+                .collect();
+            assert_eq!(&body[..], &want[..], "{name}");
+        }
+    }
+
+    // THE PACE IS PART OF THE INSTRUMENT. Every stall and frames/sec figure is judged against the
+    // cadence this writer keeps, so it must wait out the first token and every gap after it.
+    #[tokio::test]
+    async fn a_streamed_response_waits_out_the_ttft_and_every_interval() {
+        const TTFT: Duration = Duration::from_millis(120);
+        const GAP: Duration = Duration::from_millis(40);
+        let f = StreamFrames::build(4, 0, 8);
+        let start = tokio::time::Instant::now();
+        let ttft_ms = TTFT.as_millis() as u64;
+        let mut body = stream_response(f.openai.clone(), f.chunks, GAP, ttft_ms).into_body();
+        let mut at = Vec::new();
+        while let Some(frame) = body.frame().await {
+            assert!(frame.is_ok());
+            at.push(start.elapsed());
+        }
+        let head = f.openai.head.len();
+        assert_eq!(at.len(), head + 4 + f.openai.tail.len());
+        assert!(at[0] >= TTFT, "{at:?}");
+        for i in 0..4 {
+            assert!(at[head + i] >= TTFT + GAP * i as u32, "delta {i}: {at:?}");
         }
     }
 
@@ -1226,14 +1902,21 @@ mod tests {
     #[test]
     fn consecutive_stream_deltas_differ_in_content_but_not_in_size() {
         let f = StreamFrames::build(8, 0, 16);
-        for deltas in [&f.openai_deltas, &f.anthropic_deltas] {
-            assert_eq!(deltas.len(), 8, "one prebuilt frame per chunk index");
-            for w in deltas.windows(2) {
+        for (name, lane) in lanes(&f) {
+            assert_eq!(lane.deltas.len(), 8, "one prebuilt frame per chunk index");
+            for w in lane.deltas.windows(2) {
                 assert_ne!(
                     w[0], w[1],
-                    "consecutive deltas must differ or a repeat-guard trips"
+                    "{name}: consecutive deltas must differ or a repeat-guard trips"
                 );
-                assert_eq!(w[0].len(), w[1].len(), "every delta must be the same size");
+                // A Responses event also carries its sequence number, whose width grows with it.
+                if name != "responses" {
+                    assert_eq!(
+                        w[0].len(),
+                        w[1].len(),
+                        "{name}: every delta must be the same size"
+                    );
+                }
             }
         }
     }
@@ -1245,7 +1928,7 @@ mod tests {
     fn a_chunk_payload_narrower_than_the_frame_index_is_truncated_not_overflowed() {
         let f = StreamFrames::build(200, 0, 1);
         let sizes: std::collections::BTreeSet<usize> =
-            f.openai_deltas.iter().map(|d| d.len()).collect();
+            f.openai.deltas.iter().map(|d| d.len()).collect();
         assert_eq!(
             sizes.len(),
             1,
@@ -1253,38 +1936,21 @@ mod tests {
         );
         // AND STILL DISTINCT FROM ITS NEIGHBOUR. Truncation kept the LEADING digits, so frames 10..19
         // were all "1" at width 1 and a gateway's repeat-guard saw identical consecutive tokens.
-        for deltas in [&f.openai_deltas, &f.anthropic_deltas] {
-            for w in deltas.windows(2) {
+        for (_, lane) in lanes(&f) {
+            for w in lane.deltas.windows(2) {
                 assert_ne!(w[0], w[1], "consecutive deltas must differ even at width 1");
             }
         }
     }
 
-    // A zero-chunk stream must still build: `chunks.max(1)` keeps the delta vector non-empty, and
-    // the handler indexes it modulo its length, so an empty vector would divide by zero and panic
-    // the whole mock mid-run.
+    // A zero-chunk stream must still build: `chunks.max(1)` keeps the delta vectors non-empty, and
+    // the writer then sends none of them.
     #[test]
     fn a_zero_chunk_stream_still_builds_a_non_empty_delta_vector() {
         let f = StreamFrames::build(0, 0, 16);
-        assert!(!f.openai_deltas.is_empty());
-        assert!(!f.anthropic_deltas.is_empty());
-    }
-
-    // The frames the harness's SSE reader keys off: the openai stream terminates with [DONE] and the
-    // anthropic one with message_stop. A stream that never terminates leaves the reader waiting out
-    // its deadline on every streaming cell.
-    #[test]
-    fn each_stream_dialect_ends_with_the_terminator_its_clients_wait_for() {
-        let f = StreamFrames::build(4, 0, 16);
-        let tail = |v: &Vec<Bytes>| {
-            v.iter()
-                .map(|b| String::from_utf8_lossy(b).into_owned())
-                .collect::<String>()
-        };
-        assert!(tail(&f.openai_tail).contains("data: [DONE]"));
-        assert!(tail(&f.anthropic_tail).contains("message_stop"));
-        assert!(tail(&f.openai_head).contains("\"role\":\"assistant\""));
-        assert!(tail(&f.anthropic_head).contains("message_start"));
+        for (name, lane) in lanes(&f) {
+            assert!(!lane.deltas.is_empty(), "{name}");
+        }
     }
 
     // ── the recorded state document ─────────────────────────────────────────────────────────────
@@ -1381,7 +2047,7 @@ mod tests {
 
     // The toggle exists so the harness's LOAD WINDOWS never pay for recording. This mock's own
     // throughput is the reference every gateway's number is judged against, so a slower mock
-    // suppresses real gateway measurements as mock-bound - honestly, and therefore invisibly.
+    // understates every one of them by the same amount, which nothing downstream can see.
     #[test]
     fn the_record_control_reads_on_and_off_in_both_json_spacings() {
         assert_eq!(wants_recording(br#"{"on":true}"#), Some(true));
@@ -1424,66 +2090,8 @@ mod tests {
     // measurements it was meant to protect".
     #[tokio::test]
     async fn a_request_that_arrives_while_recording_is_off_is_never_recorded() {
-        let listener = match TcpListener::bind("127.0.0.1:0").await {
-            Ok(l) => l,
-            Err(e) => panic!("loopback bind must succeed in a test sandbox: {e}"),
-        };
-        let addr = match listener.local_addr() {
-            Ok(a) => a,
-            Err(e) => panic!("bound listener must report its local addr: {e}"),
-        };
-        let frames = Arc::new(StreamFrames::build(1, 0, 1));
-        let recorder: Arc<Recorder> = Arc::new(Recorder::default());
         // Starts OFF, which is what a box that never exported MOCK_RECORD looks like.
-        let recording: Arc<RecordFlag> = Arc::new(RecordFlag::new(false));
-        tokio::spawn(async move {
-            loop {
-                let Ok((stream, _)) = listener.accept().await else {
-                    return;
-                };
-                let io = TokioIo::new(stream);
-                let frames = frames.clone();
-                let recorder = recorder.clone();
-                let recording = recording.clone();
-                tokio::spawn(async move {
-                    let _ = hyper::server::conn::http1::Builder::new()
-                        .serve_connection(
-                            io,
-                            service_fn(move |r| {
-                                handle(
-                                    r,
-                                    0,
-                                    frames.clone(),
-                                    recorder.clone(),
-                                    recording.clone(),
-                                    Arc::default(),
-                                    false,
-                                )
-                            }),
-                        )
-                        .await;
-                });
-            }
-        });
-
-        async fn call(addr: std::net::SocketAddr, method: &str, path: &str, body: &str) -> String {
-            let mut c = match TcpStream::connect(addr).await {
-                Ok(c) => c,
-                Err(e) => panic!("test client connect must succeed: {e}"),
-            };
-            let req = format!(
-                "{method} {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            if let Err(e) = c.write_all(req.as_bytes()).await {
-                panic!("writing the request must succeed: {e}");
-            }
-            let mut resp = Vec::new();
-            if let Err(e) = c.read_to_end(&mut resp).await {
-                panic!("reading the response must succeed: {e}");
-            }
-            String::from_utf8_lossy(&resp).into_owned()
-        }
+        let addr = serve_mock(0, false).await;
 
         // A load window's worth of traffic while recording is off leaves the recorder untouched.
         let chat = r#"{"model":"m","messages":[{"role":"user","content":"hi"}]}"#;
@@ -1539,6 +2147,23 @@ mod tests {
         );
     }
 
+    // A MODEL LOOKUP IS NOT A CHAT REQUEST. `GET /v1beta/models/{id}` matches the gemini route, so
+    // after a correct generateContent it left {count: 2, body_ok: false} and the cell was refuted.
+    #[tokio::test]
+    async fn only_a_post_is_recorded_under_a_dialect() {
+        let addr = serve_mock(0, true).await;
+        let model = "/v1beta/models/gemini-1.5-flash";
+        let generate = format!("{model}:generateContent");
+        let _ = call(addr, "POST", &generate, r#"{"contents":[]}"#).await;
+        let _ = call(addr, "GET", model, "").await;
+        let state = call(addr, "GET", "/__mock/state", "").await;
+        assert!(
+            state.contains("\"gemini\":{\"count\":1,\"body_ok\":true"),
+            "{state}"
+        );
+        assert!(state.contains("\"other\":{\"count\":1,"), "{state}");
+    }
+
     #[test]
     fn dialect_routing_is_unambiguous() {
         assert_eq!(dialect_for("/v1/chat/completions"), "openai");
@@ -1578,6 +2203,74 @@ mod tests {
         assert_eq!(super::env_knob("OTB_MOCK_TEST_KNOB_BLANK", 7u64), 7);
         std::env::set_var("OTB_MOCK_TEST_KNOB_SET", " 42\n");
         assert_eq!(super::env_knob("OTB_MOCK_TEST_KNOB_SET", 7u64), 42);
+    }
+
+    // The one flag that used to default on a value it could not read: `--port 80800` listened on 8000
+    // with nothing said.
+    #[test]
+    fn a_port_that_cannot_be_read_is_refused_rather_than_defaulted() {
+        let args = |rest: &[&str]| -> Vec<String> {
+            ["mock"].iter().chain(rest).map(|s| s.to_string()).collect()
+        };
+        assert_eq!(port_arg(&args(&[])), Ok(8000));
+        assert_eq!(port_arg(&args(&["--port", "9001"])), Ok(9001));
+        assert_eq!(port_arg(&args(&["-port", " 9001\n"])), Ok(9001));
+        for bad in [
+            &["--port", "80800"][..],
+            &["--port", "x"],
+            &["--port", ""],
+            &["--port", "0"],
+            &["--port", "--tls-port", "443"],
+            &["--port"],
+        ] {
+            assert!(port_arg(&args(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    // ONE HTTP/2 CONNECTION CARRIES AS MANY STREAMS AS A GATEWAY PUTS ON IT. At hyper's default the
+    // 201st concurrent stream was refused, so a multiplexing gateway queued behind the mock. Spoken
+    // as raw frames because the crate has no HTTP/2 client.
+    #[tokio::test]
+    async fn one_h2_connection_carries_more_streams_than_hypers_default_cap() {
+        const STREAMS: u32 = 300;
+        // RFC 9113 frame types, and END_STREAM | END_HEADERS.
+        const HEADERS: u8 = 1;
+        const RST_STREAM: u8 = 3;
+        const SETTINGS: u8 = 4;
+        const WHOLE_REQUEST: u8 = 0x5;
+        fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
+            let mut f = (payload.len() as u32).to_be_bytes()[1..].to_vec();
+            f.extend([kind, flags]);
+            f.extend(stream.to_be_bytes());
+            f.extend(payload);
+            f
+        }
+        // A first byte slow enough that every stream is open at once.
+        let addr = serve_mock(500, false).await;
+        let mut c = TcpStream::connect(addr).await.expect("connect");
+        let mut out = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+        out.extend(frame(SETTINGS, 0, 0, &[]));
+        for n in 0..STREAMS {
+            // HPACK's static table: `:method: POST`, `:scheme: http`, `:path: /`.
+            let block = [0x83u8, 0x86, 0x84];
+            out.extend(frame(HEADERS, WHOLE_REQUEST, 2 * n + 1, &block));
+        }
+        c.write_all(&out).await.expect("write the requests");
+        let every_stream_is_answered = async {
+            let mut answered = 0;
+            while answered < STREAMS {
+                let mut head = [0u8; 9];
+                c.read_exact(&mut head).await.expect("a frame header");
+                let len = u32::from_be_bytes([0, head[0], head[1], head[2]]);
+                let mut payload = vec![0u8; len as usize];
+                c.read_exact(&mut payload).await.expect("a frame payload");
+                assert_ne!(head[3], RST_STREAM, "refused after {answered} answers");
+                answered += u32::from(head[3] == HEADERS);
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), every_stream_is_answered)
+            .await
+            .expect("every stream must be answered");
     }
 
     // ── request body cap ────────────────────────────────────────────────────────────────────────
@@ -1650,44 +2343,55 @@ mod tests {
         );
     }
 
-    // The library primitive the fix relies on: a body at exactly the cap is unaffected, so the cap
-    // does not falsely reject a request the benchmark itself sends (the largest real payloads in
-    // this repo's suites are nowhere near MAX_BODY_BYTES, but the boundary must not be off-by-one).
+    // And a body at exactly the cap is served, so the bound `handle` applies is the documented one: a
+    // lower one would answer 413 to a gateway's legitimate request and charge it with the failure.
     #[tokio::test]
     async fn a_body_at_exactly_the_cap_is_still_accepted() {
-        let ok = Full::new(Bytes::from(vec![0u8; MAX_BODY_BYTES]));
-        let res = Limited::new(ok, MAX_BODY_BYTES).collect().await;
-        assert!(
-            res.is_ok(),
-            "a body at exactly the cap must not be rejected"
-        );
+        let addr = serve_mock(0, false).await;
+        let body = "a".repeat(MAX_BODY_BYTES);
+        let r = call(addr, "POST", "/v1/chat/completions", &body).await;
+        assert!(r.starts_with("HTTP/1.1 200"), "{r}");
     }
 
     // ── accept loop connection cap ──────────────────────────────────────────────────────────────
 
-    // main()'s accept loop backpressures on this semaphore rather than accumulating unbounded
-    // in-flight connections. This pins the mechanism itself: once every permit is held, no further
-    // permit is available until one is released.
-    #[test]
-    fn the_connection_semaphore_backpressures_once_at_capacity() {
-        let sem = tokio::sync::Semaphore::new(2);
-        let p1 = match sem.try_acquire() {
-            Ok(p) => p,
-            Err(e) => panic!("first permit must be available: {e}"),
+    // An accept loop holds one permit per open connection rather than accumulating them unbounded:
+    // with one permit, a second client waits until the first has gone. Driven through `serve_tls`,
+    // because `main`'s own loop, the same shape, is not callable from a test.
+    #[tokio::test]
+    async fn an_accept_loop_serves_no_more_connections_than_it_has_permits() {
+        let ca = Arc::new(super::tls::RunCa::generate().expect("a run CA"));
+        let connector = tls_client(ca.ca_pem());
+        let config = Arc::new(super::tls::server_config(ca).expect("server config"));
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(super::serve_tls(
+            listener,
+            tokio_rustls::TlsAcceptor::from(config),
+            Arc::new(tokio::sync::Semaphore::new(1)),
+            0,
+            Arc::new(StreamFrames::build(1, 0, 1)),
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+        ));
+        let handshake = || async {
+            let tcp = TcpStream::connect(addr).await.expect("connect");
+            let name = rustls::pki_types::ServerName::try_from("mock.example").expect("name");
+            connector.connect(name, tcp).await.expect("handshake")
         };
-        let _p2 = match sem.try_acquire() {
-            Ok(p) => p,
-            Err(e) => panic!("second permit must be available: {e}"),
-        };
+        let first = handshake().await;
+        let mut second = Box::pin(handshake());
         assert!(
-            sem.try_acquire().is_err(),
-            "a third permit must not be available once the cap is reached"
+            tokio::time::timeout(Duration::from_millis(500), &mut second)
+                .await
+                .is_err(),
+            "the only permit is held, so nothing may be served"
         );
-        drop(p1);
-        assert!(
-            sem.try_acquire().is_ok(),
-            "releasing a permit must free capacity for the next connection"
-        );
+        drop(first);
+        tokio::time::timeout(Duration::from_secs(10), second)
+            .await
+            .expect("a closed connection must free its permit");
     }
 
     // ── SSE writer send timeout ─────────────────────────────────────────────────────────────────
@@ -1739,13 +2443,8 @@ mod tests {
         assert_eq!(v["type"], "message");
         assert_eq!(v["content"][0]["text"], "ok");
         assert!(v["usage"]["input_tokens"].is_u64() && v["usage"]["output_tokens"].is_u64());
-        // Converse on the same prefix keeps its own body, and the streaming invoke variant answers
-        // the same JSON (never SSE: it is not the ANTHROPIC body by identity).
+        // Converse on the same prefix keeps its own body.
         assert!(!is_bedrock_invoke("/model/m/converse"));
-        assert_eq!(
-            body_for("/model/m/invoke-with-response-stream"),
-            BEDROCK_INVOKE
-        );
         assert_ne!(body_for(path), ANTHROPIC);
     }
 
@@ -1786,6 +2485,23 @@ mod tests {
 
     // ── the TLS listener (v1.2) ─────────────────────────────────────────────────────────────────
 
+    /// A TLS client that trusts the run CA in `ca_pem` and nothing else.
+    fn tls_client(ca_pem: &str) -> tokio_rustls::TlsConnector {
+        use rustls::pki_types::pem::PemObject;
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(rustls::pki_types::CertificateDer::from_pem_slice(ca_pem.as_bytes()).expect("pem"))
+            .expect("root");
+        let client = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .expect("versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        tokio_rustls::TlsConnector::from(Arc::new(client))
+    }
+
     /// One HTTPS request over `stream`, returning the raw response.
     async fn https_call<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         tls: &mut S,
@@ -1808,7 +2524,6 @@ mod tests {
     // and a second connection resumes rather than repeating the full handshake.
     #[tokio::test]
     async fn the_tls_listener_serves_any_sni_with_a_run_ca_certificate_and_counts_it() {
-        use rustls::pki_types::pem::PemObject;
         let ca = Arc::new(super::tls::RunCa::generate().expect("a run CA"));
         let ca_pem = ca.ca_pem().to_string();
         let config = Arc::new(super::tls::server_config(ca).expect("server config"));
@@ -1829,18 +2544,7 @@ mod tests {
             egress.clone(),
         ));
 
-        let mut roots = rustls::RootCertStore::empty();
-        roots
-            .add(rustls::pki_types::CertificateDer::from_pem_slice(ca_pem.as_bytes()).expect("pem"))
-            .expect("root");
-        let client = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .expect("versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-        let connector = tokio_rustls::TlsConnector::from(Arc::new(client));
+        let connector = tls_client(&ca_pem);
         let host = "bedrock-runtime.us-east-1.amazonaws.com";
 
         let mut kinds = Vec::new();

@@ -27,41 +27,47 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PATH="$HERE/lib:$PATH"   # bench-aws: the same account and region selection as run-on-ec2.sh
 IP="${1:?usage: watch-busbar.sh <ip> [gateway-key]}"
 # The snapshot is named for the gateway KEY, and the field runs more than one busbar at a time
 # (1.4.1 and 1.5.0 are separate entrants). Defaulting to `busbar` and hardcoding it are different
 # things: hardcoded, this script silently watched a file the 1.5.0 box never writes.
 GW="${2:-busbar}"
 STATE="${BENCH_STATE_DIR:-$HOME/.cache/gateway-bench}"
-KEYFILE="$STATE/gateway-bench-key.pem"
+KEYFILE="$STATE/${BENCH_KEY_NAME:-gateway-bench-key}.pem"
 PARTIAL="$HERE/results/partial"
 REMOTE_SNAP="/home/ubuntu/benchmarking/results/snapshots/$GW.json"
-# 6x6 for a field run; override when the grid is narrowed (OTB_DIALECTS) so the ETA is against the
+# 8x6 for a field run; override when the grid is narrowed (OTB_DIALECTS) so the ETA is against the
 # grid that is actually running.
-CELLS_TOTAL="${CELLS_TOTAL:-36}"
+CELLS_TOTAL="${CELLS_TOTAL:-48}"
 # Give up after this many consecutive polls that could not read the box at all (240 s apart), and
-# after this many polls that saw the run over with no final snapshot to pull.
+# after this many polls that saw otb gone with no .run-done, or a run over with nothing to pull.
 MAX_UNREADABLE="${MAX_UNREADABLE:-6}"
 MAX_NO_FINAL="${MAX_NO_FINAL:-3}"
 
-log() { printf '[%s] %s-watch: %s\n' "$(date -u +%H:%M:%S)" "$GW" "$*"; }
+log() { printf '[%s] %s-watch: %s\n' "$(date -u +%H:%M:%S)" "$GW" "$*" || true; }
 mkdir -p "$STATE" || exit 1
 # This monitor receives an IP, not an instance identity. Resolve the exact running
 # gateway through AWS before authenticating its host key; never trust an IP alone.
-if ! rows="$(aws ec2 describe-instances --filters "Name=ip-address,Values=$IP" \
+if ! rows="$(bench-aws ec2 describe-instances --filters "Name=ip-address,Values=$IP" \
     "Name=tag:Name,Values=gateway-bench-$GW" "Name=instance-state-name,Values=running" \
-    --query 'Reservations[].Instances[].[InstanceId,PublicIpAddress]' --output text)"; then
+    --query 'Reservations[].Instances[].[InstanceId,PublicIpAddress,Tags[?Key==`cell`]|[0].Value]' --output text)"; then
   log "cannot resolve the gateway instance - refusing connection"; exit 1
 fi
-read -r IID resolved_ip extra <<<"$rows"
+read -r IID resolved_ip cell extra <<<"$rows"
+[[ "$cell" == "None" ]] && cell=""
 if [[ ! "$IID" =~ ^i-[0-9a-f]+$ || "$resolved_ip" != "$IP" || -n "$extra" || "$rows" == *$'\n'* ]]; then
   log "gateway instance identity is missing or ambiguous - refusing connection"; exit 1
 fi
 KNOWN_HOSTS="$STATE/$IID.known_hosts"
 python3 "$HERE/lib/ssh_trust.py" "$IID" "$IP" "$KNOWN_HOSTS" || exit 1
-SSHOPT=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KNOWN_HOSTS" -o ConnectTimeout=25 -i "$KEYFILE")
+SSHOPT=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KNOWN_HOSTS" -o ConnectTimeout=25 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 -i "$KEYFILE")
 printf -v RSYNC_SSH '%q ' ssh "${SSHOPT[@]}"
-mkdir -p "$PARTIAL"
+PARTIAL_FILE="$PARTIAL/$GW${cell:+--$cell}.json"
+# Same homes as 'run-on-ec2.sh harvest': a lone cell in results/snapshots/ would layer onto the board.
+FINAL="$HERE/results/snapshots"
+[[ -n "$cell" ]] && FINAL="$HERE/results/cells/harvest/$GW/$cell"
+mkdir -p "$PARTIAL" "$FINAL"
 
 count_cells() {  # count measured cells in a snapshot file, on stdin's behalf
   python3 -c "
@@ -104,7 +110,7 @@ except Exception: print(0)' 2>/dev/null || echo 0)\"
   if [[ "$alive" == "?" ]]; then
     unreadable=$((unreadable + 1))
     if (( unreadable >= MAX_UNREADABLE )); then
-      log "box unreadable for $unreadable polls in a row - giving up (partial kept in $PARTIAL/$GW.json)"
+      log "box unreadable for $unreadable polls in a row - giving up (partial kept in $PARTIAL_FILE)"
       exit 1
     fi
   else
@@ -113,8 +119,8 @@ except Exception: print(0)' 2>/dev/null || echo 0)\"
 
   # THE PULL HAPPENS EVERY POLL, not at the end. The snapshot is the live file the engine rewrites as
   # each batch of cells lands, so this is always the most complete thing that exists.
-  if rsync -az --timeout=120 -e "$RSYNC_SSH" "ubuntu@$IP:$REMOTE_SNAP" "$PARTIAL/$GW.json" 2>/dev/null; then
-    got="$(count_cells "$PARTIAL/$GW.json")"
+  if rsync -az --timeout=120 -e "$RSYNC_SSH" "ubuntu@$IP:$REMOTE_SNAP" "$PARTIAL_FILE" 2>/dev/null; then
+    got="$(count_cells "$PARTIAL_FILE")"
     held="partial held locally: ${got:-0}"
   else
     held="pull failed this poll - previous partial kept"
@@ -148,21 +154,31 @@ except Exception: print(0)' 2>/dev/null || echo 0)\"
 
   # NEVER READ "NOT STARTED YET" AS "FINISHED". At launch the box is still provisioning and `otb` is
   # absent, so a bare `alive == 0` test would take the exit path before the run had begun - the same
-  # shape of mistake that lost eight hours of busbar. The run is only over once it has been seen alive.
-  # The run's own .run-done sentinel is the other proof it is over, and the only one available to a
-  # watcher that started after otb had already exited.
-  [[ "$alive" =~ ^[1-9] ]] && seen_alive=1
+  # shape of mistake that lost eight hours of busbar.
+  # .run-done decides what the snapshot IS: otb also disappears when it is killed mid-grid, and the box
+  # still stamps a clean snapshot between otb exiting and .run-done=0.
+  [[ "$alive" =~ ^[1-9] ]] && { seen_alive=1; no_final=0; }
   if [[ "$alive" == "0" && ( "${seen_alive:-0}" == "1" || "${rundone:--}" != "-" ) ]]; then
-    rsync -az --timeout=180 -e "$RSYNC_SSH" \
-      "ubuntu@$IP:benchmarking/results/snapshots/result_${GW}_*.json" "$HERE/results/snapshots/" 2>/dev/null \
-      && { log "final snapshot pulled"; break; }
+    if [[ "$rundone" == "0" ]]; then
+      rsync -az --timeout=180 -e "$RSYNC_SSH" \
+        "ubuntu@$IP:benchmarking/results/snapshots/result_${GW}_*.json" "$FINAL/" 2>/dev/null \
+        && { log "final snapshot pulled into ${FINAL#"$HERE"/}"; break; }
+    elif [[ "${rundone:--}" != "-" ]]; then
+      salvage="$HERE/results/snapshots-salvage/$GW"
+      [[ -n "$cell" ]] && salvage="$FINAL"
+      mkdir -p "$salvage"
+      rsync -az --timeout=180 -e "$RSYNC_SSH" \
+        "ubuntu@$IP:benchmarking/results/snapshots/result_${GW}_*.json" "$salvage/" 2>/dev/null \
+        && { log "RUN FAILED (run-done=$rundone) - its checkpoint is in ${salvage#"$HERE"/}, not a result"; exit 1; }
+    fi
     no_final=$((no_final + 1))
     if (( no_final >= MAX_NO_FINAL )); then
-      log "RUN ENDED WITHOUT A FINAL SNAPSHOT (run-done=${rundone}) after $no_final pulls - the engine exited before writing result_${GW}_*.json; partial kept in $PARTIAL/$GW.json"
+      log "RUN ENDED WITHOUT A FINAL SNAPSHOT (run-done=${rundone}) after $no_final polls - partial kept in $PARTIAL_FILE"
       exit 1
     fi
-    log "otb gone but no final snapshot yet - retrying ($no_final/$MAX_NO_FINAL)"
+    log "otb gone but no final snapshot yet (run-done=${rundone}) - retrying ($no_final/$MAX_NO_FINAL)"
   fi
   sleep 240
 done
 log "done - the orchestrator owns termination, this script terminates nothing"
+exit 0

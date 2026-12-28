@@ -1,67 +1,72 @@
 {
  "agentgateway": {
-  "stars": 7053,
+  "stars": 7077,
   "first_commit": "2025-03-18",
-  "as_of": "2026-12-26"
+  "as_of": "2026-12-27"
  },
  "aisix": {
   "stars": 256,
   "first_commit": "2026-04-17",
-  "as_of": "2026-12-26"
+  "as_of": "2026-12-27"
  },
  "apisix": {
-  "stars": 17474,
+  "stars": 17481,
   "first_commit": "2019-04-10",
-  "as_of": "2026-12-26"
+  "as_of": "2026-12-27"
  },
  "bifrost": {
-  "stars": 10677,
+  "stars": 10705,
   "first_commit": "2025-03-19",
-  "as_of": "2026-12-26"
+  "as_of": "2026-12-27"
  },
  "busbar": {
-  "stars": 311,
+  "stars": 515,
   "first_commit": "2026-05-29",
-  "as_of": "2026-12-26"
+  "as_of": "2026-12-27"
  },
  "choreolabs": {
   "stars": 88,
   "first_commit": "2024-08-22",
-  "as_of": "2026-12-26"
+  "as_of": "2026-12-27"
  },
  "gomodel": {
-  "stars": 1497,
+  "stars": 1501,
   "first_commit": "2025-12-13",
-  "as_of": "2026-12-26"
+  "as_of": "2026-12-27"
  },
  "higress": {
-  "stars": 10038,
+  "stars": 10040,
   "first_commit": "2022-10-27",
-  "as_of": "2026-12-26"
+  "as_of": "2026-12-27"
+ },
+ "kaeso": {
+  "stars": 108,
+  "first_commit": "2026-10-16",
+  "as_of": "2026-12-27"
  },
  "kong": {
-  "stars": 44551,
+  "stars": 44562,
   "first_commit": "2014-11-17",
-  "as_of": "2026-12-26"
+  "as_of": "2026-12-27"
  },
  "litellm-python": {
-  "stars": 66094,
+  "stars": 66226,
   "first_commit": "2023-07-27",
-  "as_of": "2026-12-26"
+  "as_of": "2026-12-27"
  },
  "litellm-rust": {
-  "stars": 66094,
+  "stars": 66226,
   "first_commit": "2023-07-27",
-  "as_of": "2026-12-26"
+  "as_of": "2026-12-27"
  },
  "plano": {
-  "stars": 7160,
+  "stars": 7161,
   "first_commit": "2024-07-09",
-  "as_of": "2026-12-26"
+  "as_of": "2026-12-27"
  },
  "portkey": {
-  "stars": 13564,
+  "stars": 13571,
   "first_commit": "2023-08-23",
-  "as_of": "2026-12-26"
+  "as_of": "2026-12-27"
  }
 }

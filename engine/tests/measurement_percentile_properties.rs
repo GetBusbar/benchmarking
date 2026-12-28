@@ -25,8 +25,7 @@ use otb_engine::stats;
 use proptest::prelude::*;
 use std::collections::BTreeMap;
 
-/// Every reason there is. A variant added to `Absent` without being added here fails the
-/// completeness check below, so this list cannot silently go stale.
+/// Every reason there is, in the order `place_in_the_list` gives them.
 const ALL_REASONS: [Absent; 8] = [
     Absent::NotServed,
     Absent::NotMeasured,
@@ -38,14 +37,25 @@ const ALL_REASONS: [Absent; 8] = [
     Absent::BoundNotMet,
 ];
 
+/// An exhaustive match, so a variant added to `Absent` does not compile until it is given a place
+/// here. Add it to `ALL_REASONS` at that place too.
+fn place_in_the_list(r: &Absent) -> usize {
+    match r {
+        Absent::NotServed => 0,
+        Absent::NotMeasured => 1,
+        Absent::BelowResolution => 2,
+        Absent::RigLimited => 3,
+        Absent::SearchExhausted => 4,
+        Absent::Untestable => 5,
+        Absent::HarnessError => 6,
+        Absent::BoundNotMet => 7,
+    }
+}
+
 #[test]
 fn the_all_reasons_list_is_complete() {
-    // serde's own enum knowledge is the source of truth: every token that deserialises must be in
-    // ALL_REASONS, and ALL_REASONS must contain no duplicates. A new variant lands in serde
-    // automatically and would be missing here, turning this red.
-    let mut seen = std::collections::BTreeSet::new();
-    for r in &ALL_REASONS {
-        assert!(seen.insert(r.token()), "duplicate reason {}", r.token());
+    for (i, r) in ALL_REASONS.iter().enumerate() {
+        assert_eq!(place_in_the_list(r), i, "{} is out of place", r.token());
     }
     for token in [
         "not_served",
@@ -87,15 +97,15 @@ proptest! {
              the published p99 and a recomputed one would silently differ", p, values.len()
         );
 
-        if p_millis == 500 {
-            let mut sorted = as_f64.clone();
-            sorted.sort_by(|a, b| a.partial_cmp(b).expect("finite"));
-            let from_search = nearest_rank_median(&sorted).expect("non-empty");
-            prop_assert_eq!(
-                from_stats, from_search,
-                "search::nearest_rank_median disagrees with stats::percentile(0.5)"
-            );
-        }
+        let mut sorted = as_f64.clone();
+        sorted.sort_by(|a, b| a.partial_cmp(b).expect("finite"));
+        let from_search = nearest_rank_median(&sorted).expect("non-empty");
+        let p50 = stats::percentile(&as_f64, 0.5).copied()
+            .expect("percentile of a non-empty slice is measured");
+        prop_assert_eq!(
+            p50, from_search,
+            "search::nearest_rank_median disagrees with stats::percentile(0.5)"
+        );
     }
 
     // A nearest-rank percentile is an ELEMENT OF THE INPUT (never an interpolation), bounded by min
@@ -153,7 +163,7 @@ proptest! {
     // that also lived here went with the helpers themselves - see measurement.rs.)
     #[test]
     fn no_accessor_route_reaches_a_number_for_any_absence(
-        which in 0usize..7,
+        which in 0..ALL_REASONS.len(),
         detail in "[a-z ]{0,40}",
     ) {
         let reason = ALL_REASONS[which].clone();
@@ -191,7 +201,7 @@ proptest! {
     // block is built from, so a defect here is a board full of unexplained nulls.
     #[test]
     fn record_absence_maps_exactly_the_absent_fields(
-        which in 0usize..7,
+        which in 0..ALL_REASONS.len(),
         value in -1.0e12f64..1.0e12,
         detail in "[a-z ]{1,40}",
     ) {
@@ -213,7 +223,7 @@ proptest! {
     // under a right-looking key.
     #[test]
     fn an_absent_entry_survives_the_wire_for_every_reason(
-        which in 0usize..7,
+        which in 0..ALL_REASONS.len(),
         detail in proptest::option::of("[a-zA-Z0-9 .:=/-]{1,60}"),
     ) {
         let entry = AbsentEntry { reason: ALL_REASONS[which].clone(), detail: detail.clone() };

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {trendIndicator,metricDirection,historicalComparison,historyPoints,currentTrends,rankChanges} from './history.mjs';
+import {trendIndicator,metricDirection,historicalComparison,historyPoints,historySummary,currentTrends,rankChanges,compareRuns} from './history.mjs';
+import {UNGATED_COST_FIELDS} from './seal.mjs';
 test('trend tolerance includes both five-percent boundaries',()=>{
  for(const after of [950,999,1000,1001,1050]) assert.equal(trendIndicator(1000,after,'higher').state,'flat');
  assert.equal(trendIndicator(1000,1051,'higher').state,'improved');
@@ -16,20 +17,56 @@ test('missing, incompatible and zero-denominator evidence stays neutral',()=>{
  assert.equal(trendIndicator(0,100,'higher').state,'not_comparable');
  assert.equal(trendIndicator(1,100,null).state,'not_comparable');
 });
+test('directions name the metrics the board publishes',()=>{
+ for(const metric of ['growth_rate_mib_per_min','idle_growth_rate_mib_per_min','peak_rss_hwm_mib','peak_rss_mib','idle_rss_mib','cpu_us_per_request','added_gap_p99_us']) assert.equal(metricDirection(metric),'lower',metric);
+ for(const metric of ['rps_per_cpu_second','streams_sustained','throughput_rps']) assert.equal(metricDirection(metric),'higher',metric);
+ assert.ok(UNGATED_COST_FIELDS.includes('rps_per_cpu_second'));
+ assert.equal(metricDirection('time_to_plateau_s'),null);
+});
+const runRecord=(id,date,value,test={})=>({run_id:id,measured_at:date,gateway_id:'helicone',status:{state:'served'},provenance:{raw_result_url:'https://example.test/run'},test:{ingress_protocol:'openai',upstream_protocol:'openai',hardware:'m7g.4xlarge',architecture:'arm64',harness_commit:'same',harness_dirty:false,mock_sha256:'mock',configuration_sha256:'config',qualification:{outcome:'pass'},...test},metrics:{added_latency_p99_us:{value,state:'valid',definition:'added latency',section:'perf'}},frontier:[]});
+test('a missing configuration never softens a definite incompatibility',()=>{
+ const left=runRecord('old','2026-08-03',100), right=runRecord('new','2026-11-08',90,{harness_commit:'other',configuration_sha256:null});
+ const c=compareRuns(left,right,'added_latency_p99_us');
+ assert.equal(c.comparability.status,'incomparable');
+ assert.ok(c.comparability.reasons.includes('different_harness_commit') && c.comparability.reasons.includes('missing_configuration_identity'));
+ assert.equal(compareRuns(left,runRecord('new','2026-11-08',90,{configuration_sha256:null}),'added_latency_p99_us').comparability.status,'insufficient_evidence');
+});
+test('memory growth has no percentage trend: its readings sit at zero, on either side of it',()=>{
+ for(const metric of ['growth_rate_mib_per_min','idle_growth_rate_mib_per_min']) {
+  const [before,after]=[runRecord('old','2026-08-03',0.01),runRecord('new','2026-11-08',0.02)].map(m=>({...m,metrics:{[metric]:m.metrics.added_latency_p99_us,added_latency_p99_us:m.metrics.added_latency_p99_us}}));
+  assert.deepEqual(Object.keys(currentTrends([before,after],[after])),['openai/openai/added_latency_p99_us']);
+  const point=historyPoints([before,after],{ingress:'openai',egress:'openai',metric}).at(-1);
+  assert.deepEqual([point.value,point.trend.state,point.trend.change_percent],[0.02,'not_comparable',null]);
+ }
+});
+test('partial, invalid and experimental runs are never the reading a gateway is compared by',()=>{
+ const records=[runRecord('invalid-old','2026-07-01',10),runRecord('august','2026-08-03',100),runRecord('partial','2026-10-01',50),runRecord('now','2026-11-08',90),runRecord('invalid-new','2026-12-01',9000)];
+ const disposition={'invalid-old':'invalid',partial:'partial','invalid-new':'invalid',now:'recorded'};
+ const runs=records.map(m=>({id:m.run_id,measured_at:m.measured_at,evidence_available:true,...(disposition[m.run_id]?{disposition:disposition[m.run_id]}:{})}));
+ const summary=historySummary(records,runs);
+ assert.deepEqual([summary.from.run_id,summary.to.run_id],['august','now']);
+ const now=records.find(m=>m.run_id==='now');
+ assert.equal(currentTrends(records,[now],runs)['openai/openai/added_latency_p99_us'].previous_run_id,'august');
+ const points=historyPoints(records,{ingress:'openai',egress:'openai',metric:'added_latency_p99_us'},runs);
+ assert.equal(points.length,records.length,'every run stays listed');
+ assert.equal(points.find(p=>p.run_id==='now').trend.previous_run_id,'august');
+ assert.equal(points.find(p=>p.run_id==='august').trend.label,'First recorded run');
+});
 
 import {readFileSync} from 'node:fs';
 import worker from './worker.mjs';
 import {fileAssets} from './serve.mjs';
+import {withExtraRun} from './test-fixtures.mjs';
 import {schemas} from './api-contract.mjs';
 import Ajv from 'ajv/dist/2020.js';
 const artifact=process.env.OTB_TEST_ARTIFACT;
 test('history pagination, schema and snapshot revisions preserve identities',{skip:!artifact},async()=>{
- const env={ASSETS:fileAssets(artifact)};
+ // kong gets an extra listed run, so one-run pages paginate whether or not the current field has results yet.
+ const env={ASSETS:withExtraRun(fileAssets(artifact),'kong')};
  const get=async path=>worker.fetch(new Request(new URL(path,'https://onthebench.ai')),env);
- // kong carries both published runs (August 2026 and the current field), so one-run pages paginate.
  const response=await get('/api/v1/history?family=kong&limit=1');assert.equal(response.status,200);
  const first=await response.json();assert.equal(first.returned,1);assert.ok(first.next.includes(first.catalog_id));
- const second=await (await get(first.next)).json();assert.equal(second.offset,1);
+ const second=await (await get(first.next)).json();assert.equal(second.offset,1);assert.equal(second.returned,1);
  assert.ok(second.points.every(p=>!first.points.some(old=>old.run_id===p.run_id)));
  const ajv=new Ajv({strict:false});const schema={$ref:'#/components/schemas/HistoryPage',components:{schemas:schemas()}};
  const validate=ajv.compile(schema);assert.ok(validate(first),JSON.stringify(validate.errors));

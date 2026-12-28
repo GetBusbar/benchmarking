@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-05667a17300c6fd6f",
+  "run_id": "otb-suite-144447-portkey-openai-responses--openai-responses-q2c2",
+  "attempt": 1,
+  "cells": [
+    "openai-responses>openai-responses"
+  ],
+  "region": "ap-south-1",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T02:53:42Z"
+}

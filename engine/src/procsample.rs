@@ -51,12 +51,16 @@ pub struct Counters {
     /// exactly the work those workers did.
     pub cpu_jiffies: u64,
     /// Major faults: a page that had to come from disk. NON-ZERO INVALIDATES THE WINDOW - the box
-    /// was swapping, and what was measured is the disk, not the gateway.
+    /// was swapping, and what was measured is the disk, not the gateway. Reaped children's
+    /// (`cmajflt`) are included for the same reason their CPU is.
     pub majflt: u64,
     /// Threads across the tree. Not a rate; sampled for shape (thread-per-connection vs async).
     pub threads: u64,
-    /// Context switches. `nonvoluntary` is the interesting one: it means the scheduler took the CPU
-    /// away, which is what a saturated core looks like from inside the process.
+    /// Context switches, over every THREAD of the tree. `nonvoluntary` is the interesting one: it
+    /// means the scheduler took the CPU away, which is what a saturated core looks like from inside
+    /// the process. The kernel keeps these per task, so a thread that exits takes its count with it and
+    /// the delta is UNDERSTATED. Published anyway, and the published definition says so: a pool that
+    /// shrinks is ordinary, and blanking on it would drop the figure for just the gateways that use one.
     pub vol_ctxt: u64,
     pub nonvol_ctxt: u64,
     /// Bytes through read()/write() syscalls (`rchar`/`wchar`), which counts buffered traffic a
@@ -77,7 +81,7 @@ pub struct Unread {
     pub majflt: bool,
     /// `num_threads` from `/proc/<pid>/stat`.
     pub threads: bool,
-    /// The context-switch lines of `/proc/<pid>/status`.
+    /// The context-switch lines of `/proc/<pid>/task/<tid>/status`.
     pub ctxt: bool,
     /// `rchar`/`wchar` from `/proc/<pid>/io`, unreadable without matching credentials on some kernels.
     pub io: bool,
@@ -108,6 +112,10 @@ pub struct WindowCost {
 pub trait CounterSource: ProcSource {
     /// Raw `/proc/<pid>/stat`, or `None` if the pid is gone or unreadable.
     fn stat(&self, pid: u32) -> Option<String>;
+    /// Raw `/proc/<pid>/task/<tid>/status` of every task still there to read; empty when the pid's
+    /// tasks cannot be listed. `/proc/<pid>/status` itself counts the thread-group leader's context
+    /// switches only, which for a multi-threaded gateway is the one thread doing no work.
+    fn task_statuses(&self, pid: u32) -> Vec<String>;
     /// Raw `/proc/<pid>/io`. `None` is ordinary, not exceptional: this file is unreadable without
     /// matching credentials on some kernels, so byte counters are best-effort and their absence must
     /// not take the CPU figure down with them.
@@ -123,94 +131,18 @@ impl CounterSource for crate::rss::RealProc {
     fn stat(&self, pid: u32) -> Option<String> {
         std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()
     }
+    fn task_statuses(&self, pid: u32) -> Vec<String> {
+        let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+            return Vec::new();
+        };
+        tasks
+            .flatten()
+            .filter_map(|t| std::fs::read_to_string(t.path().join("status")).ok())
+            .collect()
+    }
     fn io(&self, pid: u32) -> Option<String> {
         std::fs::read_to_string(format!("/proc/{pid}/io")).ok()
     }
-}
-
-/// Busy and total jiffies across a SET of cores, from `/proc/stat`.
-///
-/// THIS IS THE READING THAT SETTLES THE CEILING QUESTION. When two gateways converge on the same
-/// peak, the ladder cannot say whether they are equally fast or equally stuck - and on 2026-07-30
-/// that was inferred from the shape of two p99 curves, wrongly, twice. Utilisation of the cores the
-/// gateway is PINNED to answers it directly: at ~100% the wall is the gateway's own CPU and the peak
-/// is a real ceiling; well below it, the wall is somewhere else and the peak means something else.
-///
-/// Only the pinned cores are summed. The box also runs the mock and the load generator on their own
-/// cores, so a machine-wide figure would blend three processes and describe none of them.
-pub fn cpu_busy_total<S: SystemStatSource>(source: &S, cores: &[u32]) -> Option<(u64, u64)> {
-    let text = source.system_stat()?;
-    let mut busy = 0u64;
-    let mut total = 0u64;
-    let mut seen = false;
-    for line in text.lines() {
-        let mut it = line.split_whitespace();
-        let Some(tag) = it.next() else { continue };
-        // `cpu` with no index is the machine-wide aggregate and must NOT be summed alongside the
-        // per-core lines: counting it would double every core it already contains.
-        let Some(idx) = tag.strip_prefix("cpu").and_then(|n| n.parse::<u32>().ok()) else {
-            continue;
-        };
-        if !cores.contains(&idx) {
-            continue;
-        }
-        let f: Vec<u64> = it.filter_map(|v| v.parse::<u64>().ok()).collect();
-        // user nice system idle iowait irq softirq steal guest guest_nice
-        if f.len() < 5 {
-            continue;
-        }
-        seen = true;
-        // GUEST AND GUEST_NICE ARE ALREADY INSIDE USER AND NICE (the kernel accounts guest time in
-        // both), so only the first eight columns are summed. Summing all ten counted a core's guest
-        // time twice in both busy and total. Steal stays in, as it always was: whether hypervisor
-        // steal is "busy" for a pinned-core ceiling is a methodology question, not a parse one.
-        let sum: u64 = f.iter().take(8).sum();
-        // IDLE AND IOWAIT ARE BOTH NOT-BUSY. iowait is a core with nothing to run while a request is
-        // outstanding; counting it as busy would report a blocked gateway as a saturated one, which
-        // is the opposite of what this measurement exists to distinguish.
-        let idle = f[3] + f[4];
-        total += sum;
-        busy += sum.saturating_sub(idle);
-    }
-    seen.then_some((busy, total))
-}
-
-/// Where the machine-wide CPU table comes from, split out so the arithmetic is fixture-testable.
-pub trait SystemStatSource {
-    fn system_stat(&self) -> Option<String>;
-}
-
-impl SystemStatSource for crate::rss::RealProc {
-    fn system_stat(&self) -> Option<String> {
-        std::fs::read_to_string("/proc/stat").ok()
-    }
-}
-
-/// Utilisation of `cores` across a window, as a FRACTION (1.0 = every pinned core fully busy).
-///
-/// Absent rather than 0 when it cannot be taken, and absent rather than a number when the window
-/// advanced no total jiffies at all - a zero-length window has no utilisation, and reporting 0%
-/// would say the cores were idle when nothing was actually observed.
-pub fn utilisation(start: Option<(u64, u64)>, end: Option<(u64, u64)>) -> Measurement<f64> {
-    let (Some((b0, t0)), Some((b1, t1))) = (start, end) else {
-        return Measurement::absent_because(
-            Absent::NotMeasured,
-            "the pinned cores could not be read from /proc/stat, so utilisation is unknown",
-        );
-    };
-    let (Some(db), Some(dt)) = (b1.checked_sub(b0), t1.checked_sub(t0)) else {
-        return Measurement::absent_because(
-            Absent::HarnessError,
-            format!("a /proc/stat counter went backwards across the window (busy {b0} -> {b1}, total {t0} -> {t1})"),
-        );
-    };
-    if dt == 0 {
-        return Measurement::absent_because(
-            Absent::NotMeasured,
-            "the pinned cores advanced no jiffies across this window, so there is no utilisation to report",
-        );
-    }
-    Measurement::Measured(db as f64 / dt as f64)
 }
 
 /// Parse a taskset-style CPU list ("4-7", "0,2,4", "4-5,8") into core indices.
@@ -246,9 +178,9 @@ pub fn parse_cores(spec: &str) -> Vec<u32> {
     out
 }
 
-/// Sample the live process tree rooted at `root_pid`.
-pub fn sample_live(root_pid: u32) -> Measurement<Counters> {
-    sample(&crate::rss::RealProc, root_pid)
+/// Sample the live process trees of the gateway and all its companions together.
+pub fn sample_live_many(root_pids: &[u32]) -> Measurement<Counters> {
+    sample_many(&crate::rss::RealProc, root_pids)
 }
 
 /// The field AFTER the command name, by zero-based index into what follows the LAST `)`.
@@ -259,8 +191,8 @@ pub fn sample_live(root_pid: u32) -> Measurement<Counters> {
 /// `utime`. `rss.rs::read_ppid` locates ppid the same way for the same reason.
 ///
 /// Offsets (stat is 1-based, this index is 0-based over the post-`)` tail):
-///   idx 0 = state (f3), 1 = ppid (f4), 9 = majflt (f12), 11 = utime (f14), 12 = stime (f15),
-///   13 = cutime (f16), 14 = cstime (f17), 17 = num_threads (f20).
+///   idx 0 = state (f3), 1 = ppid (f4), 9 = majflt (f12), 10 = cmajflt (f13), 11 = utime (f14),
+///   12 = stime (f15), 13 = cutime (f16), 14 = cstime (f17), 17 = num_threads (f20).
 fn stat_field(stat: &str, idx: usize) -> Option<u64> {
     let rparen = stat.rfind(')')?;
     stat[rparen + 1..].split_whitespace().nth(idx)?.parse().ok()
@@ -287,14 +219,26 @@ pub fn sample<S: CounterSource>(source: &S, root_pid: u32) -> Measurement<Counte
     if root_pid == 0 {
         return Measurement::absent_because(Absent::NotMeasured, "no root pid to sample");
     }
+    sample_many(source, &[root_pid])
+}
+
+/// Sum every counter across the union of process trees rooted at `root_pids` (deduplicated).
+pub fn sample_many<S: CounterSource>(source: &S, root_pids: &[u32]) -> Measurement<Counters> {
+    if root_pids.is_empty() || root_pids.contains(&0) {
+        return Measurement::absent_because(Absent::NotMeasured, "no root pid to sample");
+    }
     let ppid_map: BTreeMap<u32, u32> = source.ppid_map();
+    let mut pids = std::collections::BTreeSet::new();
+    for &root in root_pids {
+        pids.extend(tree_pids(root, &ppid_map));
+    }
     let mut acc = Counters::default();
     let mut read_any = false;
     // Per counter family: did ANY process in the tree yield it? One that none did is recorded in
     // `unread`, so it publishes as an absence instead of the 0 it was never added to.
     let (mut got_majflt, mut got_threads, mut got_ctxt, mut got_io) = (false, false, false, false);
 
-    for pid in tree_pids(root_pid, &ppid_map) {
+    for pid in pids {
         if let Some(stat) = source.stat(pid) {
             // utime+stime are the metric; a stat line we cannot parse contributes nothing.
             if let (Some(u), Some(s)) = (stat_field(&stat, 11), stat_field(&stat, 12)) {
@@ -305,7 +249,7 @@ pub fn sample<S: CounterSource>(source: &S, root_pid: u32) -> Measurement<Counte
                 read_any = true;
             }
             if let Some(m) = stat_field(&stat, 9) {
-                acc.majflt += m;
+                acc.majflt += m + stat_field(&stat, 10).unwrap_or(0);
                 got_majflt = true;
             }
             if let Some(t) = stat_field(&stat, 17) {
@@ -313,7 +257,7 @@ pub fn sample<S: CounterSource>(source: &S, root_pid: u32) -> Measurement<Counte
                 got_threads = true;
             }
         }
-        if let Some(status) = source.status(pid) {
+        for status in source.task_statuses(pid) {
             if let (Some(v), Some(n)) = (
                 labelled_field(&status, "voluntary_ctxt_switches"),
                 labelled_field(&status, "nonvoluntary_ctxt_switches"),
@@ -342,7 +286,7 @@ pub fn sample<S: CounterSource>(source: &S, root_pid: u32) -> Measurement<Counte
     if !read_any {
         return Measurement::absent_because(
             Absent::NotMeasured,
-            format!("no readable /proc/<pid>/stat in the tree rooted at pid {root_pid}"),
+            format!("no readable /proc/<pid>/stat in the trees rooted at {root_pids:?}"),
         );
     }
     Measurement::Measured(acc)
@@ -351,13 +295,13 @@ pub fn sample<S: CounterSource>(source: &S, root_pid: u32) -> Measurement<Counte
 /// A counter that went BACKWARDS across the window.
 ///
 /// This is the case the natural implementation gets wrong, because it subtracts and publishes a
-/// negative. It is not hypothetical: pids are recycled, and a tree whose members changed between the
-/// two samples can legitimately total less at the end than at the start. A negative cost is not a
+/// negative. It is not hypothetical: pids are recycled, threads exit, and a tree whose members changed
+/// between the two samples can legitimately total less at the end than at the start. A negative cost is not a
 /// small error, it is an impossible number - and by this project's own rule an impossible number is
 /// an ENGINE bug, so it must never reach the board.
 fn delta(start: u64, end: u64, what: &str) -> Result<u64, String> {
     end.checked_sub(start).ok_or_else(|| {
-        format!("{what} went backwards across the window ({start} -> {end}), which means the process tree changed identity (pid reuse); this window cannot be charged")
+        format!("{what} went backwards across the window ({start} -> {end}), which means a process or thread counted at its start was gone by its end; this window cannot be charged")
     })
 }
 
@@ -373,17 +317,28 @@ pub fn cost(
 ) -> WindowCost {
     let absent = |a: Absent, m: &str| Measurement::absent_because(a, m.to_string());
     let (Measurement::Measured(a), Measurement::Measured(b)) = (start, end) else {
-        let why = "a counter sample for this window was absent, so its cost cannot be derived";
+        // The missing sample's OWN reason: a pid that did not resolve and a /proc we could not read are
+        // different findings, and only that sample knows which it was.
+        let missing = if start.is_measured() { end } else { start };
+        let no_sample = || {
+            Measurement::absent_because(
+                missing.reason().cloned().unwrap_or(Absent::NotMeasured),
+                format!(
+                    "a counter sample for this window was absent, so its cost cannot be derived: {}",
+                    missing.detail().unwrap_or("no reason was recorded")
+                ),
+            )
+        };
         return WindowCost {
-            cpu_us: absent(Absent::NotMeasured, why),
-            cpu_us_per_request: absent(Absent::NotMeasured, why),
-            rps_per_cpu_second: absent(Absent::NotMeasured, why),
-            majflt: absent(Absent::NotMeasured, why),
-            threads_end: absent(Absent::NotMeasured, why),
-            nonvol_ctxt_per_request: absent(Absent::NotMeasured, why),
-            vol_ctxt_per_request: absent(Absent::NotMeasured, why),
-            rchar_per_request: absent(Absent::NotMeasured, why),
-            wchar_per_request: absent(Absent::NotMeasured, why),
+            cpu_us: no_sample(),
+            cpu_us_per_request: no_sample(),
+            rps_per_cpu_second: no_sample(),
+            majflt: no_sample(),
+            threads_end: no_sample(),
+            nonvol_ctxt_per_request: no_sample(),
+            vol_ctxt_per_request: no_sample(),
+            rchar_per_request: no_sample(),
+            wchar_per_request: no_sample(),
             swapped: false,
         };
     };
@@ -429,6 +384,11 @@ pub fn cost(
     // rps per CPU-second is how an operator sizes a box: requests served per second of CPU burned.
     let rps_per_cpu_second = match (&cpu_j, window_s > 0.0) {
         (Err(e), _) => Measurement::absent_because(Absent::HarnessError, e.clone()),
+        // Zero requests over real CPU is not a gateway that serves 0 per CPU-second.
+        (Ok(_), _) if requests == 0 => absent(
+            Absent::NotMeasured,
+            "there is no request rate per CPU-second: the window completed 0 requests",
+        ),
         (Ok(0), _) => absent(
             Absent::BelowResolution,
             "the window burned less than one jiffy of CPU, which this clock cannot divide by",
@@ -444,6 +404,11 @@ pub fn cost(
     let swapped = majflt_unread.is_none() && matches!(majflt_d, Ok(n) if n > 0);
     let ctxt_unread = unread(a.unread.ctxt, b.unread.ctxt, "context switches");
     let io_unread = unread(a.unread.io, b.unread.io, "rchar/wchar");
+    // The one sum a gateway can lower by itself, by dropping threads: that is no fault of the harness.
+    let ctxt = |start: u64, end: u64, what: &str| match delta(start, end, what) {
+        Err(e) => Measurement::absent_because(Absent::NotMeasured, e),
+        ok => per(ok, what),
+    };
 
     WindowCost {
         cpu_us,
@@ -458,21 +423,14 @@ pub fn cost(
         threads_end: unread(false, b.unread.threads, "the thread count")
             .unwrap_or(Measurement::Measured(b.threads as f64)),
         nonvol_ctxt_per_request: ctxt_unread.clone().unwrap_or_else(|| {
-            per(
-                delta(
-                    a.nonvol_ctxt,
-                    b.nonvol_ctxt,
-                    "nonvoluntary context switches",
-                ),
+            ctxt(
+                a.nonvol_ctxt,
+                b.nonvol_ctxt,
                 "nonvoluntary context switches",
             )
         }),
-        vol_ctxt_per_request: ctxt_unread.unwrap_or_else(|| {
-            per(
-                delta(a.vol_ctxt, b.vol_ctxt, "voluntary context switches"),
-                "voluntary context switches",
-            )
-        }),
+        vol_ctxt_per_request: ctxt_unread
+            .unwrap_or_else(|| ctxt(a.vol_ctxt, b.vol_ctxt, "voluntary context switches")),
         rchar_per_request: io_unread
             .clone()
             .unwrap_or_else(|| per(delta(a.rchar, b.rchar, "rchar"), "rchar")),
@@ -491,20 +449,25 @@ mod tests {
     struct Fixture {
         ppids: BTreeMap<u32, u32>,
         stats: BTreeMap<u32, String>,
-        statuses: BTreeMap<u32, String>,
+        /// One status text per task of each pid.
+        tasks: BTreeMap<u32, Vec<String>>,
         ios: BTreeMap<u32, String>,
     }
     impl ProcSource for Fixture {
         fn ppid_map(&self) -> BTreeMap<u32, u32> {
             self.ppids.clone()
         }
+        /// The leader's, which is what `/proc/<pid>/status` shows.
         fn status(&self, pid: u32) -> Option<String> {
-            self.statuses.get(&pid).cloned()
+            self.tasks.get(&pid).and_then(|t| t.first()).cloned()
         }
     }
     impl CounterSource for Fixture {
         fn stat(&self, pid: u32) -> Option<String> {
             self.stats.get(&pid).cloned()
+        }
+        fn task_statuses(&self, pid: u32) -> Vec<String> {
+            self.tasks.get(&pid).cloned().unwrap_or_default()
         }
         fn io(&self, pid: u32) -> Option<String> {
             self.ios.get(&pid).cloned()
@@ -587,8 +550,9 @@ mod tests {
             cpu_jiffies: 1100,
             ..Default::default()
         });
-        // 1000 jiffies = 10 CPU-seconds = 10_000_000 us over 10_000 requests = 1000 us/req
-        let c = cost(&a, &b, 10_000, 10.0);
+        // 1000 jiffies = 10 CPU-seconds = 10_000_000 us over 10_000 requests = 1000 us/req. The window
+        // lasted 5 s, not 10, so a rate per WALL second (2000) cannot pass for one per CPU-second.
+        let c = cost(&a, &b, 10_000, 5.0);
         assert_eq!(c.cpu_us, Measurement::Measured(10_000_000.0));
         assert_eq!(c.cpu_us_per_request, Measurement::Measured(1000.0));
         assert_eq!(c.rps_per_cpu_second, Measurement::Measured(1000.0));
@@ -656,6 +620,11 @@ mod tests {
         });
         let c = cost(&a, &b, 0, 5.0);
         assert!(matches!(c.cpu_us_per_request, Measurement::Absent { .. }));
+        assert_eq!(
+            c.rps_per_cpu_second.reason(),
+            Some(&Absent::NotMeasured),
+            "0 requests per CPU-second would rank this window as the least efficient gateway there is"
+        );
         assert!(
             matches!(c.cpu_us, Measurement::Measured(_)),
             "the window still burned CPU"
@@ -664,12 +633,119 @@ mod tests {
 
     #[test]
     fn an_absent_sample_makes_every_derived_field_absent_rather_than_zero() {
-        let a: Measurement<Counters> = Measurement::absent_because(Absent::NotMeasured, "gone");
-        let b = Measurement::Measured(Counters::default());
-        let c = cost(&a, &b, 100, 1.0);
-        for m in [&c.cpu_us, &c.cpu_us_per_request, &c.rps_per_cpu_second] {
-            assert!(matches!(m, Measurement::Absent { .. }), "got {m:?}");
+        let gone: Measurement<Counters> =
+            Measurement::absent_because(Absent::HarnessError, "the pid lookup failed");
+        let there = Measurement::Measured(Counters::default());
+        for c in [cost(&gone, &there, 100, 1.0), cost(&there, &gone, 100, 1.0)] {
+            for m in [&c.cpu_us, &c.cpu_us_per_request, &c.rps_per_cpu_second] {
+                // Carrying the missing sample's own finding, whichever end it was.
+                assert_eq!(m.reason(), Some(&Absent::HarnessError), "got {m:?}");
+                assert!(
+                    m.detail()
+                        .is_some_and(|d| d.contains("the pid lookup failed")),
+                    "got {m:?}"
+                );
+            }
         }
+    }
+
+    // THE LEADER IS THE ONE THREAD THAT DOES NO WORK. A multi-threaded gateway's main thread parks
+    // while its workers are switched, so reading `/proc/<pid>/status` alone published almost none.
+    #[test]
+    fn context_switches_are_summed_over_every_thread_and_bytes_over_every_process() {
+        let task = |vol: u64, nonvol: u64| {
+            format!("Name:\tgw\nThreads:\t3\nvoluntary_ctxt_switches:\t{vol}\nnonvoluntary_ctxt_switches:\t{nonvol}\n")
+        };
+        let mut f = Fixture::default();
+        f.ppids.insert(200, 100);
+        f.stats.insert(100, stat_line(0, 1, 0, 3));
+        f.stats.insert(200, stat_line(0, 1, 0, 1));
+        // The leader, two workers, and a task that was exiting as it was read.
+        f.tasks.insert(
+            100,
+            vec![task(1, 2), task(1_000, 20), task(5_000, 300), String::new()],
+        );
+        f.tasks.insert(200, vec![task(10_000, 4_000)]);
+        f.ios.insert(
+            100,
+            "rchar: 700\nwchar: 90\nsyscr: 5\nsyscw: 6\nread_bytes: 1\nwrite_bytes: 2\n".into(),
+        );
+        f.ios.insert(200, "rchar: 7\nwchar: 9\n".into());
+        let Measurement::Measured(c) = sample(&f, 100) else {
+            panic!("expected a sample")
+        };
+        assert_eq!(c.vol_ctxt, 16_001);
+        assert_eq!(c.nonvol_ctxt, 4_322);
+        assert_eq!((c.rchar, c.wchar), (707, 99));
+        assert_eq!(c.unread, Unread::default(), "every family was read");
+    }
+
+    // A THREAD THAT EXITS TAKES ITS COUNT WITH IT. The figure is then low, which the published definition
+    // says, or absent when the sum fell; it is never negative and never called the harness's failure.
+    #[test]
+    fn a_dropped_thread_lowers_the_context_switches_and_is_never_our_fault() {
+        let sampled = |tasks: &[(u64, u64)]| {
+            let mut f = Fixture::default();
+            f.stats.insert(100, stat_line(0, 1, 0, 3));
+            let status = |(vol, nonvol): &(u64, u64)| {
+                format!("voluntary_ctxt_switches:\t{vol}\nnonvoluntary_ctxt_switches:\t{nonvol}\n")
+            };
+            f.tasks.insert(100, tasks.iter().map(status).collect());
+            sample(&f, 100)
+        };
+        // The third thread is gone by the end, and its switches with it. Its 500 involuntary ones outweigh
+        // what the others made, so that sum fell.
+        let start = sampled(&[(10, 10), (100, 20), (1_000, 500)]);
+        let end = sampled(&[(20, 15), (5_100, 80)]);
+        let c = cost(&start, &end, 10, 1.0);
+        assert_eq!(c.vol_ctxt_per_request, Measurement::Measured(401.0));
+        assert_eq!(
+            c.nonvol_ctxt_per_request.reason(),
+            Some(&Absent::NotMeasured)
+        );
+        assert!(
+            c.nonvol_ctxt_per_request
+                .detail()
+                .is_some_and(|d| d.contains("gone by its end")),
+            "{:?}",
+            c.nonvol_ctxt_per_request
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_live_source_reads_every_thread_of_a_process() {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let other = std::thread::spawn(move || {
+            let _ = held.recv();
+        });
+        let seen = crate::rss::RealProc.task_statuses(std::process::id());
+        drop(release);
+        let _ = other.join();
+        assert!(seen.len() >= 2, "a second thread was running: {seen:?}");
+        assert!(seen.iter().all(|s| s.contains("Name:")), "{seen:?}");
+    }
+
+    // A SWAPPING WORKER THAT EXITED STILL SWAPPED. Its faults move to its parent's cmajflt when it is
+    // reaped, exactly as its CPU moves to cutime.
+    #[test]
+    fn a_reaped_childs_major_faults_are_still_counted_through_its_parents_cmajflt() {
+        let line = stat_line(3, 100, 0, 1);
+        let mut fields: Vec<&str> = line.split_whitespace().collect();
+        // The comm of `stat_line` holds two spaces, so the post-comm tail starts at token 4.
+        fields[4 + 10] = "40";
+        let line = fields.join(" ");
+        assert_eq!(
+            stat_field(&line, 9),
+            Some(3),
+            "the fixture is still aligned"
+        );
+        let mut f = Fixture::default();
+        f.stats.insert(100, line);
+        let Measurement::Measured(c) = sample(&f, 100) else {
+            panic!("expected a sample")
+        };
+        assert_eq!(c.majflt, 43);
     }
 
     #[test]
@@ -695,64 +771,6 @@ mod tests {
         assert_eq!(c.vol_ctxt_per_request, Measurement::Measured(10.0));
         assert_eq!(c.rchar_per_request, Measurement::Measured(100.0));
         assert_eq!(c.wchar_per_request, Measurement::Measured(200.0));
-    }
-
-    struct Stat(String);
-    impl SystemStatSource for Stat {
-        fn system_stat(&self) -> Option<String> {
-            Some(self.0.clone())
-        }
-    }
-
-    #[test]
-    fn only_the_pinned_cores_are_summed_and_the_aggregate_line_is_ignored() {
-        // The `cpu` line with no index already CONTAINS every core; summing it beside the per-core
-        // lines would double-count the whole machine. The box also runs the mock and the load
-        // generator on their own cores, so a machine-wide figure would describe none of the three.
-        let s = Stat(
-            "cpu  9999 0 9999 9999 0 0 0 0 0 0\n             cpu0 100 0 0 900 0 0 0 0 0 0\n             cpu4 300 0 0 700 0 0 0 0 0 0\n             cpu5 500 0 0 500 0 0 0 0 0 0\n"
-                .to_string(),
-        );
-        // cpu4+cpu5 only: busy 300+500=800, total 1000+1000=2000
-        assert_eq!(cpu_busy_total(&s, &[4, 5]), Some((800, 2000)));
-    }
-
-    #[test]
-    fn iowait_counts_as_not_busy() {
-        // A core with nothing to run while a request is outstanding is not a saturated core.
-        // Counting iowait as busy would report a BLOCKED gateway as a maxed-out one - the exact
-        // opposite of the distinction this measurement exists to make.
-        let s = Stat("cpu4 100 0 0 100 800 0 0 0 0 0\n".to_string());
-        let (busy, total) = cpu_busy_total(&s, &[4]).expect("readable");
-        assert_eq!(total, 1000);
-        assert_eq!(busy, 100, "800 jiffies of iowait are idle, not work");
-    }
-
-    #[test]
-    fn utilisation_is_a_fraction_of_the_pinned_set() {
-        // 900 busy of 1000 total across the window = 90% of the pinned cores.
-        assert_eq!(
-            utilisation(Some((100, 1000)), Some((1000, 2000))),
-            Measurement::Measured(0.9)
-        );
-    }
-
-    #[test]
-    fn an_unreadable_or_backwards_or_empty_window_is_absent_not_zero() {
-        // Absent, never 0: reporting 0% would claim the cores were idle when nothing was observed.
-        assert!(matches!(
-            utilisation(None, Some((1, 2))),
-            Measurement::Absent { .. }
-        ));
-        match utilisation(Some((500, 1000)), Some((10, 20))) {
-            Measurement::Absent { reason, .. } => assert_eq!(reason, Absent::HarnessError),
-            other => panic!("a backwards counter must not produce a number: {other:?}"),
-        }
-        // A window that advanced no jiffies has no utilisation to report.
-        assert!(matches!(
-            utilisation(Some((5, 10)), Some((5, 10))),
-            Measurement::Absent { .. }
-        ));
     }
 
     #[test]
@@ -866,14 +884,6 @@ mod tests {
         );
     }
 
-    // GUEST TIME IS ALREADY INSIDE USER/NICE. Summing all ten /proc/stat columns counted it twice.
-    #[test]
-    fn guest_columns_are_not_counted_twice() {
-        // user 300 (of which guest 200), idle 700: busy 300 of 1000, not 500 of 1200.
-        let s = Stat("cpu4 300 0 0 700 0 0 0 0 200 0\n".to_string());
-        assert_eq!(cpu_busy_total(&s, &[4]), Some((300, 1000)));
-    }
-
     #[test]
     fn io_is_best_effort_and_its_absence_does_not_take_cpu_down_with_it() {
         // /proc/<pid>/io is unreadable without matching credentials on some kernels. That must cost
@@ -885,5 +895,22 @@ mod tests {
         };
         assert_eq!(c.cpu_jiffies, 1000);
         assert_eq!(c.rchar, 0);
+    }
+
+    #[test]
+    fn sample_many_sums_gateway_and_companion_trees_together() {
+        let mut f = Fixture::default();
+        f.ppids.insert(101, 100);
+        f.ppids.insert(201, 200);
+        f.stats.insert(100, stat_line(0, 100, 50, 4));
+        f.stats.insert(101, stat_line(0, 50, 0, 2));
+        f.stats.insert(200, stat_line(1, 200, 100, 8));
+        f.stats.insert(201, stat_line(0, 25, 25, 1));
+        let Measurement::Measured(c) = sample_many(&f, &[100, 200]) else {
+            panic!("expected combined sample");
+        };
+        assert_eq!(c.cpu_jiffies, 550);
+        assert_eq!(c.majflt, 1);
+        assert_eq!(c.threads, 15);
     }
 }

@@ -215,13 +215,12 @@ impl<T> Measurement<T> {
     }
 
     // NO `suppress` / `suppress_because`. They were documented as "how a value that was really taken,
-    // but cannot honestly be published, stops being a number" and had no production caller: every real
-    // suppression path (`suite::apply_peak_verdict` and its siblings) ASSIGNS
-    // `absent_because(RigLimited, detail)` to the field instead. Their semantics could not have served
-    // those sites even if wired - they preserve an existing absence, and those fields arrive already
-    // absent carrying `NotMeasured`, so suppressing would have kept the weaker reason and thrown away
-    // the rig-limited one. A tested helper standing beside the path it claims to be reads as coverage
-    // of that path, which is worse than no helper at all.
+    // but cannot honestly be published, stops being a number" and had no production caller: every path
+    // that withholds a number (`suite::withhold_refuted_perf` and its siblings) ASSIGNS
+    // `absent_because(reason, detail)` to the field instead. Their semantics could not have served
+    // those sites even if wired - they preserve an existing absence, which would have kept a weaker
+    // reason and thrown away the one the number is withheld for. A tested helper standing beside the
+    // path it claims to be reads as coverage of that path, which is worse than no helper at all.
 }
 
 impl<T: Copy> Measurement<T> {
@@ -344,7 +343,7 @@ mod tests {
     // DISCARD the value: keeping it recoverable is how a raw ungated number escapes to a renderer.
     //
     // Driven through `absent_because`, which is what the real suppression paths call
-    // (`suite::apply_peak_verdict` and its siblings assign one of these to the field). This test used
+    // (`suite::withhold_refuted_perf` and its siblings assign one of these to the field). This test used
     // to drive `suppress_because` - a helper with no production caller - so it asserted this invariant
     // about a function no run ever executed while reading as coverage of the path that matters.
     #[test]

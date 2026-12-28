@@ -11,10 +11,13 @@
 #
 #   python3 bench-audit_test.py
 import contextlib
+import hashlib
 import importlib.util
 import io
+import itertools
 import json
 import os
+import re
 import sys
 import tempfile
 
@@ -245,7 +248,7 @@ def snapshot(gw, cells, sha=ENGINE_SHA, measured_at="2026-07-29T00:00:00Z"):
             "matrix": {"upstreams": {"openai": {"cells": cells}}}}
 
 
-def run_main(files, argv=(), engine_overrides=None, definitions=None):
+def run_main(files, argv=(), engine_overrides=None, definitions=None, withdrawn=()):
     """main() over a temp tree holding `files` ({filename: doc-or-raw-text}) as its snapshots.
     Returns (exit code, stdout + stderr). Restores every piece of module state it touches."""
     old_here, old_argv = audit.HERE, sys.argv
@@ -267,6 +270,12 @@ def run_main(files, argv=(), engine_overrides=None, definitions=None):
         for name, doc in files.items():
             with open(os.path.join(snapdir, name), "w") as fh:
                 fh.write(doc if isinstance(doc, str) else json.dumps(doc))
+        runs = {}
+        for name in withdrawn:
+            with open(os.path.join(snapdir, name), "rb") as fh:
+                runs[hashlib.sha256(fh.read()).hexdigest()] = {"reason": "fixture"}
+        with open(os.path.join(tmp, "results", "withdrawn-runs.json"), "w") as fh:
+            json.dump({"runs": runs}, fh)
         out = io.StringIO()
         try:
             audit.HERE = tmp
@@ -300,7 +309,223 @@ def wedge_boundary_tests(failures):
                 failures.append(f"wedge boundary at c={last_conc}: expected rejection={should_reject}, got {got}")
 
 
+def interrupted_cell(flag=True):
+    """What the engine publishes when the rig stops a sweep at c=8192 after one failed window there: every
+    rate is a floor, and the two readings whose boundary was never reached say so in `absences`."""
+    stopped = {"reason": "rig_limited",
+               "detail": "sweep interrupted by the rig at c=8192: this host refused 3 of its own connections; "
+                         "c=8192 was not completed and nothing above it was tested, so this rate is a lower "
+                         "bound"}
+    readings = json.loads(json.dumps(_BASE_FRONTIER))
+    readings[4]["first_disqualified_conc"] = None
+    readings[5].update(rps=6_000, concurrency=2_048, p99_us=90_000)
+    for r in readings:
+        r["lower_bound"] = flag
+    return cell(perf__frontier=readings,
+                perf__sweep_max_proxy=_BASE_RUNGS[:5] + [dict(_BASE_RUNGS[5], fail=9)],
+                absences={"perf.frontier.100ms.first_disqualified_conc": stopped,
+                          "perf.frontier.unbounded.first_disqualified_conc": stopped})
+
+
+def engine_shape_tests(failures):
+    """Shapes the engine really publishes, beside the nearest shape that must still be rejected."""
+    # Clean to c=8, confirmation lost there, and c=4 published on 2 of its 3 deciding windows.
+    stepped_down = trace_cell(
+        [rung(1), rung(2), rung(4), rung(8), rung(16, passed=False), rung(8, passed=False),
+         rung(8, passed=False), rung(4), rung(4), rung(4, passed=False)], sustained=4)
+    # The seed window at c=4 failed, passed when taken again, and then held 2 of 3.
+    retaken = trace_cell([rung(1), rung(2), rung(8, passed=False), rung(4, passed=False), rung(4), rung(4),
+                          rung(4, passed=False)], sustained=4)
+    for what, observed in (("stepped-down", stepped_down), ("retaken-seed", retaken)):
+        for check in audit.TRACE_CHECKS:
+            with isolated(failures, f"{what} ceiling: {check.__name__}"):
+                got = list(check("t", observed))
+                if got:
+                    failures.append(f"{check.__name__} rejected a confirmed {what} ceiling: {got}")
+
+    # The floor lost its first window and held the other two: the ascent behind it is still evidence.
+    opening = [rung(1, passed=False), rung(1), rung(1), rung(2), rung(4), rung(8), rung(16, passed=False)]
+    with isolated(failures, "a failed opening window does not hide the ascent"):
+        if audit.proven_clean_top(opening) != 8:
+            failures.append(f"clean top after a failed opening window: wanted 8, "
+                            f"got {audit.proven_clean_top(opening)}")
+        if audit.proven_clean_top([rung(1, passed=False)] * 3) != 0:
+            failures.append("a trace in which nothing held has a clean top")
+        confirmed = trace_cell(opening + [rung(12), rung(14, passed=False), rung(13, passed=False), rung(12),
+                                          rung(12)], sustained=12)
+        for check in audit.TRACE_CHECKS:
+            got = list(check("t", confirmed))
+            if got:
+                failures.append(f"{check.__name__} rejected a ceiling behind a failed opening window: {got}")
+        detail = "the ceiling was not confirmed"
+        gave_up = trace_cell(opening + [rung(12, passed=False)], sustained=None, absence_detail=detail)
+        if not list(audit.check_search_spent_its_budget("t", gave_up)):
+            failures.append("a search that gave up at c=12 over a carried c=8 passed because its first window failed")
+        got = list(audit.check_no_rung_fails_below_one_already_carried("t", gave_up))
+        if got:
+            failures.append(f"the floor's own first window was read as a failure below c=8: {got}")
+        fell = trace_cell(opening + [rung(4, passed=False)], sustained=None, absence_detail=detail)
+        got = list(audit.check_no_rung_fails_below_one_already_carried("t", fell))
+        if not any("[4]" in v for v in got):
+            failures.append(f"a failure at c=4 under a carried c=8 was not named: {got}")
+
+    # A measured 0: one full set of windows at c=1, opened by a failure and lost by majority.
+    zeros = {(False, False, False), (False, True, False), (False, False, True)}
+    for windows in [*itertools.product((False, True), repeat=3), (), (False,), (False,) * 2, (False,) * 4]:
+        accepted = windows in zeros
+        with isolated(failures, f"streams_sustained=0 over {windows}"):
+            got = list(audit.check_published_rung_held_a_majority(
+                "t", trace_cell([rung(1, passed=p) for p in windows], sustained=0)))
+            if bool(got) == accepted:
+                failures.append(f"streams_sustained=0 over windows {windows}: wanted "
+                                f"accepted={accepted}, got {got}")
+    with isolated(failures, "streams_sustained=0 beside a rung above c=1"):
+        climbed = trace_cell([rung(1, passed=False)] * 3 + [rung(2)], sustained=0)
+        if not list(audit.check_published_rung_held_a_majority("t", climbed)):
+            failures.append("a streams_sustained=0 whose search went on to c=2 was accepted")
+
+    # The same abandoned bracket is a give-up unless the rig is what stopped it.
+    for reason, accepted in (("rig_limited", True), ("harness_error", True), ("not_measured", False)):
+        with isolated(failures, f"search budget with reason {reason}"):
+            stopped = trace_cell([rung(1), rung(2), rung(4), rung(8), rung(16, passed=False),
+                                  rung(12, passed=False)], sustained=None, absence_detail="see the reason")
+            stopped["absences"]["stream.streams_sustained"]["reason"] = reason
+            got = list(audit.check_search_spent_its_budget("t", stopped))
+            if bool(got) == accepted:
+                failures.append(f"an abandoned bracket with reason {reason}: wanted accepted={accepted}, "
+                                f"got {got}")
+
+    with isolated(failures, "an interrupted sweep publishes floors"):
+        for check in audit.FRONTIER_CHECKS:
+            got = list(check("t", interrupted_cell()))
+            if got:
+                failures.append(f"{check.__name__} rejected an interrupted sweep's floors: {got}")
+        if not list(audit.check_frontier_disclosure_agrees_with_the_ladder("t", interrupted_cell(flag=False))):
+            failures.append("an interrupted sweep that does not disclose its floors was accepted")
+        if not list(audit.check_frontier_disclosure_agrees_with_the_ladder(
+                "t", cell(perf__frontier=frontier_with(0, lower_bound=True)))):
+            failures.append("a floor claimed below the top rung, with no interruption recorded, was accepted")
+
+    with isolated(failures, "the qualification floor is never looser than 8%"):
+        def qualified(drift):
+            return {"measured_at": "2026-12-27T00:00:00Z", "rig": {"box_qualify": {
+                "outcome": "pass", "drift_pct": drift, "band_pct": 20.0, "upper_sanity_pct": 30.0}}}
+        if not list(audit.check_box_qualify_bounds("gw", qualified(-9.0))):
+            failures.append("a box 9% below baseline passed because its snapshot declares a 20% band")
+        got = list(audit.check_box_qualify_bounds("gw", qualified(-7.0)))
+        if got:
+            failures.append(f"a box 7% below baseline was rejected: {got}")
+
+
+def window_rule_tests(failures):
+    """The re-derivation reads repeated windows as the snapshot's own engine did: best window, or median."""
+    # At c=32 one window of three was clean, and it is the fastest on the ladder.
+    windows = [{"conc": conc, "rps": rps, "p99_us": p99, "fail": fail, "ok": rps} for conc, rps, p99, fail in (
+        (8, 100, 900, 0), (8, 104, 950, 0), (8, 102, 800, 0),
+        (16, 130, 1_500, 0), (16, 118, 1_400, 0), (16, 120, 6_000, 0),
+        (32, 150, 2_500, 0), (32, 90, 2_400, 1), (32, 95, 2_600, 2),
+        (64, 80, 3_000, 3), (64, 81, 3_100, 3), (64, 82, 3_200, 3))]
+    pair = [w for w in windows if (w["conc"], w["rps"]) != (32, 95)]
+
+    def published(rungs, one_ms, others):
+        """A cell over `rungs`; a reading is (rps, concurrency, p99_us, first_disqualified_conc)."""
+        fields = ("rps", "concurrency", "p99_us", "first_disqualified_conc")
+        return cell(perf__sweep_max_proxy=rungs, perf__frontier=[
+            {"p99_bound_us": r["p99_bound_us"], "lower_bound": False,
+             **dict(zip(fields, one_ms if r["p99_bound_us"] == 1_000 else others))} for r in _BASE_FRONTIER])
+
+    best = published(windows, (104, 8, 950, 16), (150, 32, 2_500, 64))
+    medians = published(windows, (102, 8, 900, 16), (120, 16, 1_500, 32))
+    # Two windows have two middles: p99 and failures take the lower one in the engines known by commit only,
+    # the higher one in an engine that states the rule.
+    lower = published(pair, (102, 8, 900, 16), (120, 16, 1_500, 64))
+    upper = published(pair, (102, 8, 900, 16), (120, 16, 1_500, 32))
+    wrong = published(windows, (102, 8, 900, 16), (121, 16, 1_500, 32))
+    stated = {"perf.frontier": "At one bound, each concurrency is read as the median of its windows. More text."}
+    for engine, sha, definitions, accepts, rejects in (
+            ("d240badd", "d240badd966933fa19eec0606b2d1f3945f18ad2", {}, [best], [medians, wrong]),
+            ("91f139a7", "91f139a7c1ea84eaa93f57a7d582d477d70c932f", {}, [medians, lower], [best, upper, wrong]),
+            ("4b52e696", "4b52e696d248f911580fe1bee710c10546d38309", {}, [medians, lower], [best, upper, wrong]),
+            ("a later engine", ENGINE_SHA, stated, [medians, upper], [best, lower, wrong])):
+        for wanted, cells in ((True, accepts), (False, rejects)):
+            for c in cells:
+                last = c["perf"]["frontier"][-1]
+                with isolated(failures, f"window rule of {engine}: {last}"):
+                    doc = {**snapshot("gw", {"openai": c}, sha), "definitions": definitions}
+                    _rc, out = run_main({"result_gw_2026-12-27T00-00-00Z.json": doc})
+                    if ("check_frontier_is_rederivable_from_its_sweep\n" not in out) != wanted:
+                        failures.append(f"{engine}: wanted accepted={wanted} for {last}, got:\n{out}")
+
+
+def layering_tests(failures):
+    """A scoped re-run must leave the audit looking at the cells the site publishes (site/snapshots.mjs)."""
+    with isolated(failures, "METRIC_FIELDS matches site/seal.mjs"):
+        with open(os.path.join(HERE, "site", "seal.mjs")) as fh:
+            lists = re.findall(r"export const (?:THROUGHPUT|UNGATED_[A-Z]+)_FIELDS = \[(.*?)\]", fh.read(), re.S)
+        fields = {name for body in lists for name in re.findall(r'"(\w+)"', body)}
+        if len(lists) != 5 or fields != audit.METRIC_FIELDS:
+            failures.append(f"METRIC_FIELDS differs from site/seal.mjs: {sorted(fields ^ audit.METRIC_FIELDS)}")
+
+    with isolated(failures, "GATEWAY_BROKE_PROBE_RE matches site/snapshots.mjs"):
+        with open(os.path.join(HERE, "site", "snapshots.mjs")) as fh:
+            site = re.search(r"const GATEWAY_BROKE_PROBE = /(.*)/;", fh.read()).group(1)
+        if audit.GATEWAY_BROKE_PROBE_RE.pattern != site:
+            failures.append(f"GATEWAY_BROKE_PROBE_RE differs from site/snapshots.mjs: {site}")
+
+    def blank(*reasons, **over):
+        """A served cell on which nothing was measured."""
+        return dict({"served": True, "perf": {"added_latency_p99_us": None, "gateway_c1_samples": 0,
+                                              "frontier": [{"p99_bound_us": None, "rps": None}]},
+                     "absences": {f"perf.f{i}": {"reason": r} for i, r in enumerate(reasons)}}, **over)
+
+    lost, base = {"served": "untestable"}, cell(memory={"peak_rss_mib": 40})
+    for what, was, scoped, kept in (
+            ("untestable over a measured cell", base, lost, True),
+            ("untestable over an untestable cell", dict(lost, reason="harness_error"), lost, False),
+            ("a probe the gateway never answered", base,
+             dict(lost, reason="the gateway accepted the connection and never answered"), False),
+            ("a probe the gateway hung up on", base,
+             dict(lost, verdict_note="the gateway accepted the connection and closed it without answering: eof"), False),
+            ("a probe answered with garbage", base, dict(lost, reason="unparseable response: bad status line"), False),
+            ("a probe the rig could not send", base,
+             dict(lost, reason="harness_error", verdict_note="connect: refused (not an unparseable response: none came)"), True),
+            ("a gateway failure over a measured cell", base, {"served": "failed"}, False),
+            ("every absence the rig's", base, blank("harness_error", "rig_limited", "untestable"), True),
+            ("one absence that may be the gateway's", base, blank("harness_error", "not_measured"), False),
+            ("no reason recorded", base, blank(), False),
+            ("one memory reading", base, blank("rig_limited", memory={"peak_rss_hwm_mib": 41.5}), False),
+            ("one frontier rate", base, blank("rig_limited", perf={"frontier": [{"rps": 900}]}), False)):
+        with isolated(failures, f"layering: {what}"):
+            merged = audit._layer_scoped_snapshot(snapshot("gw", {"openai": was}), snapshot("gw", {"openai": scoped}))
+            got = merged["matrix"]["upstreams"]["openai"]["cells"]["openai"]
+            if got != (was if kept else scoped):
+                failures.append(f"layering {what}: wanted the {'base' if kept else 'scoped'} cell, got {got}")
+
+
 def board_level_tests(failures):
+    # ── a withdrawn run or a candidate check is not the board ───────────────────────────────────────
+    old, new = "result_gw-a_2026-07-29T00-00-00Z.json", "result_gw-b_2026-08-29T00-00-00Z.json"
+    for what, extra, withdrawn in (("withdrawn run", {}, (new,)), ("candidate check", {"candidate": True}, ())):
+        with isolated(failures, f"a newer {what} does not choose the audited engine"):
+            newer = dict(snapshot("gw-b", {"openai": cell(memory={})}, sha=OTHER_SHA,
+                                  measured_at="2026-08-29T00:00:00Z"), **extra)
+            _rc, out = run_main({old: snapshot("gw-a", {"openai": cell(memory={})}), new: newer},
+                                withdrawn=withdrawn)
+            if not any(ln.startswith("engine abc123d ") for ln in out.splitlines()) or "gw-b" in out:
+                failures.append(f"a newer {what} chose the audited engine or was reported as published:\n" + out)
+    with isolated(failures, "a withdrawn run does not stand in for the published one"):
+        rerun = "result_gw-a_2026-08-29T00-00-00Z.json"
+        broken = cell(memory={}, perf__frontier=frontier_with(5, lower_bound=False))
+        _rc, out = run_main({old: snapshot("gw-a", {"openai": cell(memory={})}),
+                             rerun: snapshot("gw-a", {"openai": broken}, measured_at="2026-08-29T00:00:00Z")},
+                            withdrawn=(rerun,))
+        if "check_frontier_disclosure_agrees_with_the_ladder" in out:
+            failures.append("a violation in a withdrawn run was charged to the published board:\n" + out)
+    with isolated(failures, "a board whose every run is withdrawn is an empty board"):
+        rc, out = run_main({old: snapshot("gw-a", {"openai": cell(memory={})})}, withdrawn=(old,))
+        if rc != 0 or "SKIP" not in out:
+            failures.append(f"a board with only withdrawn runs did not skip cleanly (rc={rc}):\n" + out)
+
     # ── the budget exemption still lets a search that really spent it go ────────────────────────────
     with isolated(failures, "check_search_spent_its_budget accepts a fully-spent step-down budget"):
         # plano anthropic>anthropic, 2026-08-01: bisected to c=224, confirmation failed, four
@@ -495,7 +720,17 @@ def main():
             if got:
                 failures.append(f"{check.__name__} rejected a clean cell: {got}")
 
+    # cell() has no search trace, so the trace checks need one of their own to accept.
+    for check in audit.TRACE_CHECKS:
+        with isolated(failures, f"clean trace: {check.__name__}"):
+            got = list(check("t", trace_cell(CLEAN_TRACE, sustained=12)))
+            if got:
+                failures.append(f"{check.__name__} rejected a clean search trace: {got}")
+
     wedge_boundary_tests(failures)
+    engine_shape_tests(failures)
+    window_rule_tests(failures)
+    layering_tests(failures)
 
     # The other side of the two new definition-of-done checks: an absence WITH its reason, and a
     # measured zero, must both be accepted - the checks forbid bare holes, not honest absences.
@@ -980,12 +1215,8 @@ def main():
             failures.append("snapshot_paths() returned a relative path - it will re-resolve against cwd")
 
     # The per-gateway invariant is driven off real definitions, since its subject is what the repo
-    # actually declares. Pre-declared so the final summary can still read `declared_and_untestable`
-    # even if this block's isolated() catches a raise partway through.
-    declared_and_untestable = []
-    bifrost_clean = []
+    # actually declares.
     with isolated(failures, "per-gateway: declaration vs. untestable"):
-        declared_and_untestable = list(audit.check_declaration_matches_what_we_measured("one-api"))
         bifrost_clean = list(audit.check_declaration_matches_what_we_measured("bifrost"))
         if bifrost_clean:
             failures.append(f"bifrost declares nothing it marks untestable, but the check fired: {bifrost_clean}")
@@ -1046,8 +1277,6 @@ def main():
     if failures:
         return 1
     print(f"PASS: {len(REJECTS)} checks each reject their own violation and accept a clean cell.")
-    if declared_and_untestable:
-        print(f"note: one-api still declares {len(declared_and_untestable)} cell(s) it marks untestable")
     return 0
 
 

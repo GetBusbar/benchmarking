@@ -1,0 +1,16 @@
+{
+  "unit_id": "higress-anthropic--gemini",
+  "gateway": "higress",
+  "cells": "anthropic>gemini",
+  "snapshot": "result_higress_2026-12-28T02-52-26Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "ap-east-1",
+      "reason": "pass",
+      "snapshot": "result_higress_2026-12-28T02-52-26Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}

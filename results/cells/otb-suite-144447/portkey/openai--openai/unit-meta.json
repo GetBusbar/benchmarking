@@ -1,0 +1,16 @@
+{
+  "unit_id": "portkey-openai--openai",
+  "gateway": "portkey",
+  "cells": "openai>openai,openai-responses>openai,anthropic>openai,gemini>openai,cohere>openai,bedrock>openai,ag-ui>openai,ui-message-stream>openai,openai>openai-responses,anthropic>openai-responses,gemini>openai-responses,cohere>openai-responses,bedrock>openai-responses,ag-ui>openai-responses,ui-message-stream>openai-responses,openai-responses>anthropic,gemini>anthropic,cohere>anthropic,bedrock>anthropic,ag-ui>anthropic,ui-message-stream>anthropic,openai-responses>gemini,anthropic>gemini,cohere>gemini,bedrock>gemini,ag-ui>gemini,ui-message-stream>gemini,openai-responses>cohere,anthropic>cohere,gemini>cohere,bedrock>cohere,ag-ui>cohere,ui-message-stream>cohere,openai-responses>bedrock,gemini>bedrock,cohere>bedrock,ag-ui>bedrock,ui-message-stream>bedrock",
+  "snapshot": "result_portkey_2026-12-28T02-52-36Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "af-south-1",
+      "reason": "pass",
+      "snapshot": "result_portkey_2026-12-28T02-52-36Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}

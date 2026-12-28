@@ -267,6 +267,8 @@ fn sudo_sh(script: &str, arg: &str) -> Result<(), String> {
 #[derive(Debug)]
 pub struct Isolation {
     restored: bool,
+    /// `sudo_sh`, except in tests.
+    run: fn(&str, &str) -> Result<(), String>,
 }
 
 impl Isolation {
@@ -276,8 +278,20 @@ impl Isolation {
             return Ok(());
         }
         self.restored = true;
-        sudo_sh(RESTORE, "")
+        (self.run)(RESTORE, "")
     }
+}
+
+/// Switch the box resolver to `conf` through `run`. The guard exists BEFORE the switch, because
+/// `ENGAGE` moves the box's own resolv.conf aside in its first step: a failure after that still has
+/// to put it back, and `RESTORE` does nothing when nothing was moved.
+fn engage_with(run: fn(&str, &str) -> Result<(), String>, conf: &str) -> Result<Isolation, String> {
+    let guard = Isolation {
+        restored: false,
+        run,
+    };
+    run(ENGAGE, conf).map_err(|e| format!("could not switch /etc/resolv.conf: {e}"))?;
+    Ok(guard)
 }
 
 impl Drop for Isolation {
@@ -319,6 +333,31 @@ fn verify_box_resolver(ip: Ipv4Addr) -> Result<(), String> {
     Ok(())
 }
 
+/// Pull a single OCI image if it is not already cached on this host.
+pub fn pull_docker_image(image: &str) -> Result<(), String> {
+    let present = Command::new("docker")
+        .args(["image", "inspect", "--format", "{{.Id}}", image])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !present {
+        let out = Command::new("docker")
+            .args(["pull", image])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("cannot run docker pull: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "docker pull {image} failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Setup that needs the real internet: the image (docker) and the source build (pre-launch step),
 /// once. The build is then removed from `spec`, so the launch that follows - and every restart, see
 /// `suite.rs` - never repeats it under the catch-all DNS.
@@ -327,26 +366,7 @@ pub fn setup_with_internet(
     spec: &mut LaunchSpec,
 ) -> Result<(), String> {
     if let LaunchKind::Docker { image, .. } = &spec.kind {
-        let present = Command::new("docker")
-            .args(["image", "inspect", "--format", "{{.Id}}", image])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        if !present {
-            let out = Command::new("docker")
-                .args(["pull", image])
-                .stdin(Stdio::null())
-                .output()
-                .map_err(|e| format!("cannot run docker pull: {e}"))?;
-            if !out.status.success() {
-                return Err(format!(
-                    "docker pull {image} failed: {}",
-                    String::from_utf8_lossy(&out.stderr).trim()
-                ));
-            }
-        }
+        pull_docker_image(image)?;
     }
     if let Some(step) = spec.pre_launch.take() {
         launcher
@@ -354,6 +374,19 @@ pub fn setup_with_internet(
             .map_err(|why| format!("pre-launch step {:?} failed: {why}", step.command))?;
     }
     Ok(())
+}
+
+/// Pull all declared companion images while real internet DNS is still active, then pull/build the
+/// gateway itself. Called before `isolate()` switches `/etc/resolv.conf` to catch-all DNS.
+pub fn setup_with_internet_and_companions(
+    launcher: &mut impl Launcher,
+    spec: &mut LaunchSpec,
+    companions: &[crate::launch::CompanionSpec],
+) -> Result<(), String> {
+    for c in companions {
+        pull_docker_image(&c.image)?;
+    }
+    setup_with_internet(launcher, spec)
 }
 
 /// Steps 2 and 3 of the module header, after `setup_with_internet`. `Ok(None)` when switched off by
@@ -404,9 +437,7 @@ pub fn isolate(mock: SocketAddr, gw_dir: &Path) -> Result<Option<Isolation>, Str
             ))
         }
     }
-    sudo_sh(ENGAGE, &resolv_conf(ip))
-        .map_err(|e| format!("could not switch /etc/resolv.conf: {e}"))?;
-    let mut iso = Isolation { restored: false };
+    let mut iso = engage_with(sudo_sh, &resolv_conf(ip))?;
     if let Err(e) = verify_box_resolver(ip) {
         let _ = iso.restore();
         return Err(format!(
@@ -558,6 +589,38 @@ mod tests {
             !c.contains("search"),
             "no search domains: every name goes to the mock as asked"
         );
+    }
+
+    // A HALF-DONE SWITCH IS UNDONE. The guard used to be built only once the switch had succeeded, so
+    // a failure after the box's resolv.conf had been moved aside left the box with no resolver.
+    #[test]
+    fn a_resolver_switch_that_fails_part_way_still_puts_the_boxs_own_back() {
+        use std::cell::RefCell;
+        thread_local! {
+            static CALLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        }
+        fn fail_to_engage(script: &str, _arg: &str) -> Result<(), String> {
+            CALLS.with_borrow_mut(|c| c.push(script.to_string()));
+            if script == ENGAGE {
+                Err("disk full".into())
+            } else {
+                Ok(())
+            }
+        }
+        let e = engage_with(fail_to_engage, "nameserver 127.0.0.1\n")
+            .expect_err("the switch failed, so there is no isolation");
+        assert!(e.contains("disk full"), "{e}");
+        assert_eq!(CALLS.take(), vec![ENGAGE.to_string(), RESTORE.to_string()]);
+
+        // A switch that took is put back once, whether or not the caller asked for it.
+        fn record(script: &str, _arg: &str) -> Result<(), String> {
+            CALLS.with_borrow_mut(|c| c.push(script.to_string()));
+            Ok(())
+        }
+        let mut iso = engage_with(record, "").expect("the switch took");
+        assert_eq!(iso.restore(), Ok(()));
+        drop(iso);
+        assert_eq!(CALLS.take(), vec![ENGAGE.to_string(), RESTORE.to_string()]);
     }
 
     // The engine's preflight query against a stand-in responder that answers like the mock's.

@@ -108,7 +108,7 @@ impl Runtime {
 /// concatenated into `--name` and a rejected name is a launch that never happens. `None` for a scope
 /// that survives as nothing, so an unusable id leaves the name unscoped rather than trailing a bare
 /// separator.
-fn sanitize_run_scope(run_id: &str) -> Option<String> {
+pub(crate) fn sanitize_run_scope(run_id: &str) -> Option<String> {
     let cleaned: String = run_id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
@@ -224,22 +224,26 @@ pub struct Manifest {
     /// convention, so the value has to be that convention's spelling or the gateway routes somewhere
     /// else. Absent for an egress means `model` - correct for a gateway with one upstream, and for
     /// the openai column whose canonical name usually IS `model`.
+    ///
+    /// Values admit the same placeholders as everything else; read them through `egress_models_for`.
     #[serde(default)]
     pub egress_models: std::collections::BTreeMap<String, String>,
     pub auth: String,
     #[serde(default)]
     pub headers: Vec<String>,
     pub runtime: Runtime,
-    /// Egress dialects the manifest configures. NOT a capability claim: the matrix probes every cell
-    /// regardless and publishes what it observes. This only says which upstreams are wired.
+    /// Egress dialects the manifest configures. NOT a capability claim: `matrix` is, and it decides
+    /// which cells are probed. This only says which upstreams are wired.
     #[serde(default)]
     pub egress: Vec<String>,
     /// THE DECLARED 6x6 CAPABILITY GRID: which (ingress, egress) pairings this gateway is expected
     /// to serve at all, researched against its own source/docs rather than guessed. Six rows
     /// (ingress) of six characters (egress), axis order `["openai", "openai-responses",
     /// "anthropic", "gemini", "cohere", "bedrock"]` both ways - the same order `Dialect::all()`
-    /// walks. `'1'` = declared capable, `'0'` = declared not. Empty (the default) means undeclared:
-    /// every cell is probed with no cell skipped on this basis.
+    /// walks. `load` appends one more row per inbound-only dialect (`Dialect::INBOUND_ONLY`) from the
+    /// gateway's `inbound.json`, so a loaded grid has eight. `'1'` = declared capable, `'0'` =
+    /// declared not. Empty (the default) means undeclared: every cell is probed with no cell skipped
+    /// on this basis.
     ///
     /// A `'0'` cell is NEVER PROBED AT ALL, published `not_configurable` directly. Probing it anyway
     /// and trusting the returned status would be the exact defect this field exists to prevent: a
@@ -257,6 +261,9 @@ pub struct Manifest {
     /// instead of a bare grey square.
     #[serde(default)]
     pub matrix_note: String,
+    /// The same reasoning for the inbound-only rows, from the `inbound.json` sidecar (see `load`).
+    #[serde(default, skip)]
+    pub inbound_note: String,
     /// Cells the RIG cannot pose at all, distinct from a declared incapability: the gateway serves
     /// this pairing in production, but the harness's own mock cannot stand in for the real upstream
     /// (e.g. a channel that signs requests straight to a fixed real hostname with no override).
@@ -273,7 +280,7 @@ pub struct Manifest {
     /// actually call, measuring the other route measures work the gateway would not have done.
     ///
     /// Absent for a cell means the gateway's declared `path`, which means the dialect's standard
-    /// path. Twelve of the thirteen entrants set none of these.
+    /// path.
     ///
     /// Whatever is used is RECORDED in the cell it produced, because a number taken on a
     /// provider-pinned route and a number taken on the unified route are different measurements and
@@ -324,17 +331,128 @@ pub struct Manifest {
     pub constants: std::collections::BTreeMap<String, String>,
     /// Config files the harness renders and the gateway reads.
     ///
-    /// A TEMPLATE FILE in the gateway's own directory, not a string in this manifest and not Rust.
-    /// `lib/gateway_isolation_test.sh` exempts files under `gateways/<name>/` from Rule 1 but scans
-    /// `.rs` everywhere, so a Rust function rendering a config that must contain the gateway's own
-    /// name as a top-level key - which at least one does - could not exist. As a file beside the
-    /// gateway it is legal, readable, and diffable against what the gateway actually booted with.
+    /// A TEMPLATE FILE in the gateway's own directory, not a string in this manifest and not Rust. A
+    /// gateway's name may not appear outside its own directory, and at least one config must contain
+    /// it as a top-level key. As a file beside the gateway it is also readable, and diffable against
+    /// what the gateway actually booted with.
     #[serde(default)]
     pub config_files: Vec<ConfigFile>,
     /// How to START this gateway. `None` for a manifest that only describes a gateway someone else
     /// is running - which is every manifest today, because nothing in the tree could launch one.
     #[serde(default)]
     pub launch: Option<LaunchDecl>,
+    /// Third-party companion containers (e.g. database, cache) started in order BEFORE the gateway
+    /// and stopped in reverse order AFTER it. Every companion is pinned strictly to the gateway's
+    /// own CPU core set (`--cpuset-cpus <gw_cores>`): the gateway and everything it brings along
+    /// share one core budget, and companions can never declare cores of their own.
+    #[serde(default)]
+    pub companions: Vec<CompanionDecl>,
+    /// The run every container this manifest starts belongs to. Set by `scope_to_run`, never declared.
+    /// Kept here as well as on `runtime` because a native runtime carries no scope, while its
+    /// companions are containers all the same.
+    #[serde(default, skip)]
+    pub run_scope: Option<String>,
+}
+
+/// How the harness waits for a companion container to become healthy before starting the next
+/// companion or the gateway.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CompanionHealthcheck {
+    /// Run a command inside the companion container via `docker exec <container> <cmd...>`.
+    Exec {
+        cmd: Vec<String>,
+        #[serde(default = "default_health_interval_s")]
+        interval_s: u64,
+        #[serde(default = "default_health_timeout_s")]
+        timeout_s: u64,
+        #[serde(default = "default_health_retries")]
+        retries: u32,
+    },
+    /// Poll TCP connect on `127.0.0.1:<port>` until held.
+    Tcp {
+        port: u16,
+        #[serde(default = "default_health_interval_s")]
+        interval_s: u64,
+        #[serde(default = "default_health_retries")]
+        retries: u32,
+    },
+    /// Poll Docker's built-in container health status (`{{.State.Health.Status}}`).
+    DockerHealth {
+        #[serde(default = "default_health_interval_s")]
+        interval_s: u64,
+        #[serde(default = "default_health_retries")]
+        retries: u32,
+    },
+}
+
+fn default_health_interval_s() -> u64 {
+    1
+}
+
+fn default_health_timeout_s() -> u64 {
+    5
+}
+
+fn default_health_retries() -> u32 {
+    60
+}
+
+/// One companion container required by a gateway. Deliberately carries NO `cores` field: the
+/// harness always pins companions to the gateway's own `gw_cores`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompanionDecl {
+    /// Short stable identifier within this gateway (`[a-z0-9-]`, unique in `companions`).
+    pub name: String,
+    /// Base Docker container name (run-scoped identically to the gateway container).
+    pub container: String,
+    /// Digest-pinned OCI image reference (`name:tag@sha256:<64 hex digits>`); `validate` refuses a bare
+    /// tag, which could name a different companion on every run.
+    pub image: String,
+    /// Optional TCP port this companion listens on (checked free before spawn, released on stop).
+    /// Required, and the same port, when the healthcheck is `tcp`.
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// Environment variables handed to the companion container, in declaration order.
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
+    /// Arguments appended after the image.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Optional bind mounts relative to the gateway directory.
+    #[serde(default)]
+    pub mounts: Vec<MountDecl>,
+    /// Readiness healthcheck polled before the next companion or the gateway launches.
+    pub healthcheck: CompanionHealthcheck,
+}
+
+impl CompanionDecl {
+    /// The run-scoped `Runtime::Docker` identity for this companion, sharing the gateway's run
+    /// scope so concurrent runs on one host cannot collide.
+    pub fn runtime(&self, run_scope: Option<&str>) -> Runtime {
+        Runtime::Docker {
+            container: self.container.clone(),
+            run_scope: run_scope.map(str::to_string),
+        }
+    }
+
+    /// Environment variable name exported to post-boot `commands` carrying this companion's
+    /// run-scoped container name (e.g. `"postgres"` -> `"OTB_COMPANION_POSTGRES_CONTAINER"`).
+    pub fn container_env_var(&self) -> String {
+        let norm: String = self
+            .name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_uppercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        format!("OTB_COMPANION_{norm}_CONTAINER")
+    }
 }
 
 /// One config file: a template beside the gateway, and where the rendered result goes.
@@ -363,11 +481,6 @@ fn default_true() -> bool {
     true
 }
 
-/// How many cores a cpuset string covers, e.g. "0-3" is four.
-///
-/// This is the same arithmetic the shell manifests do inline, and it is the value the Go runtime is
-/// pinned to. A single core ("2") is one; anything unparseable is one, because claiming more
-/// parallelism than the pin allows is the direction that corrupts a measurement.
 /// Whether a path is a file this box can execute.
 ///
 /// Used to pick among declared binary candidates. On a non-unix host the mode bits are unavailable,
@@ -385,15 +498,52 @@ fn is_executable(p: &std::path::Path) -> bool {
     }
 }
 
-fn core_count(cores: &str) -> u32 {
-    let t = cores.trim();
-    match t.split_once('-') {
-        Some((lo, hi)) => match (lo.trim().parse::<u32>(), hi.trim().parse::<u32>()) {
-            (Ok(lo), Ok(hi)) if hi >= lo => hi - lo + 1,
-            _ => 1,
-        },
-        None => 1,
-    }
+/// The first declared binary candidate that exists and is executable, or the first declared when none
+/// does: before the build has run there is nothing on disk, and the launch must then fail on that
+/// path with its own evidence.
+fn resolve_binary(candidates: &[String], gw_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    candidates
+        .iter()
+        .map(|b| gw_dir.join(b))
+        .find(|p| is_executable(p))
+        .or_else(|| candidates.first().map(|b| gw_dir.join(b)))
+}
+
+/// How many cores a cpuset list covers: "0-3" is four, and so is "0-1,4-5".
+///
+/// Read by the same parser as the core-overlap guard and the utilisation figure, so all of them
+/// describe one pin. A list naming no core counts as one: claiming more parallelism than the pin
+/// allows is the direction that corrupts a measurement.
+fn core_count(cores: &str) -> usize {
+    crate::procsample::parse_cores(cores).len().max(1)
+}
+
+/// Whether `name` is an egress column, spelled as the engine looks it up.
+fn is_egress_column(name: &str) -> bool {
+    crate::ingress::Dialect::ALL
+        .iter()
+        .any(|d| d.as_str() == name)
+}
+
+/// Whether `cell` names a cell of the grid: an ingress and an egress dialect joined by `sep`.
+fn names_a_cell(cell: &str, sep: char) -> bool {
+    cell.split_once(sep).is_some_and(|(ingress, egress)| {
+        crate::ingress::Dialect::INGRESS
+            .iter()
+            .any(|d| d.as_str() == ingress)
+            && is_egress_column(egress)
+    })
+}
+
+/// Whether an image reference pins its content: `...@sha256:<64 lowercase hex digits>`.
+fn is_digest_pinned(image: &str) -> bool {
+    image.split_once("@sha256:").is_some_and(|(name, digest)| {
+        !name.is_empty()
+            && digest.len() == 64
+            && digest
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
 }
 
 /// Everything needed to start one gateway, as DATA.
@@ -403,7 +553,7 @@ fn core_count(cores: &str) -> u32 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LaunchDecl {
-    /// An image, an env block, some mounts and a port. Ten of the thirteen entrants.
+    /// An image, an env block, some mounts and a port. Most entrants.
     Docker {
         image: String,
         /// Environment handed to the container, in declaration order.
@@ -415,7 +565,7 @@ pub enum LaunchDecl {
         #[serde(default)]
         mounts: Vec<MountDecl>,
     },
-    /// Built from source and run directly on the box. Three entrants.
+    /// A process run directly on the box, usually from a binary its `build` script produces.
     Native {
         /// A script in the gateway's own directory that produces the binary, run once before the
         /// first launch and never between egress columns. It installs a toolchain, so it must not be
@@ -499,7 +649,9 @@ fn parse_env(raw: &str) -> Result<EnvSidecar, String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let name_ok = |n: &str| !n.is_empty() && !n.contains(char::is_whitespace);
+        // No '=' either: "-NAME=value" would remove a variable literally called "NAME=value".
+        let name_ok =
+            |n: &str| !n.is_empty() && !n.contains(|c: char| c.is_whitespace() || c == '=');
         if let Some(name) = line.strip_prefix('-') {
             let name = name.trim();
             if !name_ok(name) {
@@ -593,6 +745,8 @@ pub enum ManifestError {
     BadMatrix(String),
     /// A header line with no colon, which cannot be sent as "Name: value".
     HeaderWithoutColon(String),
+    /// A companion container declaration that is malformed, colliding, or missing a healthcheck.
+    InvalidCompanion(String),
 }
 
 /// How deep a constant may refer to other constants before it is treated as a cycle. One real chain
@@ -614,6 +768,7 @@ impl std::fmt::Display for ManifestError {
                 "header {line:?} has no colon, so it cannot be sent - write it as it appears on the \
                  wire, \"Name: value\""
             ),
+            ManifestError::InvalidCompanion(why) => write!(f, "companion {why}"),
             ManifestError::ConstantCycle { name } => {
                 write!(f, "constant {name:?} refers to itself, directly or through a ring of others")
             }
@@ -653,7 +808,7 @@ impl std::fmt::Display for ManifestError {
 /// The list is deliberately runtime-standard names only. A gateway whose runtime has its own knob
 /// declares it in its own env with `{NCORE}`, because naming one entrant's variable in shared code
 /// would be per-gateway logic in the one place that must not have any.
-fn pinned_parallelism(ncore: u32) -> Vec<(String, String)> {
+fn pinned_parallelism(ncore: usize) -> Vec<(String, String)> {
     let n = ncore.to_string();
     [
         // Go: honours affinity already, set anyway so the value is explicit and identical everywhere.
@@ -672,17 +827,19 @@ fn pinned_parallelism(ncore: u32) -> Vec<(String, String)> {
 
 /// Why a declared `matrix` is not the documented grid, or `None` if it is (or is undeclared).
 ///
-/// Empty means undeclared. Otherwise it must be one row per `Dialect::ALL` ingress, each exactly one
-/// '0'/'1' per egress: `matrix_declared_capable` reads every other byte as a declared '0', and a
-/// short row as undeclared, so a malformed grid would silently skip or probe the wrong cells.
+/// Empty means undeclared. Otherwise it must be one row per `Dialect::ALL` ingress, or one per
+/// `Dialect::INGRESS` once the inbound-only rows are in, each exactly one '0'/'1' per egress:
+/// `matrix_declared_capable` reads every other byte as a declared '0', and a short row as undeclared,
+/// so a malformed grid would silently skip or probe the wrong cells.
 fn matrix_shape_problem(matrix: &[String]) -> Option<String> {
     let n = crate::ingress::Dialect::ALL.len();
     if matrix.is_empty() {
         return None;
     }
-    if matrix.len() != n {
+    let full = crate::ingress::Dialect::INGRESS.len();
+    if matrix.len() != n && matrix.len() != full {
         return Some(format!(
-            "has {} rows; it must have {n} (one per ingress dialect)",
+            "has {} rows; it must have {n} (one per provider dialect), or {full} with the inbound-only rows",
             matrix.len()
         ));
     }
@@ -696,12 +853,12 @@ fn matrix_shape_problem(matrix: &[String]) -> Option<String> {
     None
 }
 
-/// This cell's declared capability, from a manifest's `matrix` (six rows of six `'0'`/`'1'` chars,
-/// axis order `Dialect::ALL` both ways). `None` means undeclared (probe normally - backward
+/// This cell's declared capability, from a manifest's `matrix` (rows in `Dialect::INGRESS` order,
+/// each of six `'0'`/`'1'` chars in `Dialect::ALL` order). `None` means undeclared (probe normally - backward
 /// compatible with a manifest that sets no `matrix` at all); `Some(bool)` is the declared answer,
 /// and a `Some(false)` cell must never be probed - see `Manifest::matrix`'s own doc for why.
 pub fn matrix_declared_capable(matrix: &[String], ingress: &str, egress: &str) -> Option<bool> {
-    let ing_i = crate::ingress::Dialect::ALL
+    let ing_i = crate::ingress::Dialect::INGRESS
         .iter()
         .position(|d| d.as_str() == ingress)?;
     let eg_i = crate::ingress::Dialect::ALL
@@ -718,6 +875,43 @@ pub fn is_untestable_cell(untestable: &[String], ingress: &str, egress: &str) ->
         .any(|pair| pair.as_str() == format!("{ingress}/{egress}"))
 }
 
+/// The `inbound.json` sidecar: which upstreams this gateway answers an inbound-only dialect from.
+///
+/// A file of its own, like `headers.json`, rather than two more rows in definition.json: the frozen
+/// engine in ENGINE_PIN refuses a grid that is not six rows and ignores a sidecar it does not know, so
+/// the same tree validates under both it and this engine.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InboundDeclaration {
+    /// One entry per `Dialect::INBOUND_ONLY` name, each a row in the same format as `matrix`'s.
+    matrix: std::collections::BTreeMap<String, String>,
+    /// The cited reasoning, shown to a reader on the `'0'` cells.
+    note: String,
+}
+
+impl InboundDeclaration {
+    /// The rows in `Dialect::INBOUND_ONLY` order. Every inbound-only dialect must be named, and
+    /// nothing else may be: a missing one would shift the rows, a misspelled one would be ignored.
+    fn rows(&self) -> Result<Vec<String>, String> {
+        let names = crate::ingress::Dialect::INBOUND_ONLY.map(|d| d.as_str());
+        if let Some(extra) = self.matrix.keys().find(|k| !names.contains(&k.as_str())) {
+            return Err(format!(
+                "matrix names {extra:?}, which is not one of {}",
+                names.join(", ")
+            ));
+        }
+        names
+            .iter()
+            .map(|n| {
+                self.matrix
+                    .get(*n)
+                    .cloned()
+                    .ok_or_else(|| format!("matrix has no row for {n}"))
+            })
+            .collect()
+    }
+}
+
 impl Manifest {
     pub fn declared_capable(&self, ingress: &str, egress: &str) -> Option<bool> {
         matrix_declared_capable(&self.matrix, ingress, egress)
@@ -725,6 +919,12 @@ impl Manifest {
 
     pub fn is_untestable_cell(&self, ingress: &str, egress: &str) -> bool {
         is_untestable_cell(&self.untestable, ingress, egress)
+    }
+
+    /// Bind every container this manifest starts, the gateway's and its companions', to one run.
+    pub fn scope_to_run(&mut self, run_id: &str) {
+        self.runtime = self.runtime.scoped_to_run(run_id);
+        self.run_scope = sanitize_run_scope(run_id);
     }
 
     pub fn validate(&self) -> Result<(), ManifestError> {
@@ -764,8 +964,8 @@ impl Manifest {
                 });
             }
         }
-        // The same wire, the same rationale: per-egress headers (headers.json) and per-cell paths
-        // reach the gateway exactly as `headers` do.
+        // The same wire, the same rationale: per-egress headers (headers.json), per-cell paths and
+        // per-egress model names reach the gateway exactly as `headers` do.
         for (h, field) in self
             .headers
             .iter()
@@ -777,6 +977,7 @@ impl Manifest {
                     .map(|h| (h, "egress_headers")),
             )
             .chain(self.cell_paths.values().map(|p| (p, "cell_paths")))
+            .chain(self.egress_models.values().map(|m| (m, "egress_models")))
         {
             if h.contains('$') {
                 return Err(ManifestError::UnexpandedVariable {
@@ -813,6 +1014,140 @@ impl Manifest {
         }
         if let Some(why) = matrix_shape_problem(&self.matrix) {
             return Err(ManifestError::BadMatrix(why));
+        }
+        self.validate_companions()?;
+        Ok(())
+    }
+
+    fn validate_companions(&self) -> Result<(), ManifestError> {
+        let mut names = std::collections::BTreeSet::new();
+        let mut containers = std::collections::BTreeSet::new();
+        let mut ports = std::collections::BTreeSet::new();
+        if self.runtime.is_docker() {
+            containers.insert(self.runtime.declared_identity().to_string());
+        }
+        ports.insert(self.port);
+
+        for c in &self.companions {
+            let name = c.name.trim();
+            if name.is_empty() {
+                return Err(ManifestError::InvalidCompanion(
+                    "name must not be empty".to_string(),
+                ));
+            }
+            if !name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            {
+                return Err(ManifestError::InvalidCompanion(format!(
+                    "{name:?} must use lowercase ASCII letters, digits, or hyphens"
+                )));
+            }
+            if !names.insert(name.to_string()) {
+                return Err(ManifestError::InvalidCompanion(format!(
+                    "duplicate companion name {name:?}"
+                )));
+            }
+            let container = c.container.trim();
+            if container.is_empty() {
+                return Err(ManifestError::InvalidCompanion(format!(
+                    "{name:?} container must not be empty"
+                )));
+            }
+            if container.contains('$') {
+                return Err(ManifestError::UnexpandedVariable {
+                    field: "companion container",
+                    raw: c.container.clone(),
+                });
+            }
+            if !containers.insert(container.to_string()) {
+                return Err(ManifestError::InvalidCompanion(format!(
+                    "{name:?} container {container:?} collides with the gateway or another companion"
+                )));
+            }
+            if c.image.trim().is_empty() {
+                return Err(ManifestError::InvalidCompanion(format!(
+                    "{name:?} image must not be empty"
+                )));
+            }
+            if c.image.contains('$') {
+                return Err(ManifestError::UnexpandedVariable {
+                    field: "companion image",
+                    raw: c.image.clone(),
+                });
+            }
+            if !is_digest_pinned(&c.image) {
+                return Err(ManifestError::InvalidCompanion(format!(
+                    "{name:?} image {:?} is not pinned by digest: write name:tag@sha256:<64 hex \
+                     digits>, so every run measures the same companion",
+                    c.image
+                )));
+            }
+            if let Some(p) = c.port {
+                if p == 0 {
+                    return Err(ManifestError::InvalidCompanion(format!(
+                        "{name:?} port must be non-zero"
+                    )));
+                }
+                if !ports.insert(p) {
+                    return Err(ManifestError::InvalidCompanion(format!(
+                        "{name:?} port {p} collides with the gateway or another companion"
+                    )));
+                }
+            }
+            match &c.healthcheck {
+                CompanionHealthcheck::Exec {
+                    cmd,
+                    interval_s,
+                    timeout_s,
+                    retries,
+                } => {
+                    if cmd.is_empty() || cmd.first().is_none_or(|x| x.trim().is_empty()) {
+                        return Err(ManifestError::InvalidCompanion(format!(
+                            "{name:?} exec healthcheck cmd must not be empty"
+                        )));
+                    }
+                    if *interval_s == 0 || *timeout_s == 0 || *retries == 0 {
+                        return Err(ManifestError::InvalidCompanion(format!(
+                            "{name:?} healthcheck interval_s, timeout_s, and retries must be >= 1"
+                        )));
+                    }
+                }
+                CompanionHealthcheck::Tcp {
+                    port,
+                    interval_s,
+                    retries,
+                } => {
+                    if *port == 0 {
+                        return Err(ManifestError::InvalidCompanion(format!(
+                            "{name:?} tcp healthcheck port must be non-zero"
+                        )));
+                    }
+                    // Only a declared port is checked free before the container starts, and the probe
+                    // cannot tell this companion's listener from one that was already there.
+                    if c.port != Some(*port) {
+                        return Err(ManifestError::InvalidCompanion(format!(
+                            "{name:?} tcp healthcheck port {port} must also be the companion's \
+                             declared port"
+                        )));
+                    }
+                    if *interval_s == 0 || *retries == 0 {
+                        return Err(ManifestError::InvalidCompanion(format!(
+                            "{name:?} healthcheck interval_s and retries must be >= 1"
+                        )));
+                    }
+                }
+                CompanionHealthcheck::DockerHealth {
+                    interval_s,
+                    retries,
+                } => {
+                    if *interval_s == 0 || *retries == 0 {
+                        return Err(ManifestError::InvalidCompanion(format!(
+                            "{name:?} healthcheck interval_s and retries must be >= 1"
+                        )));
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -1022,18 +1357,7 @@ impl Manifest {
                 env,
                 env_unset,
             } => {
-                // The FIRST declared candidate that exists and is executable. One entrant's crate has
-                // no stable output name, so the shell searched three; declaring them keeps the search
-                // as data. Falling back to the first candidate when none exists yet is deliberate:
-                // before the build has run there is nothing on disk, and `launch` must then fail with
-                // its own evidence rather than this returning None and looking like "no launch
-                // declared".
-                let resolved = binary
-                    .iter()
-                    .map(|b| gw_dir.join(b))
-                    .find(|p| is_executable(p))
-                    .or_else(|| binary.first().map(|b| gw_dir.join(b)));
-                let Some(bin) = resolved else {
+                let Some(bin) = resolve_binary(binary, gw_dir) else {
                     return Some(Err(ManifestError::Empty("launch binary")));
                 };
                 let env = match subst_env(env) {
@@ -1069,6 +1393,116 @@ impl Manifest {
         }))
     }
 
+    /// Pick the native binary again, for a spec built before its build script had run: nothing was on
+    /// disk then, so `launch_spec` could only name the first candidate. A container has nothing to pick.
+    pub fn refresh_binary(&self, spec: &mut crate::launch::LaunchSpec, gw_dir: &std::path::Path) {
+        if let (
+            Some(LaunchDecl::Native {
+                binary: candidates, ..
+            }),
+            crate::launch::LaunchKind::Native { binary, .. },
+        ) = (&self.launch, &mut spec.kind)
+        {
+            if let Some(found) = resolve_binary(candidates, gw_dir) {
+                *binary = found.to_string_lossy().into_owned();
+            }
+        }
+    }
+
+    /// Run-scoped `Runtime::Docker` identities for every declared companion, sharing the gateway's
+    /// run scope. Used by memory and CPU readers so the whole gateway + companion stack is measured
+    /// together.
+    pub fn companion_runtimes(&self) -> Vec<Runtime> {
+        let scope = self.run_scope.as_deref();
+        self.companions.iter().map(|c| c.runtime(scope)).collect()
+    }
+
+    /// Build launchable `CompanionSpec`s for every declared companion, pinned STRICTLY to `cores`
+    /// (the gateway's own core set, identical to `launch_spec`) and sharing the gateway's run scope.
+    pub fn companion_specs(
+        &self,
+        cores: &str,
+        mock_port: u16,
+        gw_dir: &std::path::Path,
+    ) -> Result<Vec<crate::launch::CompanionSpec>, ManifestError> {
+        let subst = |v: &str| self.substitute(v, cores, mock_port, gw_dir);
+        let subst_all = |xs: &[String]| -> Result<Vec<String>, ManifestError> {
+            xs.iter().map(|x| subst(x)).collect()
+        };
+        let subst_env = |xs: &[(String, String)]| -> Result<Vec<(String, String)>, ManifestError> {
+            xs.iter().map(|(k, v)| Ok((k.clone(), subst(v)?))).collect()
+        };
+        let scope = self.run_scope.as_deref();
+        let gw_id = self.runtime.declared_identity().to_string();
+        let mut out = Vec::with_capacity(self.companions.len());
+        for c in &self.companions {
+            let env = subst_env(&c.env)?;
+            let command = subst_all(&c.args)?;
+            let healthcheck = match &c.healthcheck {
+                CompanionHealthcheck::Exec {
+                    cmd,
+                    interval_s,
+                    timeout_s,
+                    retries,
+                } => crate::launch::CompanionHealthcheckSpec::Exec {
+                    cmd: subst_all(cmd)?,
+                    interval: std::time::Duration::from_secs(*interval_s),
+                    timeout: std::time::Duration::from_secs(*timeout_s),
+                    retries: *retries,
+                },
+                CompanionHealthcheck::Tcp {
+                    port,
+                    interval_s,
+                    retries,
+                } => crate::launch::CompanionHealthcheckSpec::Tcp {
+                    port: *port,
+                    interval: std::time::Duration::from_secs(*interval_s),
+                    retries: *retries,
+                },
+                CompanionHealthcheck::DockerHealth {
+                    interval_s,
+                    retries,
+                } => crate::launch::CompanionHealthcheckSpec::DockerHealth {
+                    interval: std::time::Duration::from_secs(*interval_s),
+                    retries: *retries,
+                },
+            };
+            let mounts = c
+                .mounts
+                .iter()
+                .map(|m| crate::launch::Mount {
+                    host_path: {
+                        let p = gw_dir.join(&m.host_path);
+                        std::fs::canonicalize(&p)
+                            .unwrap_or_else(|_| {
+                                std::env::current_dir().map(|cur| cur.join(&p)).unwrap_or(p)
+                            })
+                            .to_string_lossy()
+                            .into_owned()
+                    },
+                    container_path: m.container_path.clone(),
+                    read_only: m.read_only,
+                })
+                .collect();
+            out.push(crate::launch::CompanionSpec {
+                name: c.name.clone(),
+                gateway_identity: gw_id.clone(),
+                runtime: c.runtime(scope),
+                image: c.image.clone(),
+                cores: cores.to_string(),
+                port: c.port,
+                env: env
+                    .into_iter()
+                    .chain(pinned_parallelism(core_count(cores)))
+                    .collect(),
+                mounts,
+                command,
+                healthcheck,
+            });
+        }
+        Ok(out)
+    }
+
     /// Everything wrong with this gateway's setup, in one pass.
     ///
     /// ALL of it, not the first thing found. Someone adding a gateway wants the list, not a game of
@@ -1083,14 +1517,6 @@ impl Manifest {
             out.push(format!("definition.json: {e}"));
         }
 
-        // A HEADER LINE WITH NO COLON IS SILENTLY NEVER SENT.
-        //
-        // `headers_for` parses each declared line with `resolved.split_once(':')` and no else arm, so a
-        // line missing its colon - "x-api-key bench-token" instead of "x-api-key: bench-token" - is
-        // dropped without a word. The gateway is then measured WITHOUT a header its own manifest
-        // declared: it may answer 401 on every probe and publish as a gateway that serves nothing,
-        // which is indistinguishable from one that genuinely does not. Caught here, at validate time,
-        // for the same reason the template checks below are: before the box-hours are spent.
         // A CELL PATH THAT CANNOT SUBSTITUTE MEASURES THE WRONG ROUTE. `cell_paths_for` drops it and
         // the cell silently falls back to the dialect's default path - a different wire than the
         // manifest declared, published under the cell's name. Caught here for the same reason the
@@ -1104,6 +1530,41 @@ impl Manifest {
             }
         }
 
+        // These are looked up by exact string, so an entry naming no real cell or column is read by
+        // nothing, and the cell is measured as if it had never been declared.
+        for cell in self.cell_paths.keys().filter(|c| !names_a_cell(c, '>')) {
+            out.push(format!(
+                "cell_paths has an entry for {cell:?}, which names no cell this benchmark drives: \
+                 write \"ingress>egress\", for example \"openai>anthropic\""
+            ));
+        }
+        for cell in self.untestable.iter().filter(|c| !names_a_cell(c, '/')) {
+            out.push(format!(
+                "untestable lists {cell:?}, which names no cell this benchmark drives: write \
+                 \"ingress/egress\", for example \"openai/anthropic\""
+            ));
+        }
+        for (field, column) in self
+            .egress_models
+            .keys()
+            .map(|c| ("egress_models", c))
+            .chain(self.egress.iter().map(|c| ("egress", c)))
+            .filter(|(_, c)| !is_egress_column(c))
+        {
+            out.push(format!(
+                "{field} names {column:?}, which is not an upstream dialect this benchmark speaks"
+            ));
+        }
+
+        // A model name the run would refuse, found here before the box-hours are spent.
+        for (column, model) in &self.egress_models {
+            if let Err(e) = self.substitute(model, "0-3", 8000, gw_dir) {
+                out.push(format!("egress_models[{column}]: {e}"));
+            }
+        }
+
+        // A header the run would refuse, found here before the box-hours are spent. Resolved first, as
+        // `headers_for` does, because a constant may supply the colon.
         for (label, line) in
             self.headers
                 .iter()
@@ -1112,11 +1573,29 @@ impl Manifest {
                     ls.iter().map(move |l| (format!("egress_headers[{eg}]"), l))
                 }))
         {
-            if !line.contains(':') {
-                out.push(format!(
-                    "{label}: header {line:?} has no colon, so it would be dropped and never sent - \
-                     write it as it appears on the wire, \"Name: value\""
-                ));
+            match self.substitute(line, "0-3", 8000, gw_dir) {
+                Err(e) => out.push(format!("{label}: {e}")),
+                Ok(resolved) if !resolved.contains(':') => out.push(format!(
+                    "{label}: header {line:?} has no colon, so the run would refuse it - write it as \
+                     it appears on the wire, \"Name: value\""
+                )),
+                Ok(_) => {}
+            }
+        }
+
+        // The gateway's own environment and arguments, substituted as `launch_spec` will.
+        if let Some(LaunchDecl::Docker { env, args, .. } | LaunchDecl::Native { env, args, .. }) =
+            &self.launch
+        {
+            for (k, v) in env {
+                if let Err(e) = self.substitute(v, "0-3", 8000, gw_dir) {
+                    out.push(format!("launch env {k}: {e}"));
+                }
+            }
+            for arg in args {
+                if let Err(e) = self.substitute(arg, "0-3", 8000, gw_dir) {
+                    out.push(format!("launch arg {arg:?}: {e}"));
+                }
             }
         }
 
@@ -1219,6 +1698,41 @@ impl Manifest {
             }
         }
 
+        // Companion containers: validate mounts and placeholder substitution before box-hours are
+        // spent.
+        for c in &self.companions {
+            for m in &c.mounts {
+                let rendered = self.config_files.iter().any(|f| f.output == m.host_path);
+                let on_disk = gw_dir.join(&m.host_path).exists();
+                if !rendered && !on_disk {
+                    out.push(format!(
+                        "companion {:?} mounts {:?}, but no config_files entry renders it and no such file exists",
+                        c.name, m.host_path
+                    ));
+                }
+            }
+            for (k, v) in &c.env {
+                if let Err(e) = self.substitute(v, "0-3", 8000, gw_dir) {
+                    out.push(format!("companion {:?} env {k}: {e}", c.name));
+                }
+            }
+            for arg in &c.args {
+                if let Err(e) = self.substitute(arg, "0-3", 8000, gw_dir) {
+                    out.push(format!("companion {:?} arg {arg:?}: {e}", c.name));
+                }
+            }
+            if let CompanionHealthcheck::Exec { cmd, .. } = &c.healthcheck {
+                for part in cmd {
+                    if let Err(e) = self.substitute(part, "0-3", 8000, gw_dir) {
+                        out.push(format!(
+                            "companion {:?} healthcheck cmd {part:?}: {e}",
+                            c.name
+                        ));
+                    }
+                }
+            }
+        }
+
         // A native entrant with no binary to run.
         if let Some(LaunchDecl::Native { binary, .. }) = &self.launch {
             if binary.is_empty() {
@@ -1231,9 +1745,9 @@ impl Manifest {
 
         // An egress column declaring headers that the run will never walk.
         for column in self.egress_headers.keys() {
-            if column.parse::<crate::ingress::Dialect>().is_err() {
+            if !is_egress_column(column) {
                 out.push(format!(
-                    "headers.json has an entry for {column:?}, which is not a dialect this benchmark speaks"
+                    "egress_headers (definition.json or headers.json) has an entry for {column:?}, which is not an upstream dialect this benchmark speaks"
                 ));
             }
         }
@@ -1258,8 +1772,8 @@ impl Manifest {
     /// that differs - the env its process needs, the headers that select its upstreams, the config it
     /// boots on - sits beside it in the form that thing naturally takes.
     ///
-    /// Every sidecar is optional. Three entrants are configured entirely by env or headers and have
-    /// no config file at all; one has neither and is just a definition.
+    /// Every sidecar is optional. Some entrants are configured entirely by env or headers and have no
+    /// config file at all.
     pub fn load(dir: &std::path::Path) -> Result<Manifest, ManifestLoadError> {
         let def_path = dir.join("definition.json");
         let text =
@@ -1315,34 +1829,69 @@ impl Manifest {
                     why: e.to_string(),
                 }
             })?;
-            m.egress_headers =
-                serde_json::from_str(&raw).map_err(|e| ManifestLoadError::Malformed {
-                    path: headers_path.clone(),
+            let malformed = |why: String| ManifestLoadError::Malformed {
+                path: headers_path.clone(),
+                why,
+            };
+            let from_file: std::collections::BTreeMap<String, Vec<String>> =
+                serde_json::from_str(&raw).map_err(|e| malformed(e.to_string()))?;
+            // Refused like a doubly declared env: one of the two would be dropped without a word.
+            if !m.egress_headers.is_empty() && !from_file.is_empty() {
+                return Err(malformed(
+                    "both definition.json (egress_headers) and headers.json declare the headers \
+                     that select an upstream; declare them in one place"
+                        .to_string(),
+                ));
+            }
+            if !from_file.is_empty() {
+                m.egress_headers = from_file;
+            }
+        }
+
+        let inbound_path = dir.join("inbound.json");
+        if inbound_path.is_file() {
+            let malformed = |why: String| ManifestLoadError::Malformed {
+                path: inbound_path.clone(),
+                why,
+            };
+            let raw = std::fs::read_to_string(&inbound_path).map_err(|e| {
+                ManifestLoadError::Unreadable {
+                    path: inbound_path.clone(),
                     why: e.to_string(),
-                })?;
+                }
+            })?;
+            let inbound: InboundDeclaration =
+                serde_json::from_str(&raw).map_err(|e| malformed(e.to_string()))?;
+            // The rows are positional, so they can only follow a complete six-row grid.
+            if m.matrix.len() != crate::ingress::Dialect::ALL.len() {
+                return Err(malformed(format!(
+                    "extends definition.json's matrix, which has {} rows instead of {}",
+                    m.matrix.len(),
+                    crate::ingress::Dialect::ALL.len()
+                )));
+            }
+            m.matrix.extend(inbound.rows().map_err(malformed)?);
+            m.inbound_note = inbound.note;
         }
         Ok(m)
     }
 
     /// Manifest headers that name something the RIG already sends on every request of some dialect.
     ///
-    /// Ledger RIG-12's remainder. `run::headers_for` composes the dialect's own credential header
-    /// (`Dialect::auth_headers`) and then appends the manifest's `headers` and `egress_headers`
-    /// verbatim. Nothing stopped a manifest declaring `authorization` itself, and one does today -
-    /// `gateways/litellm-rust/definition.json` line 15, `"Authorization: Bearer {GW_AUTH}"`, which
-    /// collides with the bearer header the openai, openai-responses, cohere and bedrock ingress
-    /// dialects all send. Both went out on one request, and HTTP does not define which of two
-    /// same-named headers a server honours: some take the first, some the last, some join them with
-    /// a comma and fail the parse. Nothing errors. The gateway authenticates as SOMEBODY and
-    /// publishes a clean number for a request whose credential we cannot state.
+    /// Ledger RIG-12's remainder. `run::headers_for` composes the dialect's own credential headers
+    /// (`Dialect::auth_headers`) and then adds the manifest's `headers` and `egress_headers`. Nothing
+    /// stops a manifest declaring one of the dialect's own, and one does today: `x-api-key` and
+    /// `anthropic-version`, both of which the anthropic dialect sends. With both copies on one
+    /// request, HTTP does not define which a server honours: some take the first, some the last, some
+    /// join them with a comma and fail the parse. Nothing errors. The gateway authenticates as
+    /// SOMEBODY and publishes a clean number for a request whose credential we cannot state.
     ///
-    /// PRECEDENCE, NOT REFUSAL, and the live manifest above is why. Refusing at load is the tidier
-    /// rule and it would stop the whole benchmark on a first-party file this change is not allowed
-    /// to edit - trading a silently-ambiguous measurement for no measurement at all, on a gateway
-    /// whose duplicate happens to be byte-identical to the header it duplicates. So the wire is made
-    /// unambiguous instead (`run::headers_for` drops the manifest's copy and keeps the dialect's),
-    /// and the collision is DISCLOSED here so `otb validate` names the file and the header rather than
-    /// leaving the rule to be rediscovered from the code.
+    /// PRECEDENCE, NOT REFUSAL, and that live manifest is why. Refusing at load would trade a
+    /// measurement for no measurement at all, on a gateway whose duplicates are byte-identical to the
+    /// headers they duplicate. So the wire is made unambiguous instead (`run::headers_for` drops the
+    /// manifest's copy and keeps the dialect's), and the collision is DISCLOSED here: `otb run` prints
+    /// it, naming the gateway and the header. `otb validate` does not, because it is not a setup
+    /// mistake that breaks a launch.
     ///
     /// The rig's copy wins because the credential is the harness's to assert: `cfg.auth` is the
     /// token this run holds (one gateway mints it at launch), and the header shape is what a real
@@ -1351,11 +1900,10 @@ impl Manifest {
     ///
     /// The name list is DERIVED from `Dialect::auth_headers` via `rig_owned_header_names`, over
     /// every dialect, so it cannot go stale when a dialect changes how it authenticates. Every
-    /// dialect's, not just the ones this gateway declares: `egress` is a wiring declaration, the
-    /// matrix probes all six ingress dialects regardless, and a header in `headers` is sent on every
-    /// one of them.
+    /// dialect's, not just the ones this gateway declares: `egress` names upstreams, and a header in
+    /// `headers` is sent on every ingress dialect the gateway is probed in.
     pub fn rig_owned_headers_declared(&self) -> Vec<String> {
-        let owned: std::collections::BTreeSet<String> = crate::ingress::Dialect::ALL
+        let owned: std::collections::BTreeSet<String> = crate::ingress::Dialect::INGRESS
             .iter()
             .flat_map(|d| d.rig_owned_header_names())
             .collect();
@@ -1486,6 +2034,25 @@ impl Manifest {
             .collect()
     }
 
+    /// `egress_models` with its placeholders resolved, the same way `headers_for` resolves theirs.
+    ///
+    /// An error, never the raw value: a literal `{NAME}` in the request body is a model the gateway
+    /// truthfully rejects, and the whole column would be published as its failure.
+    pub fn egress_models_for(
+        &self,
+        cores: &str,
+        mock_port: u16,
+        gw_dir: &std::path::Path,
+    ) -> Result<std::collections::BTreeMap<String, String>, ManifestError> {
+        self.egress_models
+            .iter()
+            .map(|(column, model)| {
+                let resolved = self.substitute(model, cores, mock_port, gw_dir)?;
+                Ok((column.clone(), resolved))
+            })
+            .collect()
+    }
+
     /// The headers to send for one egress column: the manifest's always-on headers, then the ones
     /// that select this column.
     ///
@@ -1595,27 +2162,59 @@ pub(crate) fn test_fixture() -> Manifest {
         egress: vec!["openai".into()],
         matrix: vec![],
         matrix_note: String::new(),
+        inbound_note: String::new(),
         untestable: vec![],
         untestable_note: String::new(),
         commands: vec![],
         cell_paths: Default::default(),
         config: vec![],
         launch: None,
+        companions: vec![],
+        run_scope: None,
         config_files: vec![],
         constants: Default::default(),
         egress_headers: Default::default(),
     }
 }
 
+/// The identity the memory and CPU readers look `runtime` up by.
+#[cfg(test)]
+fn identity_a_reader_asks_for(runtime: &Runtime) -> String {
+    use crate::rss::{root_pid_from, PidLookup, PidSource};
+
+    struct Recorder(std::cell::RefCell<Vec<String>>);
+    impl PidSource for Recorder {
+        fn docker_pid(&self, container: &str) -> Option<u32> {
+            self.0.borrow_mut().push(container.to_string());
+            Some(4242)
+        }
+        fn matching_pid(&self, pattern: &str) -> PidLookup {
+            self.0.borrow_mut().push(pattern.to_string());
+            PidLookup::Found(4242)
+        }
+    }
+
+    let asked = Recorder(std::cell::RefCell::new(Vec::new()));
+    assert_eq!(
+        root_pid_from(&asked, runtime),
+        crate::Measurement::Measured(4242)
+    );
+    let asked = asked.0.into_inner();
+    assert_eq!(asked.len(), 1, "one identity, asked for once: {asked:?}");
+    asked.concat()
+}
+
+/// The value following `flag` in an argument list.
+#[cfg(test)]
+fn arg_after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    args.windows(2)
+        .find(|w| w[0] == flag)
+        .map(|w| w[1].as_str())
+}
+
 #[cfg(test)]
 mod tests {
-    // A HEADER WITH NO COLON WOULD NEVER REACH THE WIRE, SILENTLY.
-    //
-    // `headers_for` splits each declared line on ':' with no else arm, so a line missing its colon is
-    // dropped without a word and the gateway is measured WITHOUT a header its own manifest declared.
-    // A gateway missing its auth header answers 401 on every probe and publishes as one that serves
-    // nothing - indistinguishable from a gateway that genuinely does not. `otb validate` reports a
-    // gateway ok whenever problems() is empty, so this had to become a problem to be caught at all.
+    // The run refuses a header with no colon (`headers_for`), so `otb validate` has to report it first.
     #[test]
     fn a_header_line_without_a_colon_is_a_validate_problem() {
         let dir = std::env::temp_dir();
@@ -1639,6 +2238,278 @@ mod tests {
             !found.iter().any(|p| p.contains("no colon")),
             "a properly formed header must not be reported, got: {found:?}"
         );
+
+        // Judged after substitution, as the run judges it: here the colon comes from a constant.
+        m.constants.insert("ROUTE".into(), "x-route: a".into());
+        m.headers = vec!["{ROUTE}".to_string()];
+        let found = m.problems(&dir);
+        assert!(
+            found.is_empty(),
+            "a header the run accepts must not be reported, got: {found:?}"
+        );
+    }
+
+    // A PLACEHOLDER THE LAUNCH WOULD REFUSE IS A VALIDATE PROBLEM, wherever it is declared: found on
+    // the box instead, it costs the box.
+    #[test]
+    fn an_unknown_placeholder_in_env_args_headers_or_models_is_a_validate_problem() {
+        let dir = std::env::temp_dir();
+        let env = || vec![("K".to_string(), "{TYPO_ENV}".to_string())];
+        let args = || vec!["--port={TYPO_ARG}".to_string()];
+        for (label, launch) in [
+            (
+                "docker",
+                LaunchDecl::Docker {
+                    image: "x:1".into(),
+                    env: env(),
+                    args: args(),
+                    mounts: vec![],
+                },
+            ),
+            (
+                "native",
+                LaunchDecl::Native {
+                    build: None,
+                    binary: vec!["gw".into()],
+                    args: args(),
+                    env: env(),
+                    env_unset: vec![],
+                },
+            ),
+        ] {
+            let m = Manifest {
+                launch: Some(launch),
+                headers: vec!["x-a: {TYPO_HEADER}".into()],
+                egress_headers: [("openai".to_string(), vec!["x-b: {TYPO_COLUMN}".to_string()])]
+                    .into_iter()
+                    .collect(),
+                egress_models: [("openai".to_string(), "{TYPO_MODEL}".to_string())]
+                    .into_iter()
+                    .collect(),
+                ..docker_manifest()
+            };
+            let found = m.problems(&dir);
+            for typo in [
+                "TYPO_ENV",
+                "TYPO_ARG",
+                "TYPO_HEADER",
+                "TYPO_COLUMN",
+                "TYPO_MODEL",
+            ] {
+                assert_eq!(
+                    found.iter().filter(|p| p.contains(typo)).count(),
+                    1,
+                    "{label}: {typo} must be reported once, got: {found:?}"
+                );
+            }
+        }
+
+        // The supplied names pass, or every real gateway would fail.
+        let m = Manifest {
+            launch: Some(LaunchDecl::Docker {
+                image: "x:1".into(),
+                env: vec![("N".into(), "{NCORE}".into())],
+                args: vec!["{GW_DIR}/c.yaml".into(), "{GW_PORT}".into()],
+                mounts: vec![],
+            }),
+            headers: vec!["x-key: {GW_AUTH}".into()],
+            ..docker_manifest()
+        };
+        assert_eq!(m.problems(&dir), Vec::<String>::new());
+    }
+
+    // A KEY THAT NAMES NO CELL IS READ BY NOTHING: the cell is measured on the default route, or the
+    // untestable one is probed and charged to the gateway, and the two fields use different separators.
+    #[test]
+    fn a_cell_or_column_name_that_matches_nothing_is_a_validate_problem() {
+        let dir = std::env::temp_dir();
+        let path = |cell: &str| Manifest {
+            cell_paths: [(cell.to_string(), "/v1/x".to_string())]
+                .into_iter()
+                .collect(),
+            ..docker_manifest()
+        };
+        let untestable = |cell: &str| Manifest {
+            untestable: vec![cell.to_string()],
+            ..docker_manifest()
+        };
+        let model = |column: &str| Manifest {
+            egress_models: [(column.to_string(), "m".to_string())]
+                .into_iter()
+                .collect(),
+            ..docker_manifest()
+        };
+        let egress = |column: &str| Manifest {
+            egress: vec![column.to_string()],
+            ..docker_manifest()
+        };
+        let headers = |column: &str| Manifest {
+            egress_headers: [(column.to_string(), vec!["x-a: b".to_string()])]
+                .into_iter()
+                .collect(),
+            ..docker_manifest()
+        };
+        for (field, m) in [
+            ("cell_paths", path("openai/openai")),
+            ("cell_paths", path("opnai>openai")),
+            ("cell_paths", path("openai>ag-ui")),
+            ("cell_paths", path("openai")),
+            ("untestable", untestable("openai>bedrock")),
+            ("untestable", untestable("openai/bedrok")),
+            ("egress_models", model("opnai")),
+            ("egress_models", model("ag-ui")),
+            ("egress ", egress("opnai")),
+            ("egress_headers", headers("ui-message-stream")),
+        ] {
+            let found = m.problems(&dir);
+            assert_eq!(found.len(), 1, "{field}: {found:?}");
+            assert!(found[0].starts_with(field), "{field}: {found:?}");
+        }
+        for m in [
+            path("ag-ui>openai"),
+            path("openai-responses>openai-responses"),
+            untestable("ui-message-stream/bedrock"),
+            model("openai-responses"),
+            egress("bedrock"),
+            headers("gemini"),
+        ] {
+            assert_eq!(m.problems(&dir), Vec::<String>::new());
+        }
+    }
+
+    // ONE PIN, ONE CORE COUNT. taskset, `--cpuset-cpus` and the utilisation figure all read the full list
+    // syntax, so `{NCORE}` and the thread counts must too: "0,1,2,3" used to pin four cores and tell the
+    // gateway it had one.
+    #[test]
+    fn every_core_list_the_pin_accepts_is_counted_in_full() {
+        let mut m = docker_manifest();
+        m.launch = Some(LaunchDecl::Docker {
+            image: "gw:1".into(),
+            env: vec![("WORKERS".into(), "{NCORE}".into())],
+            args: vec![],
+            mounts: vec![],
+        });
+        for (cores, want) in [
+            ("0-3", "4"),
+            ("0,1,2,3", "4"),
+            ("0-1,4-5", "4"),
+            ("4-5,8", "3"),
+            ("2", "1"),
+            ("", "1"),
+            ("not-a-list", "1"),
+        ] {
+            let spec = m
+                .launch_spec(
+                    cores,
+                    8000,
+                    std::path::Path::new("."),
+                    Duration::from_secs(1),
+                    Duration::from_secs(1),
+                )
+                .expect("this manifest declares a launch")
+                .expect("and it resolves");
+            let crate::launch::LaunchKind::Docker { env, .. } = &spec.kind else {
+                panic!("a docker manifest launches a container: {spec:?}");
+            };
+            for name in ["WORKERS", "GOMAXPROCS", "RAYON_NUM_THREADS"] {
+                assert_eq!(
+                    env.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str()),
+                    Some(want),
+                    "{name} on cores {cores:?}"
+                );
+            }
+        }
+    }
+
+    // THE BUILD DECIDES WHICH CANDIDATE EXISTS, and the spec is made before it runs. Without a second
+    // look the launch kept the first name and reported the gateway as never ready.
+    #[cfg(unix)]
+    #[test]
+    fn a_binary_the_build_produced_replaces_the_candidate_picked_before_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("otb-refresh-binary-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let m = Manifest {
+            runtime: Runtime::Native {
+                proc_match: "target/release/gw".into(),
+            },
+            launch: Some(LaunchDecl::Native {
+                build: Some("build.sh".into()),
+                binary: vec!["first".into(), "second".into()],
+                args: vec![],
+                env: vec![],
+                env_unset: vec![],
+            }),
+            ..docker_manifest()
+        };
+        let mut spec = m
+            .launch_spec(
+                "0-3",
+                8000,
+                &dir,
+                Duration::from_secs(1),
+                Duration::from_secs(1),
+            )
+            .expect("this manifest declares a launch")
+            .expect("and it resolves");
+        let picked = |spec: &crate::launch::LaunchSpec| match &spec.kind {
+            crate::launch::LaunchKind::Native { binary, .. } => binary.clone(),
+            other => panic!("a native manifest launches a binary: {other:?}"),
+        };
+        let before = picked(&spec);
+
+        let built = dir.join("second");
+        std::fs::write(&built, "").expect("the build's output");
+        std::fs::set_permissions(&built, std::fs::Permissions::from_mode(0o755))
+            .expect("executable");
+        m.refresh_binary(&mut spec, &dir);
+        let after = picked(&spec);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(before.ends_with("/first"), "{before}");
+        assert!(after.ends_with("/second"), "{after}");
+    }
+
+    // TWO PLACES DECLARING THE HEADERS THAT PICK AN UPSTREAM ARE REFUSED: headers.json used to replace
+    // the definition's wholesale, and the column it dropped was driven without its routing header.
+    #[test]
+    fn egress_headers_declared_twice_fail_the_load() {
+        let dir = std::env::temp_dir().join(format!("otb-headers-twice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let write = |m: &Manifest, headers: &str| {
+            std::fs::write(
+                dir.join("definition.json"),
+                serde_json::to_string(m).expect("serializes"),
+            )
+            .expect("write the definition");
+            std::fs::write(dir.join("headers.json"), headers).expect("write headers.json");
+        };
+        let declared = Manifest {
+            egress_headers: [("openai".to_string(), vec!["x-a: b".to_string()])]
+                .into_iter()
+                .collect(),
+            ..docker_manifest()
+        };
+        write(&declared, r#"{"gemini":["x-a: c"]}"#);
+        let both = Manifest::load(&dir);
+        write(&declared, "{}");
+        let definition_only = Manifest::load(&dir);
+        write(&docker_manifest(), r#"{"gemini":["x-a: c"]}"#);
+        let sidecar_only = Manifest::load(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(
+            matches!(&both, Err(ManifestLoadError::Malformed { path, .. }) if path.ends_with("headers.json")),
+            "{both:?}"
+        );
+        assert_eq!(
+            definition_only.expect("one declaration").egress_headers,
+            declared.egress_headers
+        );
+        assert!(sidecar_only
+            .expect("one declaration")
+            .egress_headers
+            .contains_key("gemini"));
     }
 
     use super::*;
@@ -1671,6 +2542,35 @@ mod tests {
             Some("/model/vendor.model-v1:0/converse"),
             "a nested constant must be fully resolved, never passed through as template syntax"
         );
+    }
+
+    // THE SAME UNEARNED RED IN THE REQUEST BODY. A model name written as the constant it is declared in
+    // went out as the literal `{NAME}`, the gateway answered 400, and the column was published as
+    // failing. A name that cannot resolve has to stop the run rather than reach the wire.
+    #[test]
+    fn an_egress_model_resolves_its_constant_or_refuses() {
+        let dir = std::path::Path::new(".");
+        let mut m = docker_manifest();
+        m.constants
+            .insert("BEDROCK_MODEL".into(), "vendor.model-v1:0".into());
+        m.egress_models
+            .insert("bedrock".into(), "{BEDROCK_MODEL}".into());
+        m.egress_models.insert("openai".into(), "plain".into());
+        let got = m
+            .egress_models_for("0-3", 8000, dir)
+            .expect("a declared constant resolves");
+        assert_eq!(
+            got.get("bedrock").map(String::as_str),
+            Some("vendor.model-v1:0")
+        );
+        assert_eq!(got.get("openai").map(String::as_str), Some("plain"));
+
+        m.egress_models
+            .insert("gemini".into(), "{NO_SUCH_CONSTANT}".into());
+        assert!(matches!(
+            m.egress_models_for("0-3", 8000, dir),
+            Err(ManifestError::UnknownPlaceholder { ref name, .. }) if name == "NO_SUCH_CONSTANT"
+        ));
     }
 
     // An unresolvable key is DROPPED, so `path_for` falls back to the dialect's standard path: a
@@ -1716,6 +2616,67 @@ mod tests {
         );
     }
 
+    // The rows after the sixth are the inbound-only dialects', and a six-row grid leaves them undeclared
+    // rather than reading some other row for them.
+    #[test]
+    fn the_inbound_only_rows_follow_the_six_and_are_never_a_column() {
+        let mut matrix = vec!["111111".to_string(); 6];
+        assert_eq!(matrix_declared_capable(&matrix, "ag-ui", "openai"), None);
+        matrix.push("100000".to_string());
+        matrix.push("000001".to_string());
+        assert_eq!(matrix_shape_problem(&matrix), None);
+        for (ing, eg, want) in [
+            ("ag-ui", "openai", Some(true)),
+            ("ag-ui", "bedrock", Some(false)),
+            ("ui-message-stream", "bedrock", Some(true)),
+            ("ui-message-stream", "openai", Some(false)),
+            ("bedrock", "openai", Some(true)),
+            ("openai", "ag-ui", None),
+        ] {
+            assert_eq!(
+                matrix_declared_capable(&matrix, ing, eg),
+                want,
+                "{ing}>{eg}"
+            );
+        }
+        matrix.pop();
+        assert!(matrix_shape_problem(&matrix).is_some_and(|w| w.contains("7 rows")));
+    }
+
+    #[test]
+    fn an_inbound_declaration_must_name_both_dialects_and_nothing_else() {
+        let rows = |json: &str| {
+            serde_json::from_str::<InboundDeclaration>(json)
+                .map_err(|e| e.to_string())
+                .and_then(|d| d.rows())
+        };
+        assert_eq!(
+            rows(r#"{"matrix":{"ui-message-stream":"000001","ag-ui":"100000"},"note":"n"}"#),
+            Ok(vec!["100000".to_string(), "000001".to_string()])
+        );
+        for (json, needle) in [
+            (
+                r#"{"matrix":{"ag-ui":"100000"},"note":"n"}"#,
+                "ui-message-stream",
+            ),
+            (
+                r#"{"matrix":{"ag-ui":"1","ui-message-stream":"1","agui":"1"},"note":"n"}"#,
+                "agui",
+            ),
+            (
+                r#"{"matrix":{"ag-ui":"1","ui-message-stream":"1"}}"#,
+                "note",
+            ),
+            (
+                r#"{"matrix":{"ag-ui":"1","ui-message-stream":"1"},"note":"n","x":1}"#,
+                "x",
+            ),
+        ] {
+            let e = rows(json).expect_err("must be refused");
+            assert!(e.contains(needle), "{json}: {e}");
+        }
+    }
+
     // Empty matrix means undeclared: every cell probes normally, unchanged from before this field
     // existed - a gateway that has not been researched yet must not be silently treated as
     // incapable of everything.
@@ -1744,16 +2705,36 @@ mod tests {
         assert!(!is_untestable_cell(&untestable, "openai", "anthropic"));
     }
 
-    // THE WHOLE POINT. RSS, HWM and stop all read ONE declaration, so they cannot name different
-    // things: a reader spelled out separately per hook could drift, reading a single pid for RSS
-    // beside a whole tree for HWM and publishing two different populations for the same gateway.
+    // THE WHOLE POINT. The container that is started and the container the readers measure are named
+    // from ONE declaration, run scope included, for the gateway and for each companion.
     #[test]
     fn every_reader_derives_from_one_identity() {
-        let m = docker_manifest();
-        let id = m.runtime.identity();
-        assert_eq!(id, "gw-bench");
-        // There is no second place to spell it, so there is nothing for a reader to disagree with.
-        assert_eq!(m.runtime.identity(), id);
+        let mut m = docker_manifest();
+        m.launch = Some(LaunchDecl::Docker {
+            image: "gw:1".into(),
+            env: vec![],
+            args: vec![],
+            mounts: vec![],
+        });
+        m.scope_to_run("run-7");
+        let spec = m
+            .launch_spec(
+                "0-3",
+                8000,
+                std::path::Path::new("."),
+                Duration::from_secs(1),
+                Duration::from_secs(1),
+            )
+            .expect("this manifest declares a launch")
+            .expect("and it resolves");
+        let started = crate::launch::build_invocation(&spec);
+        assert_eq!(
+            arg_after(&started.args, "--name"),
+            Some("gw-bench-run-7"),
+            "{:?}",
+            started.args
+        );
+        assert_eq!(identity_a_reader_asks_for(&m.runtime), "gw-bench-run-7");
     }
 
     #[test]
@@ -2070,8 +3051,7 @@ mod tests {
     // A MANIFEST THAT RESTATES A HEADER THE RIG ALREADY SENDS IS DISCLOSED, NOT SILENT.
     //
     // Ledger RIG-12's remainder. `run::headers_for` composed the dialect's credential header and
-    // then appended the manifest's verbatim, and `gateways/litellm-rust/definition.json` declares
-    // `Authorization: Bearer {GW_AUTH}` today - so two `authorization` headers went out on one
+    // then appended the manifest's verbatim, so a manifest declaring `Authorization` put two on one
     // request and HTTP does not define which a server honours. The wire is resolved there (the rig's
     // copy wins); the collision is named here, so a precedence rule nobody is told about is not the
     // same silence as the ambiguity it replaced.
@@ -2087,12 +3067,11 @@ mod tests {
             found[0].contains("authorization") && found[0].contains("headers"),
             "the report must name the header and where it was declared: {found:?}"
         );
-        // Reported case-insensitively, because HTTP header names are: the live manifest spells it
-        // with a capital A, and a rule that only caught the lowercase one would not have caught the
-        // file that motivated it. `found[0]` above is the lowercased name.
+        // Reported case-insensitively, because HTTP header names are: the manifest above spells it
+        // with a capital A, and `found[0]` is the lowercased name.
 
         // Every dialect's, not just the ones this gateway wires up: a header in `headers` is sent on
-        // every ingress dialect the matrix probes, and the matrix probes all six regardless.
+        // every ingress dialect the gateway is probed in.
         for name in ["x-api-key", "x-goog-api-key", "anthropic-version"] {
             let m = Manifest {
                 egress_headers: [("openai".to_string(), vec![format!("{name}: whatever")])]
@@ -2164,10 +3143,23 @@ mod tests {
         ));
     }
 
-    /// Per-egress headers and per-cell paths reach the wire like `headers`, so an unexpanded shell
-    /// reference in them is refused the same way.
+    /// Per-egress headers, per-cell paths and per-egress models reach the wire like `headers`, so an
+    /// unexpanded shell reference in them is refused the same way.
     #[test]
-    fn an_unexpanded_variable_in_egress_headers_or_cell_paths_is_rejected() {
+    fn an_unexpanded_variable_in_egress_headers_cell_paths_or_models_is_rejected() {
+        let m = Manifest {
+            egress_models: [("openai".to_string(), "$SOME_MODEL".to_string())]
+                .into_iter()
+                .collect(),
+            ..docker_manifest()
+        };
+        assert!(matches!(
+            m.validate(),
+            Err(ManifestError::UnexpandedVariable {
+                field: "egress_models",
+                ..
+            })
+        ));
         let m = Manifest {
             egress_headers: [("openai".to_string(), vec!["x-key: $KEY".to_string()])]
                 .into_iter()
@@ -2209,7 +3201,14 @@ mod tests {
             vec![("A".to_string(), "\"q\"".to_string())],
             "values are verbatim, as docker --env-file takes them"
         );
-        for bad in ["JUSTANAME", "export FOO=bar", "=v", "-", "- two words"] {
+        for bad in [
+            "JUSTANAME",
+            "export FOO=bar",
+            "=v",
+            "-",
+            "- two words",
+            "-FOO=1",
+        ] {
             assert!(parse_env(bad).is_err(), "{bad:?} must be refused");
         }
 
@@ -2301,13 +3300,12 @@ mod real_field_tests {
 
     /// Every manifest in the real field, read from the gateways' own directories.
     ///
-    /// DISCOVERED, not listed. A single file naming all thirteen would be the hand-maintained roster
-    /// `lib/gateway_isolation_test.sh` exists to prevent (that lint's scan skips `.json`, so such a
-    /// file would slip past it). Reading the directory means adding a gateway is dropping in a
-    /// directory, and nothing else in the tree learns its name.
+    /// DISCOVERED, not listed. A single file naming all of them would be a hand-maintained roster.
+    /// Reading the directory means adding a gateway is dropping in a directory, and nothing else in
+    /// the engine learns its name.
     ///
     /// A schema that only represents an invented example proves nothing: if the types cannot
-    /// describe all thirteen entrants as they actually are, the schema is wrong and no amount of
+    /// describe every entrant as it actually is, the schema is wrong and no amount of
     /// internal consistency would say so.
     fn field() -> BTreeMap<String, Manifest> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../gateways");
@@ -2327,27 +3325,35 @@ mod real_field_tests {
         out
     }
 
+    // EVERY ENTRANT DECLARES BOTH INBOUND-ONLY ROWS, WITH A REASON. Without the declaration the cells
+    // would be probed, and a gateway's front-door auth answer on a route it never offered would be
+    // published as a failed translation.
+    #[test]
+    fn every_gateway_declares_its_inbound_only_rows_with_a_reason() {
+        for (name, m) in &field() {
+            assert_eq!(m.matrix.len(), 8, "{name} has no inbound.json");
+            assert_eq!(matrix_shape_problem(&m.matrix), None, "{name}");
+            assert!(!m.inbound_note.trim().is_empty(), "{name} gives no reason");
+        }
+    }
+
     // ENGINE v1.2: the gateways that pin a cloud host carry no hand-written untestable list any more.
     // Their pinned upstreams are declared, configured and probed like every other cell; the
     // catch-all DNS and the mock's TLS listener are what make them reachable.
     #[test]
     fn the_cloud_pinned_gateways_declare_their_cells_instead_of_listing_them_untestable() {
         let f = field();
-        for (gw, cells) in [
-            (
-                "bifrost",
-                vec![
-                    ("openai", "bedrock"),
-                    ("openai-responses", "bedrock"),
-                    ("anthropic", "bedrock"),
-                    ("gemini", "bedrock"),
-                    ("cohere", "bedrock"),
-                    ("bedrock", "bedrock"),
-                ],
-            ),
-            ("one-api", vec![("openai", "bedrock")]),
-            ("tensorzero", vec![("openai", "gemini")]),
-        ] {
+        for (gw, cells) in [(
+            "bifrost",
+            vec![
+                ("openai", "bedrock"),
+                ("openai-responses", "bedrock"),
+                ("anthropic", "bedrock"),
+                ("gemini", "bedrock"),
+                ("cohere", "bedrock"),
+                ("bedrock", "bedrock"),
+            ],
+        )] {
             let m = f.get(gw).unwrap_or_else(|| panic!("{gw} is in the field"));
             assert!(
                 m.untestable.is_empty(),
@@ -2404,19 +3410,51 @@ mod real_field_tests {
         }
     }
 
-    /// A manifest's `runtime.identity()` is the ONE place its measured identity is spelled; no
-    /// second spelling exists to drift out of sync with it.
+    /// For every real entrant and companion, the readers look up exactly what this run started: the
+    /// run-scoped `--name` of a container, the declared process match of a native gateway.
     #[test]
     fn no_manifest_can_name_two_different_things_to_measure() {
+        use std::time::Duration;
+        let dir = std::path::Path::new("/gw");
         for (name, m) in &field() {
-            let id = m.runtime.identity();
-            assert!(
-                !id.trim().is_empty(),
-                "{name} must declare something measurable"
-            );
-            // Both readers and the stop path take this one string. Asserting it twice is the closest
-            // a test can get to asserting that a second spelling does not exist.
-            assert_eq!(m.runtime.identity(), id);
+            let mut m = m.clone();
+            m.scope_to_run("run-7");
+            let spec = m
+                .launch_spec(
+                    "0-3",
+                    8000,
+                    dir,
+                    Duration::from_secs(1),
+                    Duration::from_secs(1),
+                )
+                .and_then(Result::ok)
+                .unwrap_or_else(|| panic!("{name} must build a spec"));
+            let asked = identity_a_reader_asks_for(&m.runtime);
+            match &m.runtime {
+                Runtime::Docker { container, .. } => {
+                    assert_eq!(asked, format!("{container}-run-7"), "{name}");
+                    let started = crate::launch::build_invocation(&spec);
+                    assert_eq!(
+                        arg_after(&started.args, "--name"),
+                        Some(asked.as_str()),
+                        "{name}"
+                    );
+                }
+                Runtime::Native { proc_match } => assert_eq!(&asked, proc_match, "{name}"),
+            }
+
+            let companions = m
+                .companion_specs("0-3", 8000, dir)
+                .unwrap_or_else(|e| panic!("{name} companion_specs failed: {e}"));
+            for (spec, runtime) in companions.iter().zip(m.companion_runtimes()) {
+                let started = crate::launch::build_companion_invocation(spec);
+                assert_eq!(
+                    arg_after(&started.args, "--name"),
+                    Some(identity_a_reader_asks_for(&runtime).as_str()),
+                    "{name} companion {}",
+                    spec.name
+                );
+            }
         }
     }
 
@@ -2479,6 +3517,44 @@ mod real_field_tests {
                     !a.contains('{') || !a.contains('}'),
                     "{name} left an unresolved placeholder: {a}"
                 );
+            }
+            // Any declared companion must also build a valid invocation pinned strictly to the
+            // gateway's own core set ("0-3") on host networking with no unresolved placeholders.
+            let companions = m
+                .companion_specs("0-3", 8000, std::path::Path::new("/gw"))
+                .unwrap_or_else(|e| panic!("{name} companion_specs failed: {e}"));
+            for comp in &companions {
+                assert!(
+                    comp.validate().is_ok(),
+                    "{name} companion {}: {:?}",
+                    comp.name,
+                    comp.validate()
+                );
+                let cinv = crate::launch::build_companion_invocation(comp);
+                assert_eq!(cinv.program, "docker", "{name} companion {}", comp.name);
+                assert!(
+                    cinv.args
+                        .windows(2)
+                        .any(|w| w == ["--cpuset-cpus".to_string(), "0-3".to_string()]),
+                    "{name} companion {} must be pinned strictly to gateway cores: {:?}",
+                    comp.name,
+                    cinv.args
+                );
+                assert!(
+                    cinv.args
+                        .windows(2)
+                        .any(|w| w == ["--network".to_string(), "host".to_string()]),
+                    "{name} companion {} must use host networking: {:?}",
+                    comp.name,
+                    cinv.args
+                );
+                for a in &cinv.args {
+                    assert!(
+                        !a.contains('{') || !a.contains('}'),
+                        "{name} companion {} left an unresolved placeholder: {a}",
+                        comp.name
+                    );
+                }
             }
             launchable += 1;
         }
@@ -2599,15 +3675,13 @@ mod real_field_tests {
         );
 
         for (name, m) in with_ncore {
-            let ncore_keys: Vec<String> = match m.launch.as_ref() {
-                Some(LaunchDecl::Docker { env, .. } | LaunchDecl::Native { env, .. }) => env
-                    .iter()
-                    .filter(|(_, v)| v.contains("{NCORE}"))
-                    .map(|(k, _)| k.clone())
-                    .collect(),
-                None => vec![],
+            let Some(
+                LaunchDecl::Docker { env: declared, .. } | LaunchDecl::Native { env: declared, .. },
+            ) = &m.launch
+            else {
+                panic!("{name} was selected for its launch env");
             };
-            for (cores, expected) in [("0-3", "4"), ("4-9", "6"), ("2", "1")] {
+            for (cores, expected) in [("0-3", "4"), ("4-9", "6"), ("2", "1"), ("0-1,4-5", "4")] {
                 let spec = m
                     .launch_spec(
                         cores,
@@ -2618,16 +3692,16 @@ mod real_field_tests {
                     )
                     .and_then(Result::ok)
                     .unwrap_or_else(|| panic!("{name} must build a spec"));
-                let env = match &spec.kind {
-                    crate::launch::LaunchKind::Docker { env, .. }
-                    | crate::launch::LaunchKind::Native { env, .. } => env,
-                };
-                for key in &ncore_keys {
-                    let v = env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+                // Containers and native processes alike: the pin applies to whatever is launched.
+                let (crate::launch::LaunchKind::Docker { env, .. }
+                | crate::launch::LaunchKind::Native { env, .. }) = &spec.kind;
+                let got = |name: &str| env.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+                // Every {NCORE} placeholder declared by the entrant resolves to the pinned core count.
+                for (key, template) in declared.iter().filter(|(_, v)| v.contains("{NCORE}")) {
                     assert_eq!(
-                        v,
-                        Some(expected),
-                        "{name} {key} on cores {cores} must resolve to {expected}"
+                        got(key),
+                        Some(template.replace("{NCORE}", expected).as_str()),
+                        "{name} on cores {cores}: {key}"
                     );
                 }
             }
@@ -2699,7 +3773,7 @@ mod real_field_tests {
     /// YAML `error_map: {}`, rendering it as `{}}`, which the gateway refuses to boot on.
     /// A VALIDATOR THAT ONLY EVER SAYS OK HAS NOT BEEN SHOWN TO WORK.
     ///
-    /// All thirteen real entrants pass, which is the outcome that proves nothing on its own. Each
+    /// All the real entrants pass, which is the outcome that proves nothing on its own. Each
     /// mistake below is one that otherwise surfaces as a container which starts and immediately
     /// dies - indistinguishable, from the outside, from the gateway being broken.
     #[test]
@@ -2771,13 +3845,17 @@ mod real_field_tests {
             let gw_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../gateways")
                 .join(name);
-            if gw_dir.join("prefetch.sh").exists() {
-                continue;
-            }
+            // A prefetch.sh produces files the manifest mounts, on the box and before validation, so
+            // in a bare checkout a mount it would have made is the one problem that is not one.
+            let prefetches = gw_dir.join("prefetch.sh").is_file();
+            let problems: Vec<String> = real
+                .problems(&gw_dir)
+                .into_iter()
+                .filter(|p| !(prefetches && p.starts_with("launch mounts")))
+                .collect();
             assert!(
-                real.problems(&gw_dir).is_empty(),
-                "{name} is a real entrant and must validate clean: {:?}",
-                real.problems(&gw_dir)
+                problems.is_empty(),
+                "{name} is a real entrant and must validate clean: {problems:?}"
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -2830,7 +3908,7 @@ mod real_field_tests {
 
     /// EVERY DECLARED CONFIG TEMPLATE ACTUALLY RENDERS.
     ///
-    /// Ten entrants boot from a file the harness writes. A template that refers to something the
+    /// Most entrants boot from a file the harness writes. A template that refers to something the
     /// harness does not supply produces a gateway that starts and immediately dies, which reads as
     /// the gateway being broken - so this fails here, at the manifest, rather than there.
     #[test]
@@ -3021,5 +4099,224 @@ mod unknown_field_tests {
             n += 1;
         }
         assert!(n >= 14, "expected the whole field, saw {n}");
+    }
+}
+
+#[cfg(test)]
+mod companion_manifest_tests {
+    use super::*;
+
+    fn sample_companion(name: &str, container: &str, port: Option<u16>) -> CompanionDecl {
+        CompanionDecl {
+            name: name.into(),
+            container: container.into(),
+            image: format!("{name}:1.0@sha256:{}", "ab".repeat(32)),
+            port,
+            env: vec![("PORT".into(), "{GW_PORT}".into())],
+            args: vec![],
+            mounts: vec![],
+            healthcheck: CompanionHealthcheck::Exec {
+                cmd: vec!["pg_isready".into(), "-h".into(), "127.0.0.1".into()],
+                interval_s: 1,
+                timeout_s: 5,
+                retries: 30,
+            },
+        }
+    }
+
+    #[test]
+    fn companions_parse_and_inherit_gateway_cores_and_run_scope() {
+        let mut m = test_fixture();
+        m.scope_to_run("otb-99");
+        m.companions = vec![
+            sample_companion("postgres", "gw-pg-bench", Some(5432)),
+            sample_companion("valkey", "gw-vk-bench", Some(6379)),
+        ];
+        assert!(m.validate().is_ok(), "{:?}", m.validate());
+        let specs = m
+            .companion_specs("0-3", 8000, std::path::Path::new("/gw"))
+            .expect("specs build cleanly");
+        assert_eq!(specs.len(), 2);
+        for spec in &specs {
+            assert_eq!(spec.cores, "0-3", "companion must inherit gateway cores");
+            assert_eq!(spec.runtime.run_scope(), Some("otb-99"));
+            assert!(
+                spec.env.contains(&("GOMAXPROCS".into(), "4".into())),
+                "harness parallelism variables must be appended from gateway cores"
+            );
+            let inv = crate::launch::build_companion_invocation(spec);
+            assert!(
+                inv.args
+                    .windows(2)
+                    .any(|w| w == ["--cpuset-cpus".to_string(), "0-3".to_string()]),
+                "{:?}",
+                inv.args
+            );
+        }
+        assert_eq!(specs[0].runtime.identity(), "gw-pg-bench-otb-99");
+        assert_eq!(specs[1].runtime.identity(), "gw-vk-bench-otb-99");
+        assert_eq!(
+            m.companions[0].container_env_var(),
+            "OTB_COMPANION_POSTGRES_CONTAINER"
+        );
+    }
+
+    #[test]
+    fn companion_decl_rejects_unknown_cores_field_at_deserialize() {
+        let json = r#"{
+            "name": "db",
+            "container": "gw-db-bench",
+            "image": "postgres:18",
+            "cores": "10-15",
+            "healthcheck": { "kind": "tcp", "port": 5432 }
+        }"#;
+        let err = serde_json::from_str::<CompanionDecl>(json)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("cores"),
+            "companions must not be allowed to declare their own cores: {err}"
+        );
+    }
+
+    #[test]
+    fn companion_validation_catches_collisions_and_bad_healthchecks() {
+        let mut m = test_fixture();
+        m.companions = vec![sample_companion("db", "gw-bench", Some(5432))];
+        assert!(
+            matches!(m.validate(), Err(ManifestError::InvalidCompanion(_))),
+            "companion container colliding with gateway container must be rejected"
+        );
+
+        m.companions = vec![sample_companion("db", "gw-db-bench", Some(8080))];
+        assert!(
+            matches!(m.validate(), Err(ManifestError::InvalidCompanion(_))),
+            "companion port colliding with gateway port must be rejected"
+        );
+
+        m.companions = vec![
+            sample_companion("db", "gw-db-1", Some(5432)),
+            sample_companion("db", "gw-db-2", Some(5433)),
+        ];
+        assert!(
+            matches!(m.validate(), Err(ManifestError::InvalidCompanion(_))),
+            "duplicate companion name must be rejected"
+        );
+
+        let mut bad_hc = sample_companion("db", "gw-db-1", Some(5432));
+        bad_hc.healthcheck = CompanionHealthcheck::Exec {
+            cmd: vec![],
+            interval_s: 1,
+            timeout_s: 5,
+            retries: 10,
+        };
+        m.companions = vec![bad_hc];
+        assert!(
+            matches!(m.validate(), Err(ManifestError::InvalidCompanion(_))),
+            "empty exec healthcheck cmd must be rejected"
+        );
+    }
+
+    // A tag can name a different image on every run, and a companion's memory and CPU are part of the
+    // entrant's published figures.
+    #[test]
+    fn a_companion_image_must_be_pinned_by_digest() {
+        let digest = "0123456789abcdef".repeat(4);
+        let with_image = |image: String| {
+            let mut m = test_fixture();
+            let mut c = sample_companion("db", "gw-db-1", Some(5432));
+            c.image = image;
+            m.companions = vec![c];
+            m.validate()
+        };
+        for ok in [
+            format!("postgres:18.7-alpine@sha256:{digest}"),
+            format!("registry.example:5000/a/b@sha256:{digest}"),
+        ] {
+            assert_eq!(with_image(ok.clone()), Ok(()), "{ok}");
+        }
+        for bad in [
+            "postgres:18-alpine".to_string(),
+            "postgres:18@sha256:abcd".to_string(),
+            format!("postgres:18@sha256:{}", digest.to_uppercase()),
+            format!("@sha256:{digest}"),
+        ] {
+            assert!(
+                matches!(
+                    with_image(bad.clone()),
+                    Err(ManifestError::InvalidCompanion(_))
+                ),
+                "{bad} must be refused"
+            );
+        }
+    }
+
+    // A tcp probe asks only whether SOMETHING answers. The declared port is the one checked free before
+    // the container starts, so a probe on any other can be answered by a listener that was there first.
+    #[test]
+    fn a_tcp_healthcheck_must_probe_the_declared_port() {
+        let with = |declared: Option<u16>| {
+            let mut m = test_fixture();
+            let mut c = sample_companion("db", "gw-db-1", declared);
+            c.healthcheck = CompanionHealthcheck::Tcp {
+                port: 5432,
+                interval_s: 1,
+                retries: 3,
+            };
+            m.companions = vec![c];
+            m.validate()
+        };
+        assert_eq!(with(Some(5432)), Ok(()));
+        for declared in [None, Some(5433)] {
+            assert!(
+                matches!(with(declared), Err(ManifestError::InvalidCompanion(_))),
+                "declared port {declared:?}"
+            );
+        }
+    }
+
+    // A NATIVE GATEWAY'S COMPANIONS ARE CONTAINERS TOO. Unscoped, two runs named one container and
+    // `otb cleanup` found nothing to remove.
+    #[test]
+    fn a_native_gateways_companions_are_scoped_to_the_run() {
+        let mut m = test_fixture();
+        m.runtime = Runtime::Native {
+            proc_match: "target/release/gw".into(),
+        };
+        m.companions = vec![sample_companion("db", "gw-db-bench", Some(5432))];
+        m.scope_to_run("run-7");
+        assert_eq!(m.runtime.identity(), "target/release/gw");
+        let specs = m
+            .companion_specs("0-3", 8000, std::path::Path::new("/gw"))
+            .expect("specs build cleanly");
+        let args = crate::launch::build_companion_invocation(&specs[0]).args;
+        assert_eq!(arg_after(&args, "--name"), Some("gw-db-bench-run-7"));
+        assert!(args.contains(&"otb.run=run-7".to_string()), "{args:?}");
+        assert_eq!(
+            identity_a_reader_asks_for(&m.companion_runtimes()[0]),
+            "gw-db-bench-run-7"
+        );
+    }
+
+    #[test]
+    fn companion_unknown_placeholder_and_missing_mount_are_validate_problems() {
+        let mut m = test_fixture();
+        let mut c = sample_companion("db", "gw-db-1", Some(5432));
+        c.env.push(("BAD".into(), "{NO_SUCH_VAR}".into()));
+        c.mounts.push(MountDecl {
+            host_path: "missing.conf".into(),
+            container_path: "/etc/db.conf".into(),
+            read_only: true,
+        });
+        m.companions = vec![c];
+        let problems = m.problems(std::path::Path::new("/tmp"));
+        assert!(
+            problems.iter().any(|p| p.contains("NO_SUCH_VAR")),
+            "expected unknown placeholder problem, got: {problems:?}"
+        );
+        assert!(
+            problems.iter().any(|p| p.contains("missing.conf")),
+            "expected missing mount problem, got: {problems:?}"
+        );
     }
 }

@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-067b509fdd111f7cb",
+  "run_id": "otb-suite-144447-higress-anthropic--cohere-q1c1",
+  "attempt": 1,
+  "cells": [
+    "anthropic>cohere"
+  ],
+  "region": "ap-southeast-4",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T02:47:44Z"
+}

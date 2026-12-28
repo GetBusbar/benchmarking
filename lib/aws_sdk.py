@@ -24,6 +24,43 @@ def parse_options(args):
     return options
 
 
+def _parse_market_options(raw):
+    """Parse --instance-market-options (JSON or AWS CLI shorthand for EC2 Spot)."""
+    text = raw.strip()
+    if text.startswith('{'):
+        val = json.loads(text)
+        if not isinstance(val, dict):
+            raise ValueError('invalid instance-market-options')
+        return val
+    # Shorthand form: MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}
+    out = {}
+    spot_match = re.search(r'SpotOptions=\{([^}]*)\}', text)
+    rest = text
+    if spot_match:
+        spot_opts = {}
+        for pair in spot_match.group(1).split(','):
+            pair = pair.strip()
+            if not pair:
+                continue
+            k, sep, v = pair.partition('=')
+            if not sep or not k.strip() or not v.strip():
+                raise ValueError('invalid SpotOptions entry')
+            spot_opts[k.strip()] = v.strip()
+        out['SpotOptions'] = spot_opts
+        rest = (text[:spot_match.start()] + text[spot_match.end():]).strip(',')
+    for pair in rest.split(','):
+        pair = pair.strip()
+        if not pair:
+            continue
+        k, sep, v = pair.partition('=')
+        if not sep or not k.strip() or not v.strip():
+            raise ValueError('invalid instance-market-options entry')
+        out[k.strip()] = v.strip()
+    if not out:
+        raise ValueError('empty instance-market-options')
+    return out
+
+
 def request(operation, options):
     """Translate only the small vocabulary used by run-on-ec2.sh."""
     mapping = {'instance-id': 'InstanceId', 'instance-ids': 'InstanceIds', 'image-id': 'ImageId', 'instance-type': 'InstanceType',
@@ -54,20 +91,7 @@ def request(operation, options):
         elif key == 'instance-market-options':
             if len(values) != 1:
                 raise ValueError('instance-market-options requires one value')
-            raw = values[0].strip()
-            if raw.startswith('{'):
-                mo = json.loads(raw)
-            else:
-                # Support standard AWS CLI shorthand for one-time Spot launches
-                m = re.fullmatch(
-                    r'MarketType=spot(?:,SpotOptions=\{SpotInstanceType=(one-time),InstanceInterruptionBehavior=(terminate)\})?',
-                    raw,
-                )
-                if not m:
-                    raise ValueError(f'unsupported instance-market-options: {raw}')
-                mo = {'MarketType': 'spot'}
-                if m.group(1):
-                    mo['SpotOptions'] = {'SpotInstanceType': m.group(1), 'InstanceInterruptionBehavior': m.group(2)}
+            mo = _parse_market_options(values[0])
             if not isinstance(mo, dict) or mo.get('MarketType') != 'spot':
                 raise ValueError('instance-market-options only supports MarketType=spot')
             result['InstanceMarketOptions'] = mo
@@ -141,7 +165,8 @@ def main(args):
     waiter = args.pop(0) if operation == 'wait' else None
     options = parse_options(args)
     sdk = session()
-    if not operation.startswith('describe-') and operation not in ('get-parameter','get-console-output','wait'):
+    # describe-instances is verified too: kill, harvest and teardown act on an empty answer.
+    if operation not in ('describe-key-pairs','get-parameter','get-console-output','wait'):
         verify_account(sdk)
     client = sdk.client(service)
     parameters = request(operation, options)

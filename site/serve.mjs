@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // The production handler with a filesystem ASSETS binding for local checks.
 import { createServer } from "node:http";
+import { existsSync, realpathSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { resolve, extname, sep } from "node:path";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import worker from "./worker.mjs";
 const root = resolve(process.argv[2] || new URL("./dist", import.meta.url).pathname);
 const types = { ".html": "text/html", ".json": "application/json", ".js": "application/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".xml": "application/xml", ".gz": "application/gzip", ".md": "text/markdown", ".csv": "text/csv", ".txt": "text/plain" };
@@ -18,7 +20,7 @@ export function fileAssets(directory) {
     } catch { return new Response(null, { status: 404 }); }
   } };
 }
-if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pathname) {
+if (existsSync(process.argv[1] ?? "") && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const env = { ASSETS: fileAssets(root) };
   const server = createServer(async (req, res) => {
     try {

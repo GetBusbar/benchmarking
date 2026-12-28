@@ -66,6 +66,13 @@ await check("compact evidence, discovery and canonical pages", async () => {
   assert.ok(Buffer.byteLength(body) < 64 * 1024);
   const summary = JSON.parse(body);
   assert.ok(summary.results.length);
+  if (process.env.OTB_EXPECTED_DATASET_ID) {
+    assert.equal(summary.dataset_id, process.env.OTB_EXPECTED_DATASET_ID, `live dataset_id ${summary.dataset_id} != deployed ${process.env.OTB_EXPECTED_DATASET_ID}`);
+  }
+  // The dataset id is a hash of the evidence, so a code-only deploy keeps it. The release time always changes.
+  if (process.env.OTB_EXPECTED_PUBLISHED_AT) {
+    assert.equal(summary.published_at, process.env.OTB_EXPECTED_PUBLISHED_AT, `live published_at ${summary.published_at} != deployed ${process.env.OTB_EXPECTED_PUBLISHED_AT}`);
+  }
   for (const row of summary.results) {
     assert.ok("measured_at" in row && "published_at" in row && "age" in row);
     assert.ok(row.provenance.methodology_url);

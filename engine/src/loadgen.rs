@@ -64,7 +64,7 @@ fn require_i64(fields: &BTreeMap<&str, &str>, key: &str, line: &str) -> Result<i
 
 /// The throughput lane's stats, from the stats line:
 /// `rps=<f64> fail=%d p50=%.2f p99=%.2f p50us=%d p99us=%d ok=%d`,
-/// optionally followed by `rigrefused=%d budgetexceeded=%d spawnfailed=%d`.
+/// optionally followed by `lateok=%d rigrefused=%d budgetexceeded=%d spawnfailed=%d`.
 ///
 /// `rps` IS NOT AN INTEGER ON THE WIRE - it is printed from an f64 with `{}`, so a window that
 /// completed one request in four seconds sends `rps=0.25`. This line is the protocol's only
@@ -89,6 +89,9 @@ pub struct UgenStats {
     pub p50_us: i64,
     pub p99_us: i64,
     pub ok: i64,
+    /// Successes still running when the window closed (`GenStats::late_ok`). Optional on the wire for
+    /// the same reason as `rig_refused`.
+    pub late_ok: i64,
     /// Connections the CHILD could not make (ephemeral ports or descriptors exhausted) rather than
     /// requests the gateway refused. Optional on the wire: a stats line from an older generator
     /// simply has no such count, and defaulting to 0 is right - it means "none reported", not "none
@@ -116,6 +119,7 @@ fn parse_ugen_fields(line: &str) -> Result<UgenStats, String> {
         p50_us: require_i64(&fields, "p50us", line)?,
         p99_us: require_i64(&fields, "p99us", line)?,
         ok: require_i64(&fields, "ok", line)?,
+        late_ok: optional_i64(&fields, "lateok", line)?,
         rig_refused: optional_i64(&fields, "rigrefused", line)?,
         budget_exceeded: optional_i64(&fields, "budgetexceeded", line)?,
         spawn_failed: match fields.get("spawnfailed").copied() {
@@ -294,12 +298,16 @@ mod tests {
     #[test]
     fn rig_counts_are_read_and_a_malformed_one_is_refused() {
         let base = "rps=1000 fail=4 p50=1.0 p99=2.0 p50us=1000 p99us=2000 ok=1000";
-        let got = parse_ugen_line(&format!("{base} rigrefused=3 budgetexceeded=1"))
+        let got = parse_ugen_line(&format!("{base} lateok=5 rigrefused=3 budgetexceeded=1"))
             .into_value()
             .expect("a complete line parses");
-        assert_eq!((got.rig_refused, got.budget_exceeded), (3, 1));
+        assert_eq!(
+            (got.late_ok, got.rig_refused, got.budget_exceeded),
+            (5, 3, 1)
+        );
 
         for bad in [
+            "lateok=1x",
             "rigrefused=1x",
             "rigrefused=1.5",
             "budgetexceeded=-",
@@ -331,6 +339,7 @@ mod tests {
                 p50_us: 12_500,
                 p99_us: 45_000,
                 ok: 14_808,
+                late_ok: 0,
                 rig_refused: 0,
                 budget_exceeded: 0,
                 spawn_failed: false,

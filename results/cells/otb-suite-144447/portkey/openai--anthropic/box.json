@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-017d16bb12c9bfb31",
+  "run_id": "otb-suite-144447-portkey-openai--anthropic-q2c1",
+  "attempt": 1,
+  "cells": [
+    "openai>anthropic"
+  ],
+  "region": "eu-north-1",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T02:53:19Z"
+}

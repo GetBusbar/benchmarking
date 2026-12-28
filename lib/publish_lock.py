@@ -36,6 +36,15 @@ def acquire(fd, directory, token, timeout):
                         stale.rmdir()
                         fcntl.flock(fd, fcntl.LOCK_UN)
                         continue
+                except FileNotFoundError:
+                    # Crash between mkdir() and writing token: reclaim only if empty and older than 30s
+                    try:
+                        if not any(directory.iterdir()) and (time.time() - directory.stat().st_mtime) > 30.0:
+                            directory.rmdir()
+                            fcntl.flock(fd, fcntl.LOCK_UN)
+                            continue
+                    except OSError:
+                        pass
                 except (OSError, ValueError, IndexError):
                     # Unknown or inaccessible owners are never guessed dead.
                     pass
