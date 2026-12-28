@@ -1,0 +1,16 @@
+{
+  "unit_id": "kaeso-openai--openai",
+  "gateway": "kaeso",
+  "cells": "openai>openai,cohere>openai,bedrock>openai,ag-ui>openai,ui-message-stream>openai,cohere>openai-responses,bedrock>openai-responses,ag-ui>openai-responses,ui-message-stream>openai-responses,cohere>anthropic,bedrock>anthropic,ag-ui>anthropic,ui-message-stream>anthropic,cohere>gemini,bedrock>gemini,ag-ui>gemini,ui-message-stream>gemini,openai>cohere,openai-responses>cohere,anthropic>cohere,gemini>cohere,cohere>cohere,bedrock>cohere,ag-ui>cohere,ui-message-stream>cohere,cohere>bedrock,bedrock>bedrock,ag-ui>bedrock,ui-message-stream>bedrock",
+  "snapshot": "result_kaeso_2026-12-28T02-52-24Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "ap-southeast-4",
+      "reason": "pass",
+      "snapshot": "result_kaeso_2026-12-28T02-52-24Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}

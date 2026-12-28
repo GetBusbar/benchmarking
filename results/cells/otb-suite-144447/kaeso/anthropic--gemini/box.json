@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-0be01027783b03c4b",
+  "run_id": "otb-suite-144447-kaeso-anthropic--gemini-q2c12",
+  "attempt": 1,
+  "cells": [
+    "anthropic>gemini"
+  ],
+  "region": "eu-south-2",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T03:13:46Z"
+}

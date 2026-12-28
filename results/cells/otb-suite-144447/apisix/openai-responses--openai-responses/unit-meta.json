@@ -1,0 +1,32 @@
+{
+  "unit_id": "apisix-openai-responses--openai-responses",
+  "gateway": "apisix",
+  "cells": "openai-responses>openai-responses",
+  "snapshot": "result_apisix_2026-12-28T03-12-46Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "qualify_retry",
+      "fast_fail": true,
+      "region": "eu-south-2",
+      "az": "eu-south-2c",
+      "reason": "fast-fail pre-benchmark box_qualify in eu-south-2/eu-south-2c (drift=-8.08%, windows=[443361.0, 444075.0, 446232.0])",
+      "observed_rps": 444075.0,
+      "windows_rps": [
+        443361.0,
+        444075.0,
+        446232.0
+      ],
+      "drift_pct": -8.08184302036761,
+      "launch_rounds": 13
+    },
+    {
+      "qualify_attempt": 2,
+      "status": "pass",
+      "region": "ap-south-2",
+      "reason": "pass",
+      "snapshot": "result_apisix_2026-12-28T03-12-46Z.json",
+      "launch_rounds": 5
+    }
+  ]
+}

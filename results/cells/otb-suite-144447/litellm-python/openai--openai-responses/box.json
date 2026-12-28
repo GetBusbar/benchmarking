@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-065b1681db1f7dc0a",
+  "run_id": "otb-suite-144447-litellm-python-openai--openai-responses-q1c1",
+  "attempt": 1,
+  "cells": [
+    "openai>openai-responses"
+  ],
+  "region": "ap-southeast-5",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T02:47:44Z"
+}

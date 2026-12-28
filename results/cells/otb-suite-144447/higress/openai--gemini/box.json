@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-03da89ee765747e7a",
+  "run_id": "otb-suite-144447-higress-openai--gemini-q1c1",
+  "attempt": 1,
+  "cells": [
+    "openai>gemini"
+  ],
+  "region": "ap-southeast-4",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T02:47:38Z"
+}

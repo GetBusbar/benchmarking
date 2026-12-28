@@ -1,0 +1,32 @@
+{
+  "unit_id": "kaeso-openai-responses--bedrock",
+  "gateway": "kaeso",
+  "cells": "openai-responses>bedrock",
+  "snapshot": "result_kaeso_2026-12-28T03-05-04Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "qualify_retry",
+      "fast_fail": true,
+      "region": "eu-north-1",
+      "az": "eu-north-1a",
+      "reason": "fast-fail pre-benchmark box_qualify in eu-north-1/eu-north-1a (drift=-8.33%, windows=[441538.0, 442878.0, 443409.0])",
+      "observed_rps": 442878.0,
+      "windows_rps": [
+        441538.0,
+        442878.0,
+        443409.0
+      ],
+      "drift_pct": -8.329607550919025,
+      "launch_rounds": 1
+    },
+    {
+      "qualify_attempt": 2,
+      "status": "pass",
+      "region": "ap-southeast-5",
+      "reason": "pass",
+      "snapshot": "result_kaeso_2026-12-28T03-05-04Z.json",
+      "launch_rounds": 9
+    }
+  ]
+}

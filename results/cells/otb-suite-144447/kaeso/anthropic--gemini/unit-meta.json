@@ -1,0 +1,32 @@
+{
+  "unit_id": "kaeso-anthropic--gemini",
+  "gateway": "kaeso",
+  "cells": "anthropic>gemini",
+  "snapshot": "result_kaeso_2026-12-28T03-18-04Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "qualify_retry",
+      "fast_fail": true,
+      "region": "eu-north-1",
+      "az": "eu-north-1a",
+      "reason": "fast-fail pre-benchmark box_qualify in eu-north-1/eu-north-1a (drift=-9.42%, windows=[437632.0, 438860.0, 437511.0])",
+      "observed_rps": 437632.0,
+      "windows_rps": [
+        437632.0,
+        438860.0,
+        437511.0
+      ],
+      "drift_pct": -9.415466136777612,
+      "launch_rounds": 1
+    },
+    {
+      "qualify_attempt": 2,
+      "status": "pass",
+      "region": "eu-south-2",
+      "reason": "pass",
+      "snapshot": "result_kaeso_2026-12-28T03-18-04Z.json",
+      "launch_rounds": 12
+    }
+  ]
+}

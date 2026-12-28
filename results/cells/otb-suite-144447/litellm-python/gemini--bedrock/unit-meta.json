@@ -1,0 +1,16 @@
+{
+  "unit_id": "litellm-python-gemini--bedrock",
+  "gateway": "litellm-python",
+  "cells": "gemini>bedrock",
+  "snapshot": "result_litellm-python_2026-12-28T02-52-27Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "af-south-1",
+      "reason": "pass",
+      "snapshot": "result_litellm-python_2026-12-28T02-52-27Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}

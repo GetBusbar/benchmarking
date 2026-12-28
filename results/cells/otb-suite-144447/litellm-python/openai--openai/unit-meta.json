@@ -1,0 +1,16 @@
+{
+  "unit_id": "litellm-python-openai--openai",
+  "gateway": "litellm-python",
+  "cells": "openai>openai,cohere>openai,bedrock>openai,ag-ui>openai,ui-message-stream>openai,cohere>openai-responses,bedrock>openai-responses,ag-ui>openai-responses,ui-message-stream>openai-responses,cohere>anthropic,bedrock>anthropic,ag-ui>anthropic,ui-message-stream>anthropic,cohere>gemini,bedrock>gemini,ag-ui>gemini,ui-message-stream>gemini,bedrock>cohere,ag-ui>cohere,ui-message-stream>cohere,cohere>bedrock,ag-ui>bedrock,ui-message-stream>bedrock",
+  "snapshot": "result_litellm-python_2026-12-28T02-52-12Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "ap-east-2",
+      "reason": "pass",
+      "snapshot": "result_litellm-python_2026-12-28T02-52-12Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}

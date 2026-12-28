@@ -1,0 +1,16 @@
+{
+  "unit_id": "kaeso-gemini--openai-responses",
+  "gateway": "kaeso",
+  "cells": "gemini>openai-responses",
+  "snapshot": "result_kaeso_2026-12-28T02-51-57Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "eu-north-1",
+      "reason": "pass",
+      "snapshot": "result_kaeso_2026-12-28T02-51-57Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}

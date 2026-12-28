@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-03d3891238ae4aa4d",
+  "run_id": "otb-suite-144447-kaeso-openai-responses--bedrock-q2c9",
+  "attempt": 1,
+  "cells": [
+    "openai-responses>bedrock"
+  ],
+  "region": "ap-southeast-5",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T03:00:26Z"
+}

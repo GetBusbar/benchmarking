@@ -1,0 +1,32 @@
+{
+  "unit_id": "litellm-python-gemini--anthropic",
+  "gateway": "litellm-python",
+  "cells": "gemini>anthropic",
+  "snapshot": "result_litellm-python_2026-12-28T02-58-49Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "qualify_retry",
+      "fast_fail": true,
+      "region": "il-central-1",
+      "az": "il-central-1c",
+      "reason": "fast-fail pre-benchmark box_qualify in il-central-1/il-central-1c (drift=-10.87%, windows=[431990.0, 430605.0, 429304.0])",
+      "observed_rps": 430605.0,
+      "windows_rps": [
+        431990.0,
+        430605.0,
+        429304.0
+      ],
+      "drift_pct": -10.869970193740686,
+      "launch_rounds": 1
+    },
+    {
+      "qualify_attempt": 2,
+      "status": "pass",
+      "region": "ap-south-2",
+      "reason": "pass",
+      "snapshot": "result_litellm-python_2026-12-28T02-58-49Z.json",
+      "launch_rounds": 2
+    }
+  ]
+}

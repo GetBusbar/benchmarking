@@ -1,0 +1,16 @@
+{
+  "unit_id": "portkey-gemini--gemini",
+  "gateway": "portkey",
+  "cells": "gemini>gemini",
+  "snapshot": "result_portkey_2026-12-28T02-52-03Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "eu-central-2",
+      "reason": "pass",
+      "snapshot": "result_portkey_2026-12-28T02-52-03Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}

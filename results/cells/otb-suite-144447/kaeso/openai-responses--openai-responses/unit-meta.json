@@ -1,0 +1,16 @@
+{
+  "unit_id": "kaeso-openai-responses--openai-responses",
+  "gateway": "kaeso",
+  "cells": "openai-responses>openai-responses",
+  "snapshot": "result_kaeso_2026-12-28T02-52-07Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "ap-southeast-4",
+      "reason": "pass",
+      "snapshot": "result_kaeso_2026-12-28T02-52-07Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}

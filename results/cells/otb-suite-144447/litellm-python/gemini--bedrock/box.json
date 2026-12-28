@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-01536f0c4d9b6572e",
+  "run_id": "otb-suite-144447-litellm-python-gemini--bedrock-q1c1",
+  "attempt": 1,
+  "cells": [
+    "gemini>bedrock"
+  ],
+  "region": "af-south-1",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T02:47:45Z"
+}

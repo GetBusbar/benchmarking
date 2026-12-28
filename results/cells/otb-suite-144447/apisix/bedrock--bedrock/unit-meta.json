@@ -1,0 +1,16 @@
+{
+  "unit_id": "apisix-bedrock--bedrock",
+  "gateway": "apisix",
+  "cells": "bedrock>bedrock",
+  "snapshot": "result_apisix_2026-12-28T02-51-50Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "eu-south-2",
+      "reason": "pass",
+      "snapshot": "result_apisix_2026-12-28T02-51-50Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}
