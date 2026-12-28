@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-061ac0fb4c02554d0",
+  "run_id": "otb-suite-144679-kaeso-gemini--bedrock-q3c2",
+  "attempt": 1,
+  "cells": [
+    "gemini>bedrock"
+  ],
+  "region": "ap-south-2",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T05:05:30Z"
+}

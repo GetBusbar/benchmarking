@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "definitions": {
+    "memory": "See each cell's `memory.protocol`, which states the durations, both plateau thresholds and how a process tree is summed, formatted from the constants that ran.",
+    "perf.added_latency": "WHAT THE GATEWAY ADDS, at concurrency 1. The gateway leg's percentile minus the same request taken straight to the mock, one at a time, in two windows of the same length run back to back: the gateway's, then the mock's. No search and no threshold: there is nothing to stop early and nothing to decide. A proxy cannot answer faster than what it proxies, so a gateway leg that reads below the mock's publishes `below_resolution` - the best result the comparison can express - and every surface renders that apart from a never-measured hole. An exact tie is a measured 0.",
+    "perf.cost": "WHAT A REQUEST COST, in microseconds of gateway CPU. User plus system time, summed across the gateway's whole PROCESS TREE (a gateway that forks workers keeps its CPU in the children, and a parent-only reading would report a busy gateway as idle), sampled as the DIFFERENCE across one load window and divided by every request answered for it: those completed inside it and those still running when it closed, whose CPU is in the same difference. That count is `cost_window_ok`, and `cost_window_rps` is the same count over the whole span between the two CPU readings, so `cost_window_rps` x `cpu_us_per_request` / 1e6 / `cost_core_utilisation` is the number of pinned cores. WHY IT EXISTS BESIDE THROUGHPUT. Peak rps is a SATURATION number: once a gateway fills the cores it is pinned to, the ladder stops describing the gateway and starts describing the box, and two gateways at that wall read the same however different they are. Cost per request has no such ceiling - at saturation both serve the same rate by definition, and the one doing less work per request still reads lower. It is also the figure that maps to money, since half the CPU serves the same traffic on half the instance. MEASURED AT ONE CONCURRENCY, c=8, HELD IDENTICAL FOR EVERY GATEWAY and published as `cost_window_conc`. No single concurrency is below saturation for a field spanning double-digit to five-figure rps, so matched LOAD is impossible and matched CONCURRENCY is the honest substitute - and it is stated rather than assumed. REFUSED, NOT ESTIMATED, IN THREE CASES. A window with ANY failure publishes no cost at all: CPU spent refusing requests is real, but dividing it by only the successes would describe the failures rather than the work. A window that completed no request, or that this host could not drive as asked (no readable load generator result, or connections it refused itself), has no work of the gateway's to charge the CPU to. And a window with major page faults means the box was SWAPPING, so what was timed is the disk - those numbers publish with `cost_majflt` non-zero and the cost itself marked a harness fault, so a reader sees why the row looks wrong instead of finding a hole. `cost_core_utilisation` is the fraction of the PINNED cores busy across that same span. It is what makes a peak interpretable: near 1.0 the gateway had filled the cores it was given and its throughput number is a real ceiling; well below it, the limit is somewhere else and the peak means something else. `cost_nonvol_ctxt_per_request` is how often the kernel took a core away from the gateway: its per-thread counts, summed over every thread running at each end of the window. A thread's count goes when the thread exits, so a gateway that shed threads inside the window reads LOWER than it was, and when the sum fell outright the figure is absent.",
+    "perf.frontier": "THROUGHPUT AT A TAIL LATENCY YOU ACCEPT. For each declared bound, the highest requests/sec this cell carried at a concurrency whose 99th-percentile latency stayed under that bound and whose failure count is zero. Bounds: 1ms, 5ms, 10ms, 50ms, 100ms plus one reading with no latency bound at all (failures only). HOW A CONCURRENCY IS READ. It is driven for 3 windows, and each concurrency is read as the median of its windows: rps, `p99_us`, completed requests and failed requests are each their own median over all of them, the windows with failures included. So the `p99_us` and the `samples` of a reading need not come from one window, and a minority of the windows behind it may have failed requests. A rig stop can leave two windows: rps and completed requests are then the lower of the two and `p99_us` and failed requests the higher, so both must hold. A window left alone stands for itself. ONE MEASUREMENT, READ SIX WAYS: a single concurrency sweep, published as `sweep_max_proxy`, so every reading is re-derivable from the rungs rather than taken on trust. Monotone non-decreasing across the bounds BY CONSTRUCTION - relaxing a bound only adds concurrencies to the set a maximum is taken over - so a reading cannot exceed a looser one. A WINDOW WITH ONE FAILURE IS A FAILED WINDOW, with no tolerated ratio: the load generator counts connections the RIG could not open separately (`rig_refused`, and those windows are discarded), so a failure counted here is the gateway losing a request it had accepted. TERMINATION: the sweep climbs a doubling ladder from the floor and stops at the first concurrency where no window served cleanly, because more concurrency cannot un-fail those requests. Each reading names `first_disqualified_conc`, the lowest concurrency above it whose median does not qualify - that pair is the proof it is a boundary. A reading taken at the highest concurrency the sweep probed sets `lower_bound: true`: nothing above it was tested, so the rate is real but is a floor rather than a ceiling. When higher concurrencies were tested, still met the bound and only carried less, the rate peaked inside the range: `first_disqualified_conc` is absent and `lower_bound` stays false. A window in which the gateway completed no request at all is a failed rung like any other. Only a RIG stop (a load this host could not run or connections it could not make, or a load generator with no readable result) interrupts the sweep; its frontier is then read from the windows taken before the stop. Each reading without a boundary below the stop names the concurrency it stopped at and the cause in its absences, and when any reading does, every published rate sets `lower_bound: true`. When every reading has its boundary below the stop, the boundaries stand and the stop marks nothing. A bound no concurrency met publishes `bound_not_met`. The `p99_us` on a reading is the tail that concurrency ACTUALLY produced, never the bound - 4ms under a 100ms bound is not the same finding as 99ms. It covers every request answered, the ones still running when a window closed included, while rps and `samples` count only the requests completed inside the windows.",
+    "stream.added_ttft_and_gap": "WHAT THE GATEWAY ADDS TO A STREAM, at concurrency 1: time to the first event, and the gaps between frames inside one stream, each as the gateway leg minus the same stream taken straight to the mock. Time-to-first-EVENT rather than first token, deliberately and by the same definition on both legs: a frame budget of one is satisfied by a dialect's opening scaffolding (openai sends a role delta, anthropic a `message_start`), so the quantity is the same on both sides and the difference still isolates what the gateway added. No provider speaks the `ag-ui` and `ui-message-stream` client protocols, so on those rows the leg taken straight to the mock is its openai stream, and the figures include producing the client protocol.",
+    "stream.streams_sustained": "THE MOST CONCURRENT SSE STREAMS THIS CELL CARRIES CLEANLY, and the frames/sec at that point. A concurrency holds the gate when every expected content frame arrives (ratio 1.0, i.e. no tolerance - a proxy that drops a frame has dropped a user's token), no inter-frame gap exceeds 10x the mock's own pacing interval, and under 0.1% of streams error. A window opens all its connections in one burst, and frames/sec divides by the whole window, connection set-up included. A connection the gateway's listen queue drops is retried by the kernel after a second or more, so at high counts the streams need not all be open at the same instant. TERMINATION: a bisection looks for the boundary, taking the gate to be monotone in concurrency, and the concurrency it settles on is then measured again. The published figure is the highest concurrency CONFIRMED, by a majority of its 3 windows. One that fails its confirmation is stepped down from, so concurrencies between the published figure and the lowest one that failed may not have been tested. `sweep_streams` carries every rung probed. A range whose top still passed publishes an absence rather than a ceiling, because the top of the range is our choice and not the gateway's answer."
+  },
+  "gateway": "higress",
+  "build": "higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/all-in-one:2.2.8@sha256:50713e6b4f0e048c8eaeae6e08f13d7bcc586f5306c05c6abc6ea91993e813a8",
+  "measured_at": "2026-12-28T04:47:17Z",
+  "started_at": null,
+  "finished_at": null,
+  "duration_s": null,
+  "phase_s": null,
+  "arch": "arm64",
+  "hardware": "AWS m7g.4xlarge (Graviton3, 16 cores / 64 GB). Gateway-under-test pinned to 4 cores (the comparable basis); mock and load generator on 6 cores each so the mock never bottlenecks the streaming sweep. Ubuntu 24.04. One dedicated box per gateway.",
+  "rig": {
+    "arch": "arm64",
+    "release_url": "file:///home/ubuntu/benchmarking/rig",
+    "engine": {
+      "commit": "b4ae8e7dd7d5ce00a5e877269ca4a548fc1f460c",
+      "dirty": false
+    },
+    "mock": {
+      "origin": "release",
+      "sha256": "fcb4d3800b1a0f5de56c63c059da2b3ad7f91112988778f55771d202e9be1a94",
+      "asset_updated_at": null
+    },
+    "ugen": null,
+    "box_qualify": {
+      "outcome": "pass",
+      "band_pct": 8.0,
+      "band_mode": "one_sided_floor",
+      "upper_sanity_pct": 30.0,
+      "max_spread_pct": 15.0,
+      "method": "median_of_3",
+      "concurrency": 32,
+      "duration_seconds": 8,
+      "window_count": 3,
+      "windows_rps": [
+        458669.0,
+        460853.0,
+        457953.0
+      ],
+      "window_spread_pct": 0.6323,
+      "observed_rps": 458669.0,
+      "observed_absent_reason": null,
+      "observed_absent_detail": null,
+      "baseline_rps": 492425.0,
+      "baseline_samples": 1,
+      "drift_pct": -6.855054069147585,
+      "engine_single_window": {
+        "outcome": "pass",
+        "band_pct": 20.0,
+        "observed_rps": 451136.0,
+        "drift_pct": -8.384830177184343
+      }
+    },
+    "somaxconn": 65535,
+    "tcp_max_syn_backlog": 65535
+  },
+  "config": {
+    "files": {
+      "data/mcpbridges/default.gen.yaml": "# The upstream registry this run drives: the harness's mock, on the host loopback. This file\n# replaces the image's own default McpBridge (whose only registry is the console at 8001); the\n# all-in-one bootstrap copies its defaults into /data with cp -n, so a file that already exists at\n# this path is left alone and this one wins. 127.0.0.1 reaches the mock because the harness\n# launches every container with host networking - the same fact apisix's override.endpoint and\n# kong's upstream_url rely on. Shape mirrors the image's own all-in-one/config/mcpbridges/default.yaml.\napiVersion: networking.higress.io/v1\nkind: McpBridge\nmetadata:\n  name: default\n  namespace: higress-system\n  creationTimestamp: \"2000-01-01T00:00:00Z\"\n  resourceVersion: \"1\"\nspec:\n  registries:\n  - domain: \"127.0.0.1:8000\"\n    name: mock\n    port: 8000\n    type: static\n",
+      "data/ingresses/cohere.gen.yaml": "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: cohere\n  namespace: higress-system\n  annotations:\n    higress.io/destination: mock.static\nspec:\n  rules:\n  - host: cohere.bench\n    http:\n      paths:\n      - path: /\n        pathType: Prefix\n        backend:\n          resource:\n            apiGroup: networking.higress.io\n            kind: McpBridge\n            name: default\n",
+      "data/ingresses/gemini.gen.yaml": "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: gemini\n  namespace: higress-system\n  annotations:\n    higress.io/destination: mock.static\nspec:\n  rules:\n  - host: gemini.bench\n    http:\n      paths:\n      - path: /\n        pathType: Prefix\n        backend:\n          resource:\n            apiGroup: networking.higress.io\n            kind: McpBridge\n            name: default\n",
+      "data/ingresses/anthropic.gen.yaml": "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: anthropic\n  namespace: higress-system\n  annotations:\n    higress.io/destination: mock.static\nspec:\n  rules:\n  - host: anthropic.bench\n    http:\n      paths:\n      - path: /\n        pathType: Prefix\n        backend:\n          resource:\n            apiGroup: networking.higress.io\n            kind: McpBridge\n            name: default\n",
+      "data/wasmplugins/bench.gen.yaml": "apiVersion: extensions.higress.io/v1alpha1\nkind: WasmPlugin\nmetadata:\n  name: bench\n  namespace: higress-system\nspec:\n  defaultConfigDisable: true\n  matchRules:\n  - ingress: [openai]\n    config:\n      provider:\n        type: openai\n        apiTokens: [dummy]\n        modelMapping:\n          \"*\": gpt-4o-mini\n  - ingress: [openai-responses]\n    config:\n      provider:\n        type: openai\n        apiTokens: [dummy]\n        modelMapping:\n          \"*\": gpt-4o-mini\n  - ingress: [anthropic]\n    config:\n      provider:\n        type: claude\n        apiTokens: [dummy]\n        modelMapping:\n          \"*\": claude-3-5-sonnet-20241022\n  - ingress: [gemini]\n    config:\n      provider:\n        type: gemini\n        apiTokens: [dummy]\n        modelMapping:\n          \"*\": gemini-1.5-pro\n  - ingress: [cohere]\n    config:\n      provider:\n        type: cohere\n        apiTokens: [dummy]\n        modelMapping:\n          \"*\": command-r-plus\n  - ingress: [bedrock]\n    config:\n      provider:\n        type: bedrock\n        apiTokens: [dummy]\n        modelMapping:\n          \"*\": anthropic.claude-3-sonnet-20240229-v1:0\n        awsRegion: us-east-1\n  url: file:///usr/share/nginx/html/plugins/ai-proxy/2.0.5/plugin.wasm\n",
+      "data/ingresses/bedrock.gen.yaml": "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: bedrock\n  namespace: higress-system\n  annotations:\n    higress.io/destination: mock.static\nspec:\n  rules:\n  - host: bedrock.bench\n    http:\n      paths:\n      - path: /\n        pathType: Prefix\n        backend:\n          resource:\n            apiGroup: networking.higress.io\n            kind: McpBridge\n            name: default\n",
+      "data/ingresses/openai-responses.gen.yaml": "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: openai-responses\n  namespace: higress-system\n  annotations:\n    higress.io/destination: mock.static\nspec:\n  rules:\n  - host: openai-responses.bench\n    http:\n      paths:\n      - path: /\n        pathType: Prefix\n        backend:\n          resource:\n            apiGroup: networking.higress.io\n            kind: McpBridge\n            name: default\n",
+      "data/ingresses/openai.gen.yaml": "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: openai\n  namespace: higress-system\n  annotations:\n    higress.io/destination: mock.static\nspec:\n  rules:\n  - http:\n      paths:\n      - path: /\n        pathType: Prefix\n        backend:\n          resource:\n            apiGroup: networking.higress.io\n            kind: McpBridge\n            name: default\n"
+    }
+  },
+  "matrix": {
+    "gateway": "higress",
+    "build": "higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/all-in-one:2.2.8@sha256:50713e6b4f0e048c8eaeae6e08f13d7bcc586f5306c05c6abc6ea91993e813a8",
+    "matrix_version": 2,
+    "served": false,
+    "serve_error": "",
+    "upstream_shape": "",
+    "upstream_note": "",
+    "egress_configured": "",
+    "probe_first": false,
+    "capability_note": "",
+    "cell_perf_sweep": true,
+    "sweep_rung_selection": null,
+    "sweep_ttft_ms": null,
+    "p99_ceiling_ms": null,
+    "sweep_dur": null,
+    "cell_stream": true,
+    "cell_memory": true,
+    "memory": null,
+    "cells": {},
+    "upstreams": {
+      "cohere": {
+        "configurable": true,
+        "served": false,
+        "egress_config": null,
+        "serve_error": "",
+        "cells": {
+          "openai": {
+            "served": "failed",
+            "reason": "failed",
+            "status": "200",
+            "path": "/v1/chat/completions",
+            "verdict_note": "probed and answered HTTP 200, but the body is not a usable openai response (see body_snippet)",
+            "body_snippet": "the 2xx body is not a response of the openai dialect with assistant text at choices[].message.content: {\"response_id\":\"x\",\"generation_id\":\"x\",\"text\":\"ok\",\"finish_reason\":\"COMPLETE\",\"meta\":{\"api_version\":{\"version\":\"1\"},\"tokens\":{\"input_tokens\":10,\"output_tokens\":2},\"billed_units\":{\"input_tokens\":10,\"output_tokens\":2}}}",
+            "probe_note": null,
+            "perf_dropped": null,
+            "perf": null,
+            "stream": null,
+            "memory": null,
+            "timings_s": null,
+            "upstream_transport": null,
+            "absences": {}
+          }
+        }
+      }
+    },
+    "model": null,
+    "upstream_endpoint": null,
+    "ootb_config": null,
+    "arch": "arm64",
+    "hardware": "AWS m7g.4xlarge (Graviton3, 16 cores / 64 GB). Gateway-under-test pinned to 4 cores (the comparable basis); mock and load generator on 6 cores each so the mock never bottlenecks the streaming sweep. Ubuntu 24.04. One dedicated box per gateway.",
+    "rig": {
+      "arch": "arm64",
+      "release_url": "file:///home/ubuntu/benchmarking/rig",
+      "engine": {
+        "commit": "b4ae8e7dd7d5ce00a5e877269ca4a548fc1f460c",
+        "dirty": false
+      },
+      "mock": {
+        "origin": "release",
+        "sha256": "fcb4d3800b1a0f5de56c63c059da2b3ad7f91112988778f55771d202e9be1a94",
+        "asset_updated_at": null
+      },
+      "ugen": null,
+      "box_qualify": {
+        "outcome": "pass",
+        "band_pct": 8.0,
+        "band_mode": "one_sided_floor",
+        "upper_sanity_pct": 30.0,
+        "max_spread_pct": 15.0,
+        "method": "median_of_3",
+        "concurrency": 32,
+        "duration_seconds": 8,
+        "window_count": 3,
+        "windows_rps": [
+          458669.0,
+          460853.0,
+          457953.0
+        ],
+        "window_spread_pct": 0.6323,
+        "observed_rps": 458669.0,
+        "observed_absent_reason": null,
+        "observed_absent_detail": null,
+        "baseline_rps": 492425.0,
+        "baseline_samples": 1,
+        "drift_pct": -6.855054069147585,
+        "engine_single_window": {
+          "outcome": "pass",
+          "band_pct": 20.0,
+          "observed_rps": 451136.0,
+          "drift_pct": -8.384830177184343
+        }
+      },
+      "somaxconn": 65535,
+      "tcp_max_syn_backlog": 65535
+    },
+    "measured_at": "2026-12-28T04:47:17Z",
+    "started_at": null,
+    "finished_at": null,
+    "duration_s": null,
+    "phase_s": null,
+    "build_env": null
+  },
+  "memory": null,
+  "streaming": null
+}

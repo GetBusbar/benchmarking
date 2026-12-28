@@ -23,6 +23,7 @@ import argparse
 import copy
 import hashlib
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -45,6 +46,7 @@ QUALIFY_PER_BOX = {
     'observed_rps', 'drift_pct', 'observed_absent_reason', 'observed_absent_detail',
     'attempts', 'windows_rps', 'window_spread_pct', 'observations', 'engine_single_window',
 }
+MAX_RECALIBRATED_BASELINE_SPREAD_PCT = 5.0
 
 METHOD_NOTE = ('Per-cell placement: every measured cell ran on its own fresh box, each qualified against '
                'the same control calibration. Box-to-box variance enters comparisons between cells of '
@@ -83,7 +85,7 @@ def coords(snap):
     return out
 
 
-def merge(pieces, expect_cells=None):
+def merge(pieces, expect_cells=None, *, allow_recalibrated_baseline=False):
     """pieces: [(label, snapshot dict, box dict or None, sha256 or None)]. Returns the merged snapshot."""
     if not pieces:
         raise MergeError('No per-cell snapshots to merge')
@@ -148,9 +150,27 @@ def merge(pieces, expect_cells=None):
     qual_keys = []
     for _, q in quals:
         qual_keys += [k for k in q if k not in qual_keys and k not in QUALIFY_PER_BOX]
-    rig['box_qualify'] = {k: _agree(f'rig.box_qualify.{k}', [(l, q.get(k)) for l, q in quals]) for k in qual_keys}
-    rig['box_qualify']['boxes'] = len(pieces)
-    rig['box_qualify']['per_box'] = 'cell_runs[].rig.box_qualify'
+    bq = {}
+    for k in qual_keys:
+        vals = [(l, q.get(k)) for l, q in quals]
+        if allow_recalibrated_baseline and k in ('baseline_rps', 'baseline_samples') and len({_canon(v) for _, v in vals}) > 1:
+            if k == 'baseline_rps':
+                nums = [v for _, v in vals]
+                if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0 for v in nums):
+                    raise MergeError('rig.box_qualify.baseline_rps has non-positive or non-numeric value across boxes')
+                lo, hi = min(nums), max(nums)
+                spread_pct = (hi - lo) / lo * 100.0
+                if spread_pct > MAX_RECALIBRATED_BASELINE_SPREAD_PCT:
+                    raise MergeError(
+                        f'rig.box_qualify.baseline_rps spread {spread_pct:.2f}% exceeds '
+                        f'{MAX_RECALIBRATED_BASELINE_SPREAD_PCT:g}% ({lo} vs {hi})'
+                    )
+            per_cell_fields.append(f'rig.box_qualify.{k}')
+            continue
+        bq[k] = _agree(f'rig.box_qualify.{k}', vals)
+    bq['boxes'] = len(pieces)
+    bq['per_box'] = 'cell_runs[].rig.box_qualify'
+    rig['box_qualify'] = bq
     out['rig'] = rig
 
     # matrix
@@ -247,10 +267,16 @@ def main(argv=None):
     p.add_argument('pieces', nargs='+', type=Path, help='per-cell result_<gw>_*.json files (box.json beside each is read if present)')
     p.add_argument('--out-dir', type=Path, required=True)
     p.add_argument('--partial', action='store_true', help='allow a merged grid that is not the full 8x6')
+    p.add_argument('--allow-recalibrated-baseline', action='store_true',
+                   help='allow <=5%% baseline_rps calibration refinement across pieces of the same engine')
     args = p.parse_args(argv)
     pieces = [load_piece(x) for x in args.pieces]
     try:
-        merged = merge(pieces, None if args.partial else full_grid())
+        merged = merge(
+            pieces,
+            None if args.partial else full_grid(),
+            allow_recalibrated_baseline=args.allow_recalibrated_baseline,
+        )
     except MergeError as exc:
         print(f'merge_cells: REFUSING: {exc}', file=sys.stderr)
         return 2
