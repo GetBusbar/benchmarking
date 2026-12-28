@@ -1,0 +1,16 @@
+{
+  "unit_id": "kaeso-openai--bedrock",
+  "gateway": "kaeso",
+  "cells": "openai>bedrock",
+  "snapshot": "result_kaeso_2026-12-28T02-52-05Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "eu-south-2",
+      "reason": "pass",
+      "snapshot": "result_kaeso_2026-12-28T02-52-05Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}

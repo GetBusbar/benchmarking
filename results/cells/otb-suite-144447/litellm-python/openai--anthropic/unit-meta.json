@@ -1,0 +1,32 @@
+{
+  "unit_id": "litellm-python-openai--anthropic",
+  "gateway": "litellm-python",
+  "cells": "openai>anthropic",
+  "snapshot": "result_litellm-python_2026-12-28T02-58-31Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "qualify_retry",
+      "fast_fail": true,
+      "region": "ap-south-1",
+      "az": "ap-south-1a",
+      "reason": "fast-fail pre-benchmark box_qualify in ap-south-1/ap-south-1a (drift=-8.28%, windows=[442513.0, 443099.0, 443307.0])",
+      "observed_rps": 443099.0,
+      "windows_rps": [
+        442513.0,
+        443099.0,
+        443307.0
+      ],
+      "drift_pct": -8.283863222387811,
+      "launch_rounds": 1
+    },
+    {
+      "qualify_attempt": 2,
+      "status": "pass",
+      "region": "ap-south-2",
+      "reason": "pass",
+      "snapshot": "result_litellm-python_2026-12-28T02-58-31Z.json",
+      "launch_rounds": 1
+    }
+  ]
+}

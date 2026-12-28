@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-0ef5c1eba5439fad3",
+  "run_id": "otb-suite-144447-portkey-anthropic--anthropic-q2c6",
+  "attempt": 1,
+  "cells": [
+    "anthropic>anthropic"
+  ],
+  "region": "ap-east-1",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T02:58:29Z"
+}

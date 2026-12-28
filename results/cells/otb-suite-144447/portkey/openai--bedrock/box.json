@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-01357ece76f174e7b",
+  "run_id": "otb-suite-144447-portkey-openai--bedrock-q1c1",
+  "attempt": 1,
+  "cells": [
+    "openai>bedrock"
+  ],
+  "region": "eu-central-2",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T02:47:48Z"
+}

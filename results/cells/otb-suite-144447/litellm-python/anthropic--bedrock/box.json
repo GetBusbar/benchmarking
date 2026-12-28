@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-0ba2d61d7271c9e2e",
+  "run_id": "otb-suite-144447-litellm-python-anthropic--bedrock-q1c1",
+  "attempt": 1,
+  "cells": [
+    "anthropic>bedrock"
+  ],
+  "region": "il-central-1",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T02:47:44Z"
+}

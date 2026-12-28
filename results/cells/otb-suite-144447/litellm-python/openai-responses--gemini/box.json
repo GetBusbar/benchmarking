@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-05df5afeab42fc10f",
+  "run_id": "otb-suite-144447-litellm-python-openai-responses--gemini-q1c1",
+  "attempt": 1,
+  "cells": [
+    "openai-responses>gemini"
+  ],
+  "region": "af-south-1",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T02:47:47Z"
+}

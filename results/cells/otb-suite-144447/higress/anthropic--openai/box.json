@@ -1,0 +1,11 @@
+{
+  "instance_id": "i-0a3eab92d9e5ebf76",
+  "run_id": "otb-suite-144447-higress-anthropic--openai-q1c1",
+  "attempt": 1,
+  "cells": [
+    "anthropic>openai"
+  ],
+  "region": "ap-south-2",
+  "instance_type": "m7g.4xlarge",
+  "launched_at": "2026-12-28T02:47:45Z"
+}

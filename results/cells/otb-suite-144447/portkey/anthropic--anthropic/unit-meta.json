@@ -1,0 +1,32 @@
+{
+  "unit_id": "portkey-anthropic--anthropic",
+  "gateway": "portkey",
+  "cells": "anthropic>anthropic",
+  "snapshot": "result_portkey_2026-12-28T03-03-06Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "qualify_retry",
+      "fast_fail": true,
+      "region": "ap-southeast-6",
+      "az": "ap-southeast-6a",
+      "reason": "fast-fail pre-benchmark box_qualify in ap-southeast-6/ap-southeast-6a (drift=-12.99%, windows=[419062.0, 420797.0, 420384.0])",
+      "observed_rps": 420384.0,
+      "windows_rps": [
+        419062.0,
+        420797.0,
+        420384.0
+      ],
+      "drift_pct": -12.985593641331347,
+      "launch_rounds": 1
+    },
+    {
+      "qualify_attempt": 2,
+      "status": "pass",
+      "region": "ap-east-1",
+      "reason": "pass",
+      "snapshot": "result_portkey_2026-12-28T03-03-06Z.json",
+      "launch_rounds": 6
+    }
+  ]
+}
