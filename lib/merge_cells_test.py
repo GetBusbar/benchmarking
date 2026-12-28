@@ -157,6 +157,25 @@ class Refusals(unittest.TestCase):
         self.assertIn('matrix.memory', merged['placement']['per_cell_fields'])
         self.assertEqual(merged['cell_runs'][[r['file'] for r in merged['cell_runs']].index(Path(pieces[0][0]).name)]['matrix_memory'], {'idle_rss_mib': 10})
 
+    def test_recalibrated_baseline_opt_in_keeps_per_box_baselines_and_rejects_large_spread(self):
+        pieces = split(self.snap, self.units)
+        base0 = pieces[0][1]['rig']['box_qualify']['baseline_rps']
+        base1 = round(base0 * 1.019, 1)
+        pieces[0][1]['rig']['box_qualify']['baseline_rps'] = base1
+        pieces[0][1]['matrix']['rig']['box_qualify']['baseline_rps'] = base1
+        with self.assertRaisesRegex(MergeError, 'differs between boxes'):
+            merge(pieces, merge_cells.coords(self.snap))
+        merged = merge(pieces, merge_cells.coords(self.snap), allow_recalibrated_baseline=True)
+        self.assertNotIn('baseline_rps', merged['rig']['box_qualify'])
+        self.assertIn('rig.box_qualify.baseline_rps', merged['placement']['per_cell_fields'])
+        baselines = {r['rig']['box_qualify']['baseline_rps'] for r in merged['cell_runs']}
+        self.assertEqual(baselines, {base0, base1})
+
+        pieces_wild = split(self.snap, self.units)
+        pieces_wild[0][1]['rig']['box_qualify']['baseline_rps'] = base0 * 1.25
+        with self.assertRaisesRegex(MergeError, 'spread'):
+            merge(pieces_wild, merge_cells.coords(self.snap), allow_recalibrated_baseline=True)
+
 
 if __name__ == '__main__':
     unittest.main()

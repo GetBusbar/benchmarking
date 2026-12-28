@@ -1,0 +1,17 @@
+{
+  "unit_id": "higress-gemini--gemini",
+  "gateway": "higress",
+  "cells": "gemini>gemini",
+  "snapshot": "result_higress_2026-12-28T04-49-00Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "pass",
+      "region": "ap-south-2",
+      "az": "ap-south-2c",
+      "reason": "pass",
+      "snapshot": "result_higress_2026-12-28T04-49-00Z.json",
+      "launch_rounds": 2
+    }
+  ]
+}

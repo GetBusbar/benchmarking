@@ -1,0 +1,49 @@
+{
+  "unit_id": "kaeso-gemini--bedrock",
+  "gateway": "kaeso",
+  "cells": "gemini>bedrock",
+  "snapshot": "result_kaeso_2026-12-28T05-07-24Z.json",
+  "attempts": [
+    {
+      "qualify_attempt": 1,
+      "status": "qualify_retry",
+      "fast_fail": true,
+      "region": "ap-south-2",
+      "az": "ap-south-2c",
+      "reason": "fast-fail pre-benchmark box_qualify in ap-south-2/ap-south-2c (drift=-10.80%, windows=[440164.0, 434812.0, 439237.0])",
+      "observed_rps": 439237.0,
+      "windows_rps": [
+        440164.0,
+        434812.0,
+        439237.0
+      ],
+      "drift_pct": -10.801238767324973,
+      "launch_rounds": 2
+    },
+    {
+      "qualify_attempt": 2,
+      "status": "qualify_retry",
+      "fast_fail": true,
+      "region": "eu-west-3",
+      "az": "eu-west-3b",
+      "reason": "fast-fail pre-benchmark box_qualify in eu-west-3/eu-west-3b (drift=-9.19%, windows=[448432.0, 447184.0, 445298.0])",
+      "observed_rps": 447184.0,
+      "windows_rps": [
+        448432.0,
+        447184.0,
+        445298.0
+      ],
+      "drift_pct": -9.18738894247855,
+      "launch_rounds": 2
+    },
+    {
+      "qualify_attempt": 3,
+      "status": "pass",
+      "region": "ap-south-2",
+      "az": "ap-south-2b",
+      "reason": "pass",
+      "snapshot": "result_kaeso_2026-12-28T05-07-24Z.json",
+      "launch_rounds": 2
+    }
+  ]
+}
