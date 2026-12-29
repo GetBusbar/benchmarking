@@ -59,28 +59,28 @@
         },
         {
           "id": "acp_commerce",
-          "label": "ACP (Agentic Commerce Protocol)",
+          "label": "ACP Commerce",
           "short": "ACP Commerce",
           "tier": "2",
           "description": "OpenAI / Stripe Agentic Commerce Protocol (ACP) checkout sessions and delegated payment mediation in the tested build."
         },
         {
           "id": "acp_client",
-          "label": "ACP (Agent Client Protocol)",
+          "label": "ACP Client",
           "short": "ACP Client",
           "tier": "2",
           "description": "Zed / IBM Agent Client Protocol (ACP) IDE-to-agent JSON-RPC session mediation in the tested build."
         },
         {
           "id": "ap2",
-          "label": "AP2 (Agent Payments Protocol)",
+          "label": "AP2 Payments",
           "short": "AP2",
           "tier": "2",
           "description": "Google Agent Payments Protocol (AP2) SD-JWT / mandate-based agent payment mediation over A2A in the tested build."
         },
         {
           "id": "x402",
-          "label": "x402 (HTTP 402 Payments)",
+          "label": "x402 Payments",
           "short": "x402",
           "tier": "2",
           "description": "HTTP 402 (x402) pay-per-request payment challenge and facilitator verification protocol in the tested build."
@@ -122,7 +122,7 @@
         },
         {
           "id": "batch_api",
-          "label": "Batch API (/v1/batches & /v1/files)",
+          "label": "Batch API",
           "short": "Batch API",
           "tier": "2",
           "description": "Asynchronous bulk inference batching and file staging endpoints (/v1/batches and /v1/files) in the tested build."
@@ -136,7 +136,7 @@
         },
         {
           "id": "decisions_api",
-          "label": "Decisions API (/v1/decisions)",
+          "label": "Decisions API",
           "short": "Decisions API",
           "tier": "2",
           "description": "Structured decision or classification inference endpoints (/v1/decisions, /v1/systemone, or /v1beta/decisions) in the tested build."
@@ -274,14 +274,14 @@
         },
         {
           "id": "mcp_tool_pinning",
-          "label": "MCP Tool Pinning / Rug-Pull Defense",
+          "label": "MCP Tool Pinning",
           "short": "MCP Pinning",
           "tier": "2",
           "description": "Cryptographic or catalog-snapshot pinning of MCP tool definitions with drift detection, freeze, or quarantine before dispatch to the LLM."
         },
         {
           "id": "agent_card_pinning",
-          "label": "A2A Agent Card Pinning / Verification",
+          "label": "A2A Agent Card Pinning",
           "short": "Card Pinning",
           "tier": "2",
           "description": "Cryptographic signature verification (A2A AgentCardSignature JWS / RFC 8785 JCS) or SPKI/digest pinning of remote A2A Agent Cards to prevent agent spoofing or rug-pulls."
@@ -323,7 +323,7 @@
         },
         {
           "id": "pqc_tls",
-          "label": "Hybrid Post-Quantum TLS (ML-KEM)",
+          "label": "Post-Quantum TLS",
           "short": "PQ TLS",
           "tier": "2",
           "description": "Hybrid post-quantum TLS key exchange (e.g. X25519MLKEM768 or SecP256r1MLKEM768) supported in TLS handshakes on the pinned release."
@@ -358,7 +358,7 @@
         },
         {
           "id": "signed_plugins",
-          "label": "Signed Plugins / Extensions",
+          "label": "Signed Plugins",
           "short": "Signed Plugins",
           "tier": "2",
           "description": "Cryptographic signature verification (Ed25519, Cosign/Sigstore, or pinned publisher keys) of dynamically loaded plugins, hooks, or Wasm extensions before execution."
@@ -434,7 +434,7 @@
         },
         {
           "id": "air_gapped",
-          "label": "Air-Gapped / Full Self-Hosted",
+          "label": "Air-Gapped / Self-Hosted",
           "short": "Air-Gapped",
           "tier": "2",
           "description": "Runs full documented feature set (proxy, config, and governance/admin where present) completely on-prem / air-gapped with zero required vendor cloud control plane or phone-home license server."
