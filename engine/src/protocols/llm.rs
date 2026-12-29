@@ -96,12 +96,9 @@ impl ProtocolDriver for LlmProtocolDriver {
                 },
                 format!("HTTP {}", resp.status),
             )),
-            Outcome::RigRefused(why) | Outcome::RigExhausted(why) => {
-                ProbeResult::plain(CellOutcome::untestable(
-                    cell.clone(),
-                    format!("rig refused request: {why}"),
-                ))
-            }
+            Outcome::RigRefused(why) | Outcome::RigExhausted(why) => ProbeResult::plain(
+                CellOutcome::untestable(cell.clone(), format!("rig refused request: {why}")),
+            ),
             Outcome::ConnectionFailed(why) => ProbeResult::plain(CellOutcome::not_served(
                 cell.clone(),
                 Verdict::Failed,
