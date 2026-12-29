@@ -2,14 +2,18 @@
 // Public records are a projection of the checked board, never a new measurement.
 import { canonicalCellState } from "./states.mjs";
 import { DEFAULT_BOUND_MS, sampleCounts, PERF_SAMPLE_FIELDS, STREAM_SAMPLE_FIELDS, DOLLAR_LANES } from "./seal.mjs";
+import { getSuite, suiteProtocolLists } from "./suite-registry.mjs";
 const resolveBoundMs = b => (b == null || b === "" ? DEFAULT_BOUND_MS : b === "none" ? null : Number(b));
 export const ORIGIN = "https://onthebench.ai";
 export const DISCLOSURE = { operator: "Busbar team", operator_is_entrant: true };
-// What an upstream can speak, and what a client can: the egress and ingress axes of the grid. The last two
-// client protocols (AG-UI and the Vercel AI SDK's UI Message Stream) are spoken by no model provider, so they
-// are never an upstream. Same order as engine/src/ingress.rs `Dialect::INGRESS`.
-export const PROTOCOLS = ["openai", "openai-responses", "anthropic", "gemini", "cohere", "bedrock"];
-export const INGRESS_PROTOCOLS = [...PROTOCOLS, "ag-ui", "ui-message-stream"];
+// What an upstream can speak, and what a client can: the egress and ingress axes of the LLM grid,
+// derived from the canonical llm suite descriptor (suites/llm/suite.json -> suite-registry.mjs).
+const LLM_AXES = suiteProtocolLists("llm");
+export const PROTOCOLS = LLM_AXES.egress;
+export const INGRESS_PROTOCOLS = LLM_AXES.ingress;
+export function protocolsForSuite(suiteId = "llm") {
+  return suiteProtocolLists(suiteId);
+}
 export const POLICY = {
   id: "matched-cell-v1",
   description: "Ratios require an identical protocol pair, hardware, architecture, metric definition, clean harness commit, recorded mock digest, and metric-specific workload. Missing evidence never matches missing evidence. These are observed gateway measurements against a local mock, not a claim about model latency or statistical significance.",
@@ -130,8 +134,9 @@ export function projectMeasurements(gateway, archivesByFile) {
 
 // No inference from headline cells, no cross-protocol division, no division by
 // a display zero standing for below-resolution. A ratio is descriptive only.
-export function compareMeasurements(measurements, query) {
-  const { a, b, ingress = "openai", egress = "openai", metric = "added_latency_p99_us" } = query;
+export function compareMeasurements(measurements, query, suiteId = "llm") {
+  const def = getSuite(suiteId).default_pair;
+  const { a, b, ingress = def.ingress, egress = def.egress, metric = "added_latency_p99_us" } = query;
   const pick = gateway => measurements.find(m => m.gateway_id === gateway && m.test.ingress_protocol === ingress && m.test.upstream_protocol === egress);
   const left = pick(a), right = pick(b);
   const result = {
@@ -207,8 +212,11 @@ export function freshness(measuredAt, generatedAt, publishedAt = null) {
     age: days == null ? "Measurement age unknown" : `${days} day${days === 1 ? "" : "s"} old at collection generation` };
 }
 
-export function compactSummary(publication, query = {}) {
-  const ingress = query.ingress || "openai", egress = query.egress || "openai";
+export function compactSummary(publication, query = {}, suiteId = "llm") {
+  const suite = getSuite(suiteId);
+  const def = suite.default_pair;
+  const apiPrefix = suite.api_prefix || "/api/v1";
+  const ingress = query.ingress || def.ingress, egress = query.egress || def.egress;
   const keys = ["added_latency_p50_us", "added_latency_p99_us", "added_ttft_p99_us"];
   const compact = compactRecords(publication.measurements.map(m => ({ ...m, test: { ...m.test, definitions: {} }, metrics: Object.fromEntries(Object.entries(m.metrics).filter(([key]) => keys.includes(key))) })));
   return {
@@ -222,7 +230,7 @@ export function compactSummary(publication, query = {}) {
         status: m?.status ?? { state: "not_measured", reason: "requested_cell_not_measured", detail: null },
         metrics: Object.fromEntries(keys.map(k => [k, m?.metrics[k] ?? { value: null, state: "not_measured", reason: "metric_not_recorded", definition_id: null }])),
         provenance: m?.provenance ?? { source_url: g.url, raw_result_url: null, run_url: null, methodology_url: `${ORIGIN}/gateways/method`, raw_sha256: null },
-        evidence_url: `${ORIGIN}/api/v1/measurements?gateway=${g.id}&ingress=${ingress}&egress=${egress}` };
+        evidence_url: `${ORIGIN}${apiPrefix}/measurements?gateway=${g.id}&ingress=${ingress}&egress=${egress}` };
     }),
     comparison_policy: POLICY, disclosure: DISCLOSURE,
     interpretation: "Selected protocol cells, not a ranking. Check /api/v1/compare before calculating ratios. Null and below-resolution values are not zero. Repository statistics are dated metadata, not measurements. published_at is the recorded release timestamp, not the first publication of historical runs; null means unrecorded. generated_at is collection build time. Resolve metric definition_id through definitions.",

@@ -1,0 +1,58 @@
+{
+  "id": "mcp",
+  "label": "MCP",
+  "title": "MCP Gateway Benchmark",
+  "route_prefix": "/mcp",
+  "snapshot_dir": "results/snapshots/mcp",
+  "data_bundle": "/data/mcp.json",
+  "api_prefix": "/api/v1/mcp",
+  "axes": {
+    "ingress_label": "Client protocol",
+    "egress_label": "Upstream server",
+    "ingress": [
+      { "id": "mcp-2025-11", "label": "Streamable HTTP (2025-11-25)", "short": "HTTP 2025-11", "stateful": true },
+      { "id": "mcp-2025-03", "label": "Streamable HTTP (2025-03-26)", "short": "HTTP 2025-03", "stateful": true },
+      { "id": "mcp-2026-07", "label": "Stateless HTTP (2026-07-28)", "short": "Stateless 2026-07", "stateful": false },
+      { "id": "mcp-2024-11", "label": "Legacy HTTP+SSE (2024-11-05)", "short": "SSE 2024-11", "stateful": true }
+    ],
+    "egress": [
+      { "id": "mcp-http-1up", "label": "1x Streamable HTTP (10 tools)", "short": "1x HTTP" },
+      { "id": "mcp-http-fanout", "label": "4x HTTP Fan-out (100 tools)", "short": "4x Fan-out" },
+      { "id": "mcp-sse-1up", "label": "1x Legacy SSE (2024-11-05)", "short": "1x Legacy SSE" },
+      { "id": "openapi-to-mcp", "label": "OpenAPI REST -> MCP", "short": "OpenAPI->MCP" }
+    ]
+  },
+  "frontier_bounds_ms": [1, 5, 10, 50, 100],
+  "default_bound_ms": null,
+  "default_pair": { "ingress": "mcp-2025-11", "egress": "mcp-http-1up" },
+  "representative_priority": [
+    "mcp-2025-11>mcp-http-1up",
+    "mcp-2025-03>mcp-http-1up",
+    "mcp-2026-07>mcp-http-1up",
+    "mcp-2024-11>mcp-sse-1up"
+  ],
+  "representative_fallback": "lowest_added_latency_p99_primary",
+  "lanes": ["throughput", "frontier", "streaming", "memory", "protocols", "charts"],
+  "workloads": {
+    "primary_rpc": "tools/call",
+    "streaming_method": "notifications/progress",
+    "memory_concurrency": 256,
+    "memory_session_lifecycle": "initialize -> notifications/initialized -> 20x tools/call + 1x tools/list -> DELETE /mcp",
+    "rugpull_probe": "POST /__mock/mcp/mutate-tool mid-session tool description/inputSchema drift check"
+  },
+  "sweep_tokens": {
+    "primary": "mcp-4x4-primary",
+    "bridge": "mcp-4x4-bridge",
+    "stream_primary": "mcp-4x4-stream-primary",
+    "stream_bridge": "mcp-4x4-stream-bridge",
+    "memory": "mcp-4x4-memory-window"
+  },
+  "tier1a_features": [
+    { "feature_id": "mcp", "rule": "any_served_cell" },
+    { "feature_id": "mcp_streamable_http", "rule": "any_served_ingress_in", "values": ["mcp-2025-11", "mcp-2025-03", "mcp-2026-07"] },
+    { "feature_id": "mcp_legacy_sse", "rule": "any_served_ingress_or_egress", "value": "mcp-2024-11" },
+    { "feature_id": "mcp_federation", "rule": "any_served_egress", "value": "mcp-http-fanout" },
+    { "feature_id": "mcp_openapi_bridge", "rule": "any_served_egress", "value": "openapi-to-mcp" },
+    { "feature_id": "mcp_tool_pinning", "label": "MCP Tool Pinning / Rug-Pull Defense", "rule": "any_cell_flag_true", "field": "mcp_rugpull_blocked" }
+  ]
+}

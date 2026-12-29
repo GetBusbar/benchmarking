@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { renderDashboard, renderArticle, htmlToMarkdown, ORIGIN } from "./render.mjs";
-import { compareMeasurements, measurementsCsv, compactSummary, INGRESS_PROTOCOLS, PROTOCOLS } from "./public-data.mjs";
+import { compareMeasurements, measurementsCsv, compactSummary, INGRESS_PROTOCOLS, PROTOCOLS, protocolsForSuite } from "./public-data.mjs";
+import { BUILTIN_SUITES } from "./suite-registry.mjs";
 import { historyPoints, historyArticle, historySummary, historicalComparison, fieldRankings, expandHistorical } from "./history.mjs";
 import { comparisonArticle } from "./evidence.mjs";
 
@@ -63,10 +64,11 @@ function dropUnknown(url, allowed) {
   for (const key of [...url.searchParams.keys()]) if (!allowed.includes(key)) url.searchParams.delete(key);
 }
 const oversized = () => error(413, "One measurement exceeds the response budget. Filter by gateway, ingress, egress and metric, or use /api/v1/summary and its raw evidence links.");
-function filterQuery(url, publication, allowed) {
+function filterQuery(url, publication, allowed, suiteId = "llm") {
   const q = parameters(url, allowed);
+  const { ingress, egress } = protocolsForSuite(suiteId);
   for (const key of ["gateway", "a", "b"]) if (q[key] && !publication.gateways.some(g => g.id === q[key])) throw new URIError(`Unknown gateway: ${q[key]}`);
-  for (const [key, known] of [["ingress", INGRESS_PROTOCOLS], ["egress", PROTOCOLS]]) if (q[key] && !known.includes(q[key])) throw new RangeError(`Unknown protocol: ${q[key]}`);
+  for (const [key, known] of [["ingress", ingress], ["egress", egress]]) if (q[key] && !known.includes(q[key])) throw new RangeError(`Unknown protocol: ${q[key]}`);
   if (q.metric && q.metric !== "throughput_rps" && !publication.metrics.includes(q.metric)) throw new RangeError(`Unknown metric: ${q.metric}`);
   if (q.bound && (q.metric !== "throughput_rps" || !["1", "5", "10", "50", "100", "none"].includes(q.bound))) throw new RangeError("bound requires throughput_rps and a published bound: 1, 5, 10, 50, 100, none");
   return q;
@@ -98,6 +100,19 @@ async function route(request, env) {
   if (path.length > 500 || url.search.length > 2000) return error(400, "Request URL too long");
   if (path.length > 1 && path.endsWith("/")) { url.pathname = path.slice(0, -1); return Response.redirect(url.href, 308); }
   if (path === "/gateways/methodology" || path === "/gateways/methodology.md") { url.pathname = path.replace("methodology", "method"); return Response.redirect(url.href, 308); }
+  // Multi-suite route canonicalization: /llm -> /gateways/performance; /<suite> -> /<suite>/throughput.
+  if (path === "/llm") { url.pathname = "/gateways/performance"; return Response.redirect(url.href, 308); }
+  const llmLane = path.match(/^\/llm\/(throughput|frontier|streaming|memory|protocols|charts)(\.md)?$/);
+  if (llmLane) {
+    const mapped = llmLane[1] === "throughput" ? "performance" : llmLane[1] === "protocols" ? "matrix" : llmLane[1];
+    url.pathname = `/gateways/${mapped}${llmLane[2] || ""}`;
+    return Response.redirect(url.href, 308);
+  }
+  const suiteRoot = path.match(/^\/([a-z0-9-]+)$/);
+  if (suiteRoot && suiteRoot[1] !== "llm" && Object.hasOwn(BUILTIN_SUITES, suiteRoot[1])) {
+    url.pathname = `/${suiteRoot[1]}/throughput`;
+    return Response.redirect(url.href, 308);
+  }
   // Tab names from older links, the same list as VIEW_ALIASES in app.js.
   if (/^\/gateways\/(results|peak|matched|passthrough|translation)$/.test(path)) { url.pathname = "/gateways/performance"; return Response.redirect(url.href, 308); }
   if (path === "/security.txt") { url.pathname = "/.well-known/security.txt"; return Response.redirect(url.href, 301); }
@@ -245,6 +260,43 @@ async function route(request, env) {
     const limit=integer(q.limit,20,1,100),offset=integer(q.offset,0,0,Number.MAX_SAFE_INTEGER);
     const next=new URL(url);next.searchParams.set('offset',String(offset+limit));
     return json({schema_version:'1.0',total:rows.length,limit,offset,next:offset+limit<rows.length?next.href:null,fields:rows.slice(offset,offset+limit)});
+  }
+
+  const suiteApi = path.match(/^\/api\/v1\/([a-z0-9-]+)(\/.*)?$/);
+  if (suiteApi && suiteApi[1] !== "llm" && Object.hasOwn(BUILTIN_SUITES, suiteApi[1])) {
+    const sid = suiteApi[1];
+    const sub = suiteApi[2] || "";
+    const getSuitePub = () => input(`/_publication/suites/${sid}/records.json`);
+    if (sub === "/summary" && url.search) {
+      const pub = await getSuitePub();
+      return json(compactSummary(pub, filterQuery(url, pub, ["gateway", "ingress", "egress"], sid), sid));
+    }
+    if (sub === "/measurements") {
+      const pub = await getSuitePub();
+      const q = filterQuery(url, pub, ["gateway", "ingress", "egress", "metric", "limit", "offset", "compact"], sid);
+      if (q.compact && !["0", "1"].includes(q.compact)) throw new RangeError("compact must be 0 or 1");
+      const rows = select(pub.measurements, q);
+      const limit = integer(q.limit, 50, 1, 100), offset = integer(q.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+      const page = measurementPage(rows, { datasetId: pub.dataset_id, generatedAt: pub.generated_at, publishedAt: pub.published_at, limit, offset, url, compact: q.compact !== "0" });
+      return page ? json(page) : oversized();
+    }
+    if (sub === "/compare") {
+      const pub = await getSuitePub();
+      const q = filterQuery(url, pub, ["a", "b", "ingress", "egress", "metric", "bound"], sid);
+      if (!q.a || !q.b || q.a === q.b) throw new RangeError("Provide two distinct gateway IDs as a and b");
+      return json(compareMeasurements(pub.measurements, q, sid));
+    }
+    const suiteRaw = sub.match(/^\/runs\/(run-[a-z0-9-]+-[a-f0-9]{64})\/raw\.json$/);
+    if (suiteRaw) {
+      const response = await env.ASSETS.fetch(new Request(ORIGIN + path + ".gz"));
+      if (!response.ok) return error(404, "Unknown run");
+      return new Response(response.body, { encodeBody: "manual", headers: { "Content-Type": "application/json; charset=utf-8", "Content-Encoding": "gzip", "Cache-Control": "public, max-age=31536000, immutable", ETag: `"${suiteRaw[1].slice(-64)}"` } });
+    }
+    let suiteAsset = path;
+    if (sub === "") suiteAsset = `/api/v1/${sid}/index.json`;
+    else if (/^\/(summary|definitions|benchmarks\/latest|benchmarks\/dataset-[a-f0-9]{64})$/.test(sub)) suiteAsset += ".json";
+    const resp = await env.ASSETS.fetch(new Request(ORIGIN + suiteAsset));
+    return resp.ok ? resp : error(404, "Not found");
   }
 
   if (path === "/api/v1/summary" && url.search) {

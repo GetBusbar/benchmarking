@@ -347,11 +347,53 @@ pub struct Manifest {
     /// share one core budget, and companions can never declare cores of their own.
     #[serde(default)]
     pub companions: Vec<CompanionDecl>,
+    /// Optional per-suite configuration overrides (`suites.mcp`, future `suites.a2a`, ...).
+    /// Top-level fields remain the implicit `llm` suite for zero breaking changes.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub suites: std::collections::BTreeMap<String, SuiteManifest>,
     /// The run every container this manifest starts belongs to. Set by `scope_to_run`, never declared.
     /// Kept here as well as on `runtime` because a native runtime carries no scope, while its
     /// companions are containers all the same.
     #[serde(default, skip)]
     pub run_scope: Option<String>,
+}
+
+/// Suite-scoped overrides for non-LLM benchmark suites (e.g. `mcp`, future `a2a`).
+/// Loaded either inline from `definition.json` (`suites.<id>`) or from a sidecar
+/// `gateways/<gw>/suites/<id>.json` so older frozen LLM binaries stay 100% unaffected.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SuiteManifest {
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub auth: Option<String>,
+    #[serde(default)]
+    pub headers: Vec<String>,
+    #[serde(default)]
+    pub config_files: Vec<ConfigFile>,
+    #[serde(default)]
+    pub mounts: Vec<MountDecl>,
+    #[serde(default)]
+    pub ingress: Vec<String>,
+    #[serde(default)]
+    pub egress: Vec<String>,
+    #[serde(default)]
+    pub matrix: Vec<String>,
+    #[serde(default)]
+    pub matrix_note: String,
+    #[serde(default)]
+    pub tls_mode: Option<String>,
+    #[serde(default)]
+    pub constants: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub config: Vec<ConfigSetting>,
+    #[serde(default)]
+    pub verify_ttl_ms: Option<u64>,
+    #[serde(default)]
+    pub note: String,
 }
 
 /// How the harness waits for a companion container to become healthy before starting the next
@@ -1765,6 +1807,156 @@ impl Manifest {
         out
     }
 
+    /// Whether `dir` declares a configuration for `suite_id` (always true for `"llm"`).
+    pub fn has_suite(dir: &std::path::Path, suite_id: &str) -> bool {
+        if suite_id.is_empty() || suite_id == "llm" {
+            return dir.join("definition.json").is_file();
+        }
+        if dir
+            .join("suites")
+            .join(format!("{suite_id}.json"))
+            .is_file()
+        {
+            return true;
+        }
+        Self::load(dir)
+            .map(|m| m.suites.contains_key(suite_id))
+            .unwrap_or(false)
+    }
+
+    /// Load a gateway manifest specialized for `suite_id`.
+    /// For `"llm"` this is identical to `Manifest::load(dir)`.
+    /// For other suites (e.g. `"mcp"`), reads either `suites.<id>` inside `definition.json` or the
+    /// sidecar `gateways/<gw>/suites/<id>.json` and overlays it onto the gateway's shared identity,
+    /// runtime, and pinned `launch` image/build so every suite benchmarks the exact same binary.
+    pub fn load_for_suite(
+        dir: &std::path::Path,
+        suite_id: &str,
+    ) -> Result<Manifest, ManifestLoadError> {
+        let mut base = Self::load(dir)?;
+        if suite_id.is_empty() || suite_id == "llm" {
+            return Ok(base);
+        }
+        let sidecar = dir.join("suites").join(format!("{suite_id}.json"));
+        let suite_cfg = if let Some(inline) = base.suites.get(suite_id).cloned() {
+            inline
+        } else if sidecar.is_file() {
+            let text =
+                std::fs::read_to_string(&sidecar).map_err(|e| ManifestLoadError::Unreadable {
+                    path: sidecar.clone(),
+                    why: e.to_string(),
+                })?;
+            serde_json::from_str::<SuiteManifest>(&text).map_err(|e| {
+                ManifestLoadError::Malformed {
+                    path: sidecar.clone(),
+                    why: e.to_string(),
+                }
+            })?
+        } else {
+            return Err(ManifestLoadError::Unreadable {
+                path: sidecar,
+                why: format!(
+                    "gateway {:?} has no suites.{suite_id} block in definition.json and no suites/{suite_id}.json sidecar",
+                    base.name
+                ),
+            });
+        };
+
+        if let Some(port) = suite_cfg.port {
+            base.port = port;
+        }
+        if let Some(path) = suite_cfg.path {
+            base.path = path;
+        }
+        if let Some(auth) = suite_cfg.auth {
+            base.auth = auth;
+        }
+        if !suite_cfg.headers.is_empty() {
+            base.headers = suite_cfg.headers;
+        }
+        if !suite_cfg.config_files.is_empty() {
+            base.config_files = suite_cfg.config_files;
+        }
+        if !suite_cfg.mounts.is_empty() {
+            if let Some(LaunchDecl::Docker { mounts, .. }) = &mut base.launch {
+                *mounts = suite_cfg.mounts;
+            }
+        }
+        if !suite_cfg.egress.is_empty() {
+            base.egress = suite_cfg.egress;
+        }
+        if !suite_cfg.matrix.is_empty() {
+            base.matrix = suite_cfg.matrix;
+        }
+        if !suite_cfg.matrix_note.is_empty() {
+            base.matrix_note = suite_cfg.matrix_note;
+        }
+        for (k, v) in suite_cfg.constants {
+            base.constants.insert(k, v);
+        }
+        if !suite_cfg.config.is_empty() {
+            base.config = suite_cfg.config;
+        }
+        Ok(base)
+    }
+
+    /// Validate a gateway manifest for `suite_id` (including suite-specific matrix dimensions and
+    /// config template rendering).
+    pub fn problems_for_suite(&self, gw_dir: &std::path::Path, suite_id: &str) -> Vec<String> {
+        if suite_id.is_empty() || suite_id == "llm" {
+            return self.problems(gw_dir);
+        }
+        let mut out = Vec::new();
+        let driver = match crate::protocols::driver_for_suite(suite_id) {
+            Ok(d) => d,
+            Err(e) => {
+                out.push(e);
+                return out;
+            }
+        };
+        if self.port == 0 {
+            out.push("port must be non-zero".to_string());
+        }
+        if self.path.trim().is_empty() {
+            out.push("path must not be empty".to_string());
+        }
+        let rows = driver.ingress_ids().len();
+        let cols = driver.egress_ids().len();
+        if !self.matrix.is_empty() {
+            if self.matrix.len() != rows {
+                out.push(format!(
+                    "suite {suite_id} matrix has {} row(s), expected {rows}",
+                    self.matrix.len()
+                ));
+            }
+            for (i, row) in self.matrix.iter().enumerate() {
+                if row.len() != cols || !row.bytes().all(|b| b == b'0' || b == b'1') {
+                    out.push(format!(
+                        "suite {suite_id} matrix row {i} ({row:?}) must be {cols} '0'/'1' characters"
+                    ));
+                }
+            }
+        }
+        for eg in &self.egress {
+            if !driver.egress_ids().contains(&eg.as_str()) {
+                out.push(format!(
+                    "suite {suite_id} egress {eg:?} is not a declared egress axis ({:?})",
+                    driver.egress_ids()
+                ));
+            }
+        }
+        for f in &self.config_files {
+            let tpl = gw_dir.join(&f.template);
+            if !tpl.is_file() {
+                out.push(format!(
+                    "suite {suite_id} config template {} is missing",
+                    f.template
+                ));
+            }
+        }
+        out
+    }
+
     /// Read a gateway from its own directory: the definition, plus whatever sidecars it has.
     ///
     /// ONE FILE IS UNIFORM AND THE REST ARE THE GATEWAY'S OWN. `definition.json` has the same shape
@@ -2170,6 +2362,7 @@ pub(crate) fn test_fixture() -> Manifest {
         config: vec![],
         launch: None,
         companions: vec![],
+        suites: Default::default(),
         run_scope: None,
         config_files: vec![],
         constants: Default::default(),

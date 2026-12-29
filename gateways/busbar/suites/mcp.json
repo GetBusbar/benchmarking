@@ -1,0 +1,38 @@
+{
+  "port": 8080,
+  "path": "/mcp",
+  "auth": "bench-token",
+  "tls_mode": "spki_pinned",
+  "verify_ttl_ms": 0,
+  "config_files": [
+    {
+      "template": "mcp/config.gen.yaml.tmpl",
+      "output": "mcp/config.gen.yaml"
+    }
+  ],
+  "mounts": [
+    {
+      "host_path": "mcp/config.gen.yaml",
+      "container_path": "/etc/busbar/config.yaml",
+      "read_only": true
+    }
+  ],
+  "ingress": [
+    "mcp-2025-11",
+    "mcp-2026-07",
+    "mcp-2024-11"
+  ],
+  "egress": [
+    "mcp-http-1up",
+    "mcp-http-fanout",
+    "mcp-sse-1up"
+  ],
+  "matrix": [
+    "1110",
+    "0000",
+    "1110",
+    "1110"
+  ],
+  "matrix_note": "Busbar 1.6.0 (with busbar-plane-tools cdylib) supports MCP 2026-07-28, 2025-11-25, 2025-06-18, and legacy 2024-11-05 across single-upstream, 4x fan-out, and legacy SSE backends; 2025-03-26 answers 2025-11-25 by design. Approved tools require HTTPS + tls.pin_spki (from GET /__mock/spki) and verify tool digests on call to block mid-session rug-pull drift fail-closed.",
+  "note": "Requires Busbar 1.6.0 image bump when executing live MCP EC2 field runs; top-level definition.json remains untouched for the frozen LLM field."
+}

@@ -1,0 +1,39 @@
+{
+  "port": 3000,
+  "path": "/mcp",
+  "auth": "bench-token",
+  "config_files": [
+    {
+      "template": "mcp/resources.gen.yaml.tmpl",
+      "output": "mcp/resources.gen.yaml"
+    }
+  ],
+  "mounts": [
+    {
+      "host_path": "config.gen.yaml",
+      "container_path": "/etc/aisix/config.yaml",
+      "read_only": true
+    },
+    {
+      "host_path": "mcp/resources.gen.yaml",
+      "container_path": "/etc/aisix/resources.yaml",
+      "read_only": true
+    }
+  ],
+  "ingress": [
+    "mcp-2025-11",
+    "mcp-2025-03"
+  ],
+  "egress": [
+    "mcp-http-1up",
+    "mcp-http-fanout",
+    "openapi-to-mcp"
+  ],
+  "matrix": [
+    "1101",
+    "1101",
+    "0000",
+    "0000"
+  ],
+  "matrix_note": "AISIX 1.15.0 exposes /mcp and /mcp/:server over Streamable HTTP for single-upstream, multi-upstream federation, and OpenAPI-to-MCP backends."
+}

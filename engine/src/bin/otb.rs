@@ -93,16 +93,45 @@ fn end_of_run_stop_failure(
 const RUN_USAGE: &str = "usage: otb run <gateway dir> <mock ip:port> [results_dir] [sweep_s]\n\
      \x20 the gateway's own address comes from its definition; OTB_GATEWAY_ADDR overrides it";
 
+/// Extract an optional `--flag <val>` or `--flag=<val>` from `args`, returning the value (if
+/// present) and the remaining positional arguments unchanged. Refuses a bare `--flag` with no value.
+fn extract_flag(args: &[String], flag: &str) -> Result<(Option<String>, Vec<String>), String> {
+    let prefix = format!("{flag}=");
+    let mut found: Option<String> = None;
+    let mut rest = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == flag {
+            let Some(val) = args.get(i + 1) else {
+                return Err(format!("{flag} requires a value"));
+            };
+            found = Some(val.clone());
+            i += 2;
+        } else if let Some(val) = args[i].strip_prefix(&prefix) {
+            if val.is_empty() {
+                return Err(format!("{flag} requires a non-empty value"));
+            }
+            found = Some(val.to_string());
+            i += 1;
+        } else {
+            rest.push(args[i].clone());
+            i += 1;
+        }
+    }
+    Ok((found, rest))
+}
+
 fn usage_text() -> String {
     format!(
         "otb {}\n\n\
-         \x20 run <gateway dir> <mock ip:port> [results_dir] [sweep_s]\n\
+         \x20 run <gateway dir> <mock ip:port> [results_dir] [sweep_s] [--suite <id>]\n\
          \x20                                         launch a gateway, measure it, write the snapshot, stop it\n\
-         \x20 validate [gateway dir ...]              report everything wrong with a gateway's setup (default: gateways/*)\n\
+         \x20 validate [gateway dir ...] [--suite <id>]\n\
+         \x20                                         report everything wrong with a gateway's setup (default: gateways/*)\n\
          \x20 cleanup <run_scope>                     remove every container the run with that OTB_RUN_ID left behind\n\
-         \x20 smoke <gateway ip:port> <mock ip:port> [model]\n\
+         \x20 smoke <gateway ip:port> <mock ip:port> [model] [--suite <id>]\n\
          \x20                                         measure a small grid on a gateway that is already running\n\
-         \x20 loadgen <ip:port> <path> <concurrency> <duration_s> [body]\n\
+         \x20 loadgen <ip:port> <path> <concurrency> <duration_s> [body] [--driver <name>]\n\
          \x20                                         drive one load window and print its stats line\n\
          \x20 engine-commit                           the instrument commit this binary was built from (-dirty/-unverified when not clean)\n\
          \x20 build-commit                            the git HEAD of the tree this binary was built from\n\
@@ -259,11 +288,27 @@ fn main() -> ExitCode {
         // ship, one version stamp, and the stats line is a shared struct rather than a text format
         // parsed by hand on both sides of a process boundary.
         Some("loadgen") => {
+            let (driver_raw, args) = match extract_flag(&args, "--driver") {
+                Ok(v) => v,
+                Err(why) => return usage_error(&format!("otb loadgen: {why}")),
+            };
+            let (proto_ver, args) = match extract_flag(&args, "--protocol-version") {
+                Ok(v) => v,
+                Err(why) => return usage_error(&format!("otb loadgen: {why}")),
+            };
+            let driver: otb_engine::protocols::LoadDriver = match driver_raw
+                .as_deref()
+                .unwrap_or("http-stateless")
+                .parse()
+            {
+                Ok(d) => d,
+                Err(why) => return usage_error(&format!("otb loadgen: {why}")),
+            };
             let addr = match args.get(1).and_then(|a| a.parse().ok()) {
                 Some(a) => a,
                 None => {
                     eprintln!(
-                        "usage: otb loadgen <ip:port> <path> <concurrency> <duration_s> [body]"
+                        "usage: otb loadgen [--driver <name>] <ip:port> <path> <concurrency> <duration_s> [body]"
                     );
                     return ExitCode::from(2);
                 }
@@ -273,24 +318,11 @@ fn main() -> ExitCode {
                 (Ok(c), Ok(d)) => (c, d),
                 (Err(e), _) | (_, Err(e)) => {
                     return usage_error(&format!(
-                        "otb loadgen: {e}\nusage: otb loadgen <ip:port> <path> <concurrency> <duration_s> [body]"
+                        "otb loadgen: {e}\nusage: otb loadgen [--driver <name>] <ip:port> <path> <concurrency> <duration_s> [body]"
                     ))
                 }
             };
             let body = args.get(5).cloned().unwrap_or_else(|| "{}".into());
-            // THE HEADERS COME FROM THE ENGINE THAT SPAWNED THIS, via the environment.
-            //
-            // They used to be hardcoded here as `authorization: Bearer dummy`, and that is a
-            // data-invalidating defect rather than a placeholder: the in-process probe authenticated
-            // with the manifest's real credential in the right per-dialect shape, every LOAD WINDOW
-            // authenticated as the literal string "dummy" with a header name two of the six dialects
-            // do not use, and any gateway whose declared auth was anything else passed its probe and
-            // then failed 100% of every window. The absence that reached the artifact blamed the
-            // SEARCH ("no probed concurrency passed the gate") for a credential fault of ours.
-            //
-            // Unset means NO headers, never a placeholder: see `loadgen::decode_headers` for why a
-            // wrong credential is worse than none. The warning is because a hand-run `otb loadgen`
-            // against an authenticating gateway would otherwise read as the gateway falling over.
             let headers = match otb_engine::loadgen::decode_headers(
                 std::env::var(otb_engine::loadgen::HEADERS_ENV)
                     .ok()
@@ -309,7 +341,7 @@ fn main() -> ExitCode {
                     otb_engine::loadgen::HEADERS_ENV
                 );
             }
-            let (stats, failures) = gen::run_with_evidence(&GenConfig {
+            let cfg = GenConfig {
                 addr,
                 path,
                 body,
@@ -317,9 +349,9 @@ fn main() -> ExitCode {
                 concurrency: conc,
                 duration: Duration::from_secs(dur),
                 ttft_ms: 0,
-            });
-            // The bounded failure evidence rides as an optional trailing field; the parent reads
-            // it as diagnostics only (see `loadgen::parse_failure_samples`).
+            };
+            let (stats, failures) =
+                gen::run_driver_with_evidence(&cfg, driver, proto_ver.as_deref());
             println!(
                 "{}{}",
                 stats.stats_line(),
@@ -331,12 +363,52 @@ fn main() -> ExitCode {
         Some("smoke") => {
             use otb_engine::ingress::Dialect;
             use otb_engine::run::{run_grid, RunConfig};
+            let (suite_flag, args) = match extract_flag(&args, "--suite") {
+                Ok(v) => v,
+                Err(why) => return usage_error(&format!("otb smoke: {why}")),
+            };
+            let suite_id = suite_flag.unwrap_or_else(|| "llm".to_string());
+            let driver = match otb_engine::protocols::driver_for_suite(&suite_id) {
+                Ok(d) => d,
+                Err(why) => return usage_error(&format!("otb smoke: {why}")),
+            };
             let gw = args.get(1).and_then(|a| a.parse().ok());
             let mk = args.get(2).and_then(|a| a.parse().ok());
             let (Some(gateway_addr), Some(mock_addr)) = (gw, mk) else {
-                eprintln!("usage: otb smoke <gateway ip:port> <mock ip:port> [model]");
+                eprintln!("usage: otb smoke [--suite <id>] <gateway ip:port> <mock ip:port> [model]");
                 return ExitCode::from(2);
             };
+            if suite_id != "llm" {
+                let verify_ttl_ms = std::env::var("OTB_MCP_VERIFY_TTL_MS")
+                    .ok()
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .unwrap_or(0);
+                let ctx = otb_engine::protocols::ProbeCtx {
+                    gateway_addr,
+                    mock_addr,
+                    auth: "dummy",
+                    path: "",
+                    headers: &[],
+                    timeout: Duration::from_secs(10),
+                    verify_ttl_ms,
+                };
+                for ing in driver.ingress_ids() {
+                    for eg in driver.egress_ids() {
+                        let cell = otb_engine::cell::CellId::new(*ing, *eg);
+                        let res = driver.probe_cell(&ctx, &cell);
+                        println!(
+                            "{:<32} {:<12} rugpull_blocked={:?}",
+                            cell,
+                            format!("{:?}", res.outcome.served)
+                                .chars()
+                                .take(11)
+                                .collect::<String>(),
+                            res.mcp_rugpull_blocked
+                        );
+                    }
+                }
+                return ExitCode::SUCCESS;
+            }
             let cfg = RunConfig {
                 gateway_addr,
                 mock_addr,
@@ -414,29 +486,39 @@ fn main() -> ExitCode {
         Some("run") => {
             use otb_engine::manifest::Manifest;
             use otb_engine::suite::{run_suite, SuiteConfig};
+            let (suite_flag, args) = match extract_flag(&args, "--suite") {
+                Ok(v) => v,
+                Err(why) => return usage_error(&format!("otb run: {why}")),
+            };
+            let suite_id = suite_flag.unwrap_or_else(|| "llm".to_string());
+            if let Err(why) = otb_engine::protocols::driver_for_suite(&suite_id) {
+                return usage_error(&format!("otb run: {why}"));
+            }
             let Some(manifest_path) = args.get(1) else {
                 return usage_error(RUN_USAGE);
             };
-            // A gateway is a DIRECTORY, not a file: definition.json plus whatever sidecars it has.
-            // Passing the definition itself still works, so an operator can point at the file they
-            // were reading a moment ago and get the same thing.
             let dir = gateway_dir(manifest_path);
-            let mut manifest: Manifest = match Manifest::load(&dir) {
+            let mut manifest: Manifest = match Manifest::load_for_suite(&dir, &suite_id) {
                 Ok(m) => m,
                 Err(e) => {
                     eprintln!("{e}");
                     return ExitCode::FAILURE;
                 }
             };
-            // BIND EVERY CONTAINER THIS INVOCATION CREATES TO THIS INVOCATION. Without it the
-            // container name is the manifest's alone, identical on every run of this gateway on this
-            // box, so a second run's boot-retry `docker rm -f` deletes the FIRST run's container in
-            // the middle of its measurement. `OTB_RUN_ID` lets the orchestrator use the same run id
-            // it tags its boxes with; a bare pid is enough to separate two runs on one box.
             manifest.scope_to_run(&run_scope());
-            if let Err(e) = manifest.validate() {
-                eprintln!("manifest {manifest_path} is incomplete: {e}");
-                return ExitCode::FAILURE;
+            if suite_id == "llm" {
+                if let Err(e) = manifest.validate() {
+                    eprintln!("manifest {manifest_path} is incomplete: {e}");
+                    return ExitCode::FAILURE;
+                }
+            } else {
+                let probs = manifest.problems_for_suite(&dir, &suite_id);
+                if !probs.is_empty() {
+                    for p in &probs {
+                        eprintln!("manifest {manifest_path} ({suite_id}): {p}");
+                    }
+                    return ExitCode::FAILURE;
+                }
             }
             // THE CONFIG-NECESSITY GATE, at the only point where refusing still costs nothing.
             //
@@ -485,10 +567,13 @@ fn main() -> ExitCode {
                     }
                 },
             };
-            let results_dir = args
-                .get(3)
-                .cloned()
-                .unwrap_or_else(|| "results/snapshots".into());
+            let results_dir = args.get(3).cloned().unwrap_or_else(|| {
+                if suite_id == "llm" {
+                    "results/snapshots".into()
+                } else {
+                    format!("results/snapshots/{suite_id}")
+                }
+            });
             if let Err(e) = std::fs::create_dir_all(&results_dir) {
                 eprintln!("cannot create {results_dir}: {e}");
                 return ExitCode::FAILURE;
@@ -889,12 +974,17 @@ fn main() -> ExitCode {
         // Check a gateway's setup without running anything, and say everything that is wrong.
         Some("validate") => {
             use otb_engine::manifest::Manifest;
+            let (suite_flag, args) = match extract_flag(&args, "--suite") {
+                Ok(v) => v,
+                Err(why) => return usage_error(&format!("otb validate: {why}")),
+            };
+            let suite_id = suite_flag.unwrap_or_else(|| "llm".to_string());
+            if let Err(why) = otb_engine::protocols::driver_for_suite(&suite_id) {
+                return usage_error(&format!("otb validate: {why}"));
+            }
             let targets: Vec<std::path::PathBuf> = if args.len() > 1 {
                 args[1..].iter().map(std::path::PathBuf::from).collect()
             } else {
-                // No argument: check the whole field, which is what CI wants.
-                // A directory that cannot be listed is an error, not an empty field that reports
-                // "no gateways found" as if there were none to check.
                 let entries = match std::fs::read_dir("gateways") {
                     Ok(entries) => entries,
                     Err(e) => {
@@ -905,7 +995,7 @@ fn main() -> ExitCode {
                 let mut all = Vec::new();
                 for entry in entries {
                     match entry {
-                        Ok(e) if e.path().join("definition.json").is_file() => all.push(e.path()),
+                        Ok(e) if Manifest::has_suite(&e.path(), &suite_id) => all.push(e.path()),
                         Ok(_) => {}
                         Err(e) => {
                             eprintln!("cannot list gateways/: {e}");
@@ -917,7 +1007,9 @@ fn main() -> ExitCode {
                 all
             };
             if targets.is_empty() {
-                eprintln!("no gateways found. usage: otb validate [gateways/<name> ...]");
+                eprintln!(
+                    "no gateways found for suite {suite_id}. usage: otb validate [--suite <id>] [gateways/<name> ...]"
+                );
                 return ExitCode::from(2);
             }
 
@@ -927,14 +1019,14 @@ fn main() -> ExitCode {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                match Manifest::load(dir) {
+                match Manifest::load_for_suite(dir, &suite_id) {
                     Err(e) => {
                         println!("{name}: FAIL");
                         println!("  {e}");
                         bad += 1;
                     }
                     Ok(m) => {
-                        let problems = m.problems(dir);
+                        let problems = m.problems_for_suite(dir, &suite_id);
                         if problems.is_empty() {
                             println!("{name}: ok");
                         } else {
@@ -1317,5 +1409,27 @@ mod arg_tests {
         let run = "run <gateway dir> <mock ip:port> [results_dir] [sweep_s]";
         assert!(text.contains(run), "{text}");
         assert!(RUN_USAGE.contains(run), "{RUN_USAGE}");
+    }
+
+    #[test]
+    fn extract_flag_handles_separate_and_equals_forms_without_shifting_positionals() {
+        let raw = vec![
+            "run".into(),
+            "--suite".into(),
+            "mcp".into(),
+            "gateways/busbar".into(),
+            "127.0.0.1:8000".into(),
+        ];
+        let (val, rest) = super::extract_flag(&raw, "--suite").unwrap();
+        assert_eq!(val.as_deref(), Some("mcp"));
+        assert_eq!(rest, vec!["run", "gateways/busbar", "127.0.0.1:8000"]);
+
+        let eq = vec!["validate".into(), "--suite=mcp".into()];
+        let (val2, rest2) = super::extract_flag(&eq, "--suite").unwrap();
+        assert_eq!(val2.as_deref(), Some("mcp"));
+        assert_eq!(rest2, vec!["validate"]);
+
+        let bare = vec!["run".into(), "--suite".into()];
+        assert!(super::extract_flag(&bare, "--suite").is_err());
     }
 }

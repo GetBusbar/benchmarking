@@ -1,0 +1,26 @@
+{
+  "port": 8080,
+  "path": "/mcp",
+  "auth": "sk-kso-000000000000000000000000000000000000000000000001",
+  "config_files": [
+    {
+      "template": "mcp/config.gen.yaml.tmpl",
+      "output": "mcp/config.gen.yaml"
+    }
+  ],
+  "ingress": [
+    "mcp-2025-11",
+    "mcp-2025-03"
+  ],
+  "egress": [
+    "mcp-http-1up",
+    "mcp-http-fanout"
+  ],
+  "matrix": [
+    "1100",
+    "1100",
+    "0000",
+    "0000"
+  ],
+  "matrix_note": "Kaeso 0.11.9 exposes /mcp over Streamable HTTP with upstream MCP server registry for single-upstream and 4x fan-out."
+}

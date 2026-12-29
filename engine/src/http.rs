@@ -683,6 +683,16 @@ pub fn get(
     send("GET", addr, path, &[], headers, timeout, false)
 }
 
+/// Issue a DELETE with no body (used for MCP Streamable HTTP session teardown `DELETE /mcp`).
+pub fn delete(
+    addr: SocketAddr,
+    path: &str,
+    headers: &[(String, String)],
+    timeout: Duration,
+) -> Outcome {
+    send("DELETE", addr, path, &[], headers, timeout, false)
+}
+
 /// WHY THIS REQUEST CANNOT BE PUT ON THE WIRE, or `None` when it can.
 ///
 /// Every request this engine sends is assembled by interpolating a manifest-supplied path and

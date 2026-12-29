@@ -1,0 +1,36 @@
+{
+  "port": 8080,
+  "path": "/mcp",
+  "auth": "dummy",
+  "config_files": [
+    {
+      "template": "mcp/config.gen.yaml.tmpl",
+      "output": "mcp/config.gen.yaml"
+    }
+  ],
+  "mounts": [
+    {
+      "host_path": "mcp/config.gen.yaml",
+      "container_path": "/config.yaml",
+      "read_only": true
+    }
+  ],
+  "ingress": [
+    "mcp-2025-11",
+    "mcp-2025-03",
+    "mcp-2024-11"
+  ],
+  "egress": [
+    "mcp-http-1up",
+    "mcp-http-fanout",
+    "mcp-sse-1up",
+    "openapi-to-mcp"
+  ],
+  "matrix": [
+    "1111",
+    "1111",
+    "0000",
+    "1111"
+  ],
+  "matrix_note": "agentgateway v1.8.1 supports Streamable HTTP, legacy SSE, 4x multi-upstream MCP federation, and OpenAPI-to-MCP targets."
+}

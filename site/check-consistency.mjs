@@ -46,6 +46,8 @@ const ROOT = join(HERE, "..");
 // new producer field is checked the day it appears.
 import { displayedValue, isMetricField, zeroNoteFor, DEFAULT_BOUND_MS, DOLLAR_LANES } from "./seal.mjs";
 import { snapshotCellCoords, isScopedRelativeTo, layerScopedMatrix, isCandidateCheck } from "./snapshots.mjs";
+import { loadSuite, assertRegistryMatchesDisk } from "./suites.mjs";
+import { isPrimaryPair } from "./suite-registry.mjs";
 // The origins a projected cell's source.kind may honestly carry: the single end-state "matrix" path plus
 // the LIVE deferred fallbacks (kept until the field run; sealed honestly, never mislabelled as matrix).
 const SOURCE_KINDS = new Set(["matrix", "perf-fallback", "xlate-fallback", "stream-fallback"]);
@@ -394,17 +396,19 @@ export function reviewedOracleSnapshot(snapshot, review) {
   return copy;
 }
 // `only`, when given, is the set of run hashes a rank baseline field names; no other run is read.
-export function resolvedSnapshotOnDisk(gwKey, dir = SNAP_DIR, only = null) {
+export function resolvedSnapshotOnDisk(gwKey, dir = SNAP_DIR, only = null, root = ROOT, suiteId = "llm") {
   if (!existsSync(dir)) return null;
   const snaps = [];
-  const reviews = readJsonOrNull(join(ROOT, "results/run-reviews.json")) || {};
-  const withdrawn = readJsonOrNull(join(ROOT, "results/withdrawn-runs.json"))?.runs || {};
+  const reviews = readJsonOrNull(join(root, "results/run-reviews.json")) || {};
+  const withdrawn = readJsonOrNull(join(root, "results/withdrawn-runs.json"))?.runs || {};
   for (const f of readdirSync(dir)) {
     if (!f.startsWith(`result_${gwKey}_`) || !f.endsWith(".json")) continue;
     const digest = createHash("sha256").update(readFileSync(join(dir, f))).digest("hex");
     if (withdrawn[digest] || (only && !only.has(digest))) continue;
     const parsed = readJsonOrNull(join(dir, f));
     if (!parsed || isCandidateCheck(parsed)) continue;
+    const snapSuite = parsed.suite || (suiteId === "llm" ? "llm" : suiteId);
+    if (snapSuite !== suiteId) continue;
     const snap = reviewedOracleSnapshot(parsed, reviews[digest]);
     const ms = snap.measured_at ? Date.parse(snap.measured_at) : 0;
     snaps.push({ snap, file: f, ms: Number.isFinite(ms) ? ms : 0, coords: snapshotCellCoords(snap.matrix) });
@@ -422,9 +426,9 @@ export function resolvedSnapshotOnDisk(gwKey, dir = SNAP_DIR, only = null) {
 }
 
 // rawMatrixFor(gwKey) -> { matrix, origin, file, runs } | null. `origin` is "snapshot" | "suite".
-function rawMatrixFor(gwKey) {
-  const suite = readJsonOrNull(join(ROOT, "results", "matrix", `${gwKey}.json`));
-  const found = resolvedSnapshotOnDisk(gwKey);
+function rawMatrixFor(gwKey, { root = ROOT, snapDir = SNAP_DIR, suiteId = "llm" } = {}) {
+  const suite = suiteId === "llm" ? readJsonOrNull(join(root, "results", "matrix", `${gwKey}.json`)) : null;
+  const found = resolvedSnapshotOnDisk(gwKey, snapDir, null, root, suiteId);
   const snapMs = found && found.snap.matrix && found.snap.measured_at ? Date.parse(found.snap.measured_at) : NaN;
   const suiteMs = suite && suite.measured_at ? Date.parse(suite.measured_at) : NaN;
   const s = Number.isFinite(snapMs) ? snapMs : -1;
@@ -483,7 +487,9 @@ function readSrc(rel) {
 // immediately preceding that token rather than against the line as a whole.
 export const SWEEP_KEY_TOKENS = ["6x6-diagonal", "6x6-translation", "6x6-memory-window",
   "6x6-memory-diagonal", "6x6-memory-translation", "6x6-stream-diagonal", "6x6-stream-translation",
-  "perf-suite", "xlate-suite", "stream-suite"];
+  "perf-suite", "xlate-suite", "stream-suite",
+  "mcp-4x4-primary", "mcp-4x4-bridge", "mcp-4x4-stream-primary", "mcp-4x4-stream-bridge",
+  "mcp-4x4-memory-window"];
 export const SWEEP_KEY_RE = new RegExp(`(["'\`])(?:${SWEEP_KEY_TOKENS.join("|")})\\1`);
 export function lintSweepKeys(src, name, allowRegion) {
   const errors = [];
@@ -730,17 +736,22 @@ export function comparisonFactsFor(raw, field) {
 // second copy of the display rule: a second copy does not catch drift, it IS the drift.
 // How many gateways the repo DECLARES, read from the manifests rather than from the bundle: the
 // bundle only knows who has published, which is the very thing being judged.
-function declaredGatewayKeys() {
+function declaredGatewayKeys(root = ROOT, suiteId = "llm") {
   try {
-    const dir = join(ROOT, "gateways");
+    const dir = join(root, "gateways");
     if (!existsSync(dir)) return [];
     return readdirSync(dir).filter((d) => {
-      try { return statSync(join(dir, d)).isDirectory() && existsSync(join(dir, d, "definition.json")); }
-      catch { return false; }
+      try {
+        if (d === "archived" || !statSync(join(dir, d)).isDirectory() || !existsSync(join(dir, d, "definition.json"))) return false;
+        if (suiteId === "llm") return true;
+        if (existsSync(join(dir, d, "suites", `${suiteId}.json`))) return true;
+        const def = readJsonOrNull(join(dir, d, "definition.json"));
+        return Boolean(def && def.suites && def.suites[suiteId]);
+      } catch { return false; }
     });
   } catch { return []; }
 }
-export function declaredGatewayCount() { return declaredGatewayKeys().length; }
+export function declaredGatewayCount(root = ROOT, suiteId = "llm") { return declaredGatewayKeys(root, suiteId).length; }
 
 export function oracleExpected(raw, absentReason = null) {
   return displayedValue(raw, { absentReason });
@@ -817,18 +828,46 @@ export function oracleBestDialect(m) {
   const win = openai || diag.reduce((a, b) => (oracleAddedP99Rank(b.cell) < oracleAddedP99Rank(a.cell) ? b : a));
   return win.dialect;
 }
-// The translation cell that must be projected: the FAIR tier (openai ingress, identical input side on
-// every gateway) when the matrix measured any, else any served cross-dialect cell it did measure;
-// lowest p99 rank wins, first on a tie.
-export function oracleTranslationPath(m) {
+export function oracleRepresentativeCell(m, suite = null) {
+  if (!suite || suite.id === "llm") {
+    const d = oracleBestDialect(m);
+    return d ? { ingress: d, egress: d, dialect: d } : null;
+  }
+  const ups = upstreamsOf(m);
+  for (const coord of suite.representative_priority || []) {
+    const [ing, eg] = String(coord).split(">");
+    const cell = ups?.[eg]?.cells?.[ing];
+    if (cell && cell.served === true && cell.perf) return { ingress: ing, egress: eg, dialect: coord };
+  }
+  const cands = [];
+  for (const [egress, up] of Object.entries(ups)) {
+    for (const [ingress, cell] of Object.entries((up && up.cells) || {})) {
+      if (cell && cell.served === true && cell.perf) cands.push({ ingress, egress, dialect: `${ingress}>${egress}`, cell });
+    }
+  }
+  if (!cands.length) return null;
+  const primary = cands.filter((c) => isPrimaryPair(suite, c.ingress, c.egress));
+  const pool = primary.length ? primary : cands;
+  const win = pool.reduce((a, b) => (oracleAddedP99Rank(b.cell) < oracleAddedP99Rank(a.cell) ? b : a));
+  return { ingress: win.ingress, egress: win.egress, dialect: win.dialect };
+}
+// The translation/bridge cell that must be projected: the FAIR tier when the matrix measured any,
+// else any served cross-protocol cell it did measure; lowest p99 rank wins, first on a tie.
+export function oracleTranslationPath(m, suite = null) {
   const fair = [], any = [];
+  const defaultIn = suite?.default_pair?.ingress || "openai";
+  const defaultOut = suite?.default_pair?.egress || "openai";
   for (const [egress, up] of Object.entries(upstreamsOf(m))) {
     for (const [ingress, cell] of Object.entries((up && up.cells) || {})) {
-      if (ingress === egress) continue;
+      if (!suite || suite.id === "llm") {
+        if (ingress === egress) continue;
+      } else {
+        if (isPrimaryPair(suite, ingress, egress)) continue;
+      }
       if (!(cell && cell.served === true && cell.perf)) continue;
       if (oracleAddedP99Rank(cell) === Infinity) continue;
       const cand = { ingress, egress, cell };
-      if (ingress === "openai") fair.push(cand);
+      if (ingress === defaultIn && egress !== defaultOut) fair.push(cand);
       any.push(cand);
     }
   }
@@ -875,8 +914,17 @@ export function absentReasonFor(absences, prefix, k) {
 // waiver is now an EXPLICIT caller opt-in that the CLI never passes, so a real bundle can never take it.
 export function checkConsistency(data, app, opts = {}) {
   const { syntheticFixture = false } = opts;
+  const root = opts.root || ROOT;
+  const suiteId = opts.suite || data?.suite || "llm";
+  const isLlm = suiteId === "llm";
+  const suiteSpec = loadSuite(suiteId, root);
+  const suiteSnapDir = join(root, suiteSpec.snapshot_dir || (isLlm ? "results/snapshots" : `results/snapshots/${suiteId}`));
+  const suiteDefaultBoundMs = suiteSpec.default_bound_ms !== undefined ? suiteSpec.default_bound_ms : DEFAULT_BOUND_MS;
   const errors = [];
   const warnings = [];
+  if (!syntheticFixture && root === ROOT) {
+    for (const mismatch of assertRegistryMatchesDisk(root)) errors.push(`C10: ${mismatch}`);
+  }
   const cover = new Set();
   const covered = (tag) => cover.add(tag);
   // AUDIT #16: how many independent-oracle comparisons ACTUALLY ran. Coverage is claimed from this
@@ -1045,9 +1093,9 @@ export function checkConsistency(data, app, opts = {}) {
   // costLanes(). A cost at no rate, or at a rate of zero, is undefined: it is never $0.
   const cmpDollars = (row, label, shown, rawSub, absences) => {
     covered("R1.dollars");
-    const boundUs = DEFAULT_BOUND_MS == null ? null : DEFAULT_BOUND_MS * 1000;
+    const boundUs = suiteDefaultBoundMs == null ? null : suiteDefaultBoundMs * 1000;
     const rate = list(rawSub.frontier).find((r) => (r.p99_bound_us ?? null) === boundUs)?.rps ?? null;
-    const why = absentReasonFor(absences, "perf", `frontier.${boundUs == null ? "unbounded" : `${DEFAULT_BOUND_MS}ms`}.rps`) || "not_measured";
+    const why = absentReasonFor(absences, "perf", `frontier.${boundUs == null ? "unbounded" : `${suiteDefaultBoundMs}ms`}.rps`) || "not_measured";
     const zeroRate = (rate ?? displayedValue(null, { absentReason: why })) === 0;
     const want = {
       rps_per_dollar: rate == null ? { v: zeroRate ? 0 : null, reason: why } : { v: rate / HOURLY_USD, reason: null },
@@ -1059,7 +1107,7 @@ export function checkConsistency(data, app, opts = {}) {
       if (!isEnvelope(env) || !near || (env.reason ?? null) !== w.reason)
         errors.push(`R1: ${row}.${label}.${lane}: the raw rate ${rate} at $${HOURLY_USD}/hour implies ${JSON.stringify(w)} but the bundle carries ${JSON.stringify(env ?? null)}`);
     }
-    for (const [k, w] of [["gateway_hourly_usd", HOURLY_USD], ["priced_at_bound_ms", DEFAULT_BOUND_MS]])
+    for (const [k, w] of [["gateway_hourly_usd", HOURLY_USD], ["priced_at_bound_ms", suiteDefaultBoundMs]])
       if (shown[k] !== w) errors.push(`R1: ${row}.${label}.${k} reads ${JSON.stringify(shown[k])} but the lanes beside it are priced at ${JSON.stringify(w)}`);
   };
   const verifyRow = (g, m, row) => {
@@ -1117,16 +1165,20 @@ export function checkConsistency(data, app, opts = {}) {
       }
     }
     // (b) the PROJECTED records: best_cell, translation_cell, streaming. (Memory projects none.)
+    const pathCoord = (p, preferDialect = false) => {
+      if (!p) return null;
+      if (preferDialect && isLlm) return p.dialect ? cellAt(p.dialect, p.dialect) : null;
+      const ing = p.ingress ?? p.dialect;
+      const eg = p.egress ?? p.dialect;
+      return ing && eg ? cellAt(ing, eg) : null;
+    };
     for (const [name, rec, rawCellSel, prefix] of [
-      ["best_cell", g.best_cell, (() => { const p = g.best_cell && g.best_cell.path; return (p && cellAt(p.dialect, p.dialect)) || null; })(), "perf"],
-      ["translation_cell", g.translation_cell, (() => { const p = g.translation_cell && g.translation_cell.path; return (p && cellAt(p.ingress, p.egress)) || null; })(), "perf"],
-      ["streaming", g.streaming, (() => { const p = g.streaming && g.streaming.path; return (p && p.dialect && cellAt(p.dialect, p.dialect)) || null; })(), "stream"],
+      ["best_cell", g.best_cell, pathCoord(g.best_cell && g.best_cell.path, true), "perf"],
+      ["translation_cell", g.translation_cell, pathCoord(g.translation_cell && g.translation_cell.path, false), "perf"],
+      ["streaming", g.streaming, pathCoord(g.streaming && g.streaming.path, true), "stream"],
     ]) {
       const raw = rawCellSel && rawCellSel[prefix];
       if (!rec || !rec.source || rec.source.kind !== "matrix") continue;
-      // A MATRIX-SOURCED RECORD WITH NO RAW CELL AT ITS CLAIMED PATH IS UNVERIFIABLE, not verified: the
-      // old `!raw -> continue` let it count toward this gateway's oracle coverage while none of its
-      // numbers were compared against anything.
       if (!raw) {
         errors.push(`R1: ${row}.${name} claims the ${JSON.stringify(rec.path || null)} cell of the matrix, but the raw artifact has no ${prefix} block there - its numbers cannot be verified`);
         unverified.add(row);
@@ -1140,27 +1192,26 @@ export function checkConsistency(data, app, opts = {}) {
       if (name === "best_cell") cmpDollars(row, name, rec, raw, rawCellSel.absences);
     }
     // (c) R4: the SELECTION, re-derived from the raw artifact rather than read off the bundle.
-    // Only for matrix-sourced records: a fallback record is projected from a legacy suite file by a
-    // different rule, and holding it to the matrix's ranking would fail an honest legacy row.
-    const bestDialect = g.best_cell && g.best_cell.path && g.best_cell.path.dialect;
-    // The other direction first: a selection the artifact supports must be published, from the matrix.
-    const wantBest = oracleBestDialect(m), wantXlate = oracleTranslationPath(m);
+    const bestPath = g.best_cell && g.best_cell.path;
+    const bestDialect = bestPath && bestPath.dialect;
+    const wantRep = oracleRepresentativeCell(m, suiteSpec);
+    const wantBest = wantRep ? wantRep.dialect : null;
+    const wantXlate = oracleTranslationPath(m, suiteSpec);
     const fromMatrix = (rec) => !!(rec && rec.source && rec.source.kind === "matrix");
     for (const [name, rec, want] of [["best_cell", g.best_cell, wantBest],
       ["translation_cell", g.translation_cell, wantXlate && `${wantXlate.ingress}->${wantXlate.egress}`],
-      ["streaming", g.streaming, wantBest && cellAt(wantBest, wantBest).stream?.stream_served === true ? wantBest : null]])
+      ["streaming", g.streaming, wantRep && cellAt(wantRep.ingress, wantRep.egress)?.stream?.stream_served === true ? wantBest : null]])
       if (want && !fromMatrix(rec))
         errors.push(`R4: ${row}.${name} is not published from the matrix, but the raw artifact measured the ${want} cell it should name`);
     if (g.best_cell && g.best_cell.source && g.best_cell.source.kind === "matrix") {
       covered("R4.selection");
       const want = wantBest;
-      // The oracle deriving NO cell while the bundle published one is a disagreement, not a pass.
       if (!want)
-        errors.push(`R4: ${row}.best_cell is published (the ${bestDialect} diagonal) but re-deriving the selection from the raw artifact finds no eligible diagonal at all`);
+        errors.push(`R4: ${row}.best_cell is published (the ${bestDialect} cell) but re-deriving the selection from the raw artifact finds no eligible representative cell at all`);
       else if (bestDialect !== want)
-        errors.push(`R4: ${row}.best_cell is published as the ${bestDialect} diagonal, but re-deriving the ` +
+        errors.push(`R4: ${row}.best_cell is published as ${bestDialect}, but re-deriving the ` +
           `selection from the raw artifact picks ${want} - the values under that name may all verify while the ` +
-          `board still names the wrong cell as this gateway's best`);
+          `board still names the wrong cell as this gateway's representative`);
     }
     if (g.translation_cell && g.translation_cell.source && g.translation_cell.source.kind === "matrix") {
       covered("R4.selection");
@@ -1170,18 +1221,14 @@ export function checkConsistency(data, app, opts = {}) {
         errors.push(`R4: ${row}.translation_cell is published as ${p.ingress}->${p.egress} but re-deriving the selection from the raw artifact finds no eligible translation cell at all`);
       else if (p.ingress !== want.ingress || p.egress !== want.egress)
         errors.push(`R4: ${row}.translation_cell is published as ${p.ingress}->${p.egress}, but re-deriving the ` +
-          `selection from the raw artifact picks ${want.ingress}->${want.egress} (the fair openai-ingress tier ` +
-          `first, then lowest added-latency p99) - correct numbers under the wrong path`);
+          `selection from the raw artifact picks ${want.ingress}->${want.egress} - correct numbers under the wrong path`);
     }
     if (g.streaming && g.streaming.source && g.streaming.source.kind === "matrix") {
       covered("R4.selection");
-      // Streaming projects from THE SAME diagonal best_cell was projected from (gen-data: one source
-      // of truth). A streaming record naming a different dialect is two headline lanes describing
-      // two different cells under one gateway's name.
       const sd = g.streaming.path && g.streaming.path.dialect;
       if (bestDialect && sd !== bestDialect)
-        errors.push(`R4: ${row}.streaming is published on the ${sd} diagonal but best_cell is the ${bestDialect} ` +
-          `diagonal - the two headline lanes name different cells, and streaming is projected from the best cell`);
+        errors.push(`R4: ${row}.streaming is published on ${sd} but best_cell is ${bestDialect} ` +
+          `- the two headline lanes name different cells, and streaming is projected from the representative cell`);
     }
   };
   // ---- R3: the build, the dates and the file a row names are those of the run behind it.
@@ -1309,9 +1356,21 @@ export function checkConsistency(data, app, opts = {}) {
       else covered("C3.stamp");
     }
 
-    const resolved = rawMatrixFor(g.key);
+    const resolved = rawMatrixFor(g.key, { root, snapDir: suiteSnapDir, suiteId });
     if (resolved) resolvedRuns.set(g.key, resolved.runs);
     const m = resolved ? resolved.matrix : null;
+    if (!syntheticFixture && g.tier1a_features && typeof g.tier1a_features === "object") {
+      covered("C10.pin");
+      const def = readJsonOrNull(join(root, "gateways", g.key, "definition.json"));
+      if (!def) {
+        errors.push(`C10: ${g.key} publishes tier1a_features for suite ${suiteId} without a canonical gateways/${g.key}/definition.json`);
+      }
+      for (const [fid, entry] of Object.entries(g.tier1a_features)) {
+        if (!entry || entry.tier !== "1a" || entry.suite !== suiteId) {
+          errors.push(`C10: ${g.key}.tier1a_features.${fid} must carry {tier:"1a", suite:${JSON.stringify(suiteId)}}`);
+        }
+      }
+    }
     // ---- C6: every raw frontier must read as a curve ------------------------------------------------
     // Bounds ascend, a looser bound never reads less than a tighter one, and `lower_bound` is set exactly
     // when nothing above the winning rung was probed or the rig interrupted the sweep. All readings come off
@@ -1364,12 +1423,14 @@ export function checkConsistency(data, app, opts = {}) {
   }
   // A row the projection lost is not in the bundle to be found there, so the manifests are asked.
   if (!syntheticFixture) {
-    for (const key of declaredGatewayKeys()) {
-      const lost = (data.gateways || []).some((g) => g.key === key) ? null : rawMatrixFor(key);
+    for (const key of declaredGatewayKeys(root, suiteId)) {
+      const lost = (data.gateways || []).some((g) => g.key === key) ? null : rawMatrixFor(key, { root, snapDir: suiteSnapDir, suiteId });
       if (lost) errors.push(`R3: ${key} has a run on disk (${lost.file}) but no row on the board`);
     }
-    verifyArchived();
-    verifyRankBaseline();
+    if (isLlm) {
+      verifyArchived();
+      verifyRankBaseline();
+    }
   }
 
   // ---- C3 lint: per-datum provenance captions ROUTE through the one renderer -------------------------
@@ -1416,6 +1477,8 @@ export function checkConsistency(data, app, opts = {}) {
     // Not REQUIRED: a board where every row is on the current engine suppresses nothing, and that is
     // the normal, healthy state. Declared so the branch is guarded when it does fire.
     "C9.suppressed",
+    // C10: pin-drift and Tier 1A feature derivation check (fires on suites/gateways emitting tier1a_features).
+    "C10.pin",
   ];
   // WIRING FIRST, COVERAGE SECOND. Whether each declared branch still HAS a call site is a question
   // about this file, answerable without a single gateway, and it is never downgraded by how full the
@@ -1510,7 +1573,7 @@ export function checkConsistency(data, app, opts = {}) {
     // undatable" note) is a real board at the start of its life and warns; it does not block a deploy.
     // And "a check was switched off" no longer depends on any of this: that is caught statically and
     // unconditionally by lintCoverageWiring, which is the whole point of separating the two facts.
-    const declared = declaredGatewayCount();
+    const declared = declaredGatewayCount(root, suiteId);
     const rowsOnBoard = (data.gateways || []).length;
     const partial = declared > 0 && rowsOnBoard > 0 && matrixPublishers.size < declared;
     const msg = `R2: coverage - required invariant branch(es) never exercised by this bundle: ${missing.join(", ")}`;
@@ -1525,18 +1588,28 @@ export function checkConsistency(data, app, opts = {}) {
   return { errors, warnings, cover, CHECK_BRANCHES, REQUIRED, REQUIRED_ALWAYS };
 }
 
-/* CLI: node site/check-consistency.mjs [data.json] */
+/* CLI: node site/check-consistency.mjs [--suite <id>] [--root <dir>] [data.json] */
 // Real paths on both sides: through a symlink the two differ, and the check would exit 0 having checked nothing.
 if (existsSync(process.argv[1] ?? "") && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  const bundle = process.argv[2] || join(HERE, "data.json");
+  const argv = process.argv.slice(2);
+  let suite = null, root = ROOT;
+  const positional = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === "--suite" && argv[i + 1]) suite = argv[++i];
+    else if (argv[i].startsWith("--suite=")) suite = argv[i].slice("--suite=".length);
+    else if (argv[i] === "--root" && argv[i + 1]) root = argv[++i];
+    else if (argv[i].startsWith("--root=")) root = argv[i].slice("--root=".length);
+    else positional.push(argv[i]);
+  }
+  const bundle = positional[0] || join(HERE, suite && suite !== "llm" ? join("data", `${suite}.json`) : "data.json");
   const data = JSON.parse(readFileSync(bundle, "utf8"));
   const app = createRequire(import.meta.url)(join(HERE, "app.js"));
-  const { errors, warnings } = checkConsistency(data, app);
+  const { errors, warnings } = checkConsistency(data, app, { suite: suite || data.suite || "llm", root });
   for (const w of warnings) console.warn(`check-consistency: WARNING: ${w}`);
   if (errors.length) {
     for (const e of errors) console.error(`check-consistency: FAIL: ${e}`);
     console.error(`check-consistency: ${errors.length} structural-invariant violation(s); the build must not ship.`);
     process.exit(1);
   }
-  console.log(`check-consistency: ${data.gateways.length} gateways - invariants C1-C9 and oracle checks R1-R4 hold (${warnings.length} warning(s))`);
+  console.log(`check-consistency: ${data.gateways.length} gateways (${suite || data.suite || "llm"}) - invariants C1-C10 and oracle checks R1-R4 hold (${warnings.length} warning(s))`);
 }

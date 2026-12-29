@@ -31,12 +31,36 @@ import { snapshotCellCoords, isScopedRelativeTo, layerScopedMatrix, isCandidateC
 import { applyRunReview } from "./run-reviews.mjs";
 import { canonicalCellState, METRIC_STATES } from "./states.mjs";
 import { instrumentOf } from "./check-consistency.mjs";
-import { sealMetric, sealFrontier, sealRungs, makeSource, SWEEP, UNGATED_LAT_FIELDS, UNGATED_COST_FIELDS, DEFAULT_BOUND_MS, frontierAt, UNGATED_STREAM_FIELDS, isMetricField, zeroNoteFor, BOUND_ZERO_REASONS } from "./seal.mjs";
+import { sealMetric, sealFrontier, sealRungs, makeSource, SWEEP, sweepTokensFor, UNGATED_LAT_FIELDS, UNGATED_COST_FIELDS, DEFAULT_BOUND_MS, frontierAt, UNGATED_STREAM_FIELDS, isMetricField, zeroNoteFor, BOUND_ZERO_REASONS } from "./seal.mjs";
+import { loadSuite } from "./suites.mjs";
+import { deriveTier1aFeatures, isPrimaryPair } from "./suite-registry.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = process.argv[2] || join(HERE, "..");
-const OUT = process.argv[3] || HERE;
-const activeFieldPath = join(ROOT, "results", "active-field.json");
+function parseCliArgs(argv) {
+  let suite = process.env.OTB_SUITE || "llm";
+  const positional = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === "--suite" && argv[i + 1]) {
+      suite = argv[++i];
+    } else if (argv[i].startsWith("--suite=")) {
+      suite = argv[i].slice("--suite=".length);
+    } else {
+      positional.push(argv[i]);
+    }
+  }
+  return { suite, root: positional[0] || join(HERE, ".."), out: positional[1] || HERE };
+}
+const CLI = parseCliArgs(process.argv.slice(2));
+const SUITE_ID = CLI.suite;
+const IS_LLM = SUITE_ID === "llm";
+const ROOT = CLI.root;
+const OUT = CLI.out;
+const SUITE_SPEC = loadSuite(SUITE_ID, ROOT);
+const SUITE_SWEEP = sweepTokensFor(SUITE_SPEC);
+const SUITE_DEFAULT_BOUND_MS = SUITE_SPEC.default_bound_ms !== undefined ? SUITE_SPEC.default_bound_ms : DEFAULT_BOUND_MS;
+const activeFieldPath = IS_LLM
+  ? join(ROOT, "results", "active-field.json")
+  : join(ROOT, "results", `active-field.${SUITE_ID}.json`);
 /* RANK BASELINE MODE. The board's rank-movement marker compares today's rows with the published
    August 2026 field. Rather than re-deriving August numbers by hand, gen-data runs ITSELF a second time
    with OTB_BASELINE_RUNS naming the exact sha256s of that field's raw runs, so the baseline rows are
@@ -51,11 +75,11 @@ if (activeField && (!/^[a-f0-9]{40}$/.test(activeField.engine_commit) || !Number
 }
 // THE BOARD'S ENGINE AND THE PINNED INSTRUMENT ARE ONE FACT. When they disagree every row is blanked as
 // "awaiting" while each check still passes, which is how a green deploy shipped an empty board.
-const enginePinPath = join(ROOT, "ENGINE_PIN");
+const enginePinPath = IS_LLM ? join(ROOT, "ENGINE_PIN") : join(ROOT, `ENGINE_PIN.${SUITE_ID}`);
 if (activeField && existsSync(enginePinPath)) {
   const pinned = readFileSync(enginePinPath, "utf8").split(/\s+/)[0];
   if (pinned !== activeField.engine_commit) {
-    throw new Error(`results/active-field.json engine_commit ${activeField.engine_commit} differs from ENGINE_PIN ${pinned}`);
+    throw new Error(`${activeFieldPath} engine_commit ${activeField.engine_commit} differs from ${enginePinPath} ${pinned}`);
   }
 }
 
@@ -95,8 +119,8 @@ const GATEWAY_HOURLY_USD = Number(process.env.GATEWAY_HOURLY_USD || 0.1632);
    render as free, the best possible result, while ranking last. `rps_per_dollar` keeps its 0 because
    zero requests per dollar genuinely is zero. 0 is a number; n/a is not. */
 function costLanes(cell) {
-  const r = frontierAt((cell || {}).frontier, DEFAULT_BOUND_MS);
-  const pricedBoundDesc = DEFAULT_BOUND_MS == null ? "the unbounded peak" : `the ${DEFAULT_BOUND_MS} ms bound`;
+  const r = frontierAt((cell || {}).frontier, SUITE_DEFAULT_BOUND_MS);
+  const pricedBoundDesc = SUITE_DEFAULT_BOUND_MS == null ? "the unbounded peak" : `the ${SUITE_DEFAULT_BOUND_MS} ms bound`;
   /* AN ABSENT RATE IS NOT A ZERO RATE, AND BOTH LANES USED TO SAY IT WAS.
      `rate` collapsed "no measurement" into the same 0 as "measured zero", and that 0 went through
      `sealMetric` with no absence - emerging CERTIFIED. On the 2026-07-31 board one-api, plano and
@@ -143,7 +167,7 @@ function costLanes(cell) {
             : null),
       },
     ),
-    priced_at_bound_ms: DEFAULT_BOUND_MS,
+    priced_at_bound_ms: SUITE_DEFAULT_BOUND_MS,
     gateway_hourly_usd: GATEWAY_HOURLY_USD,
   };
 }
@@ -222,10 +246,24 @@ function gatewayManifestDir(key) {
   if (existsSync(join(archivedGatewaysDir, key, "definition.json"))) return join(archivedGatewaysDir, key);
   return join(gatewaysDir, key);
 }
+function gatewayHasSuite(key, suiteId) {
+  if (suiteId === "llm") return true;
+  const dir = gatewayManifestDir(key);
+  if (existsSync(join(dir, "suites", `${suiteId}.json`))) return true;
+  try {
+    const def = JSON.parse(readFileSync(join(dir, "definition.json"), "utf8"));
+    if (def && def.suites && typeof def.suites === "object" && def.suites[suiteId]) return true;
+  } catch { /* ignore */ }
+  const snapDir = join(ROOT, SUITE_SPEC.snapshot_dir || `results/snapshots/${suiteId}`);
+  if (existsSync(snapDir) && readdirSync(snapDir).some((f) => f.startsWith(`result_${key}_`) && f.endsWith(".json"))) return true;
+  return false;
+}
 const activeGatewayKeys = existsSync(gatewaysDir)
   ? readdirSync(gatewaysDir).filter((d) => {
       try {
-        return d !== "archived" && statSync(join(gatewaysDir, d)).isDirectory() && existsSync(join(gatewaysDir, d, "definition.json"));
+        return d !== "archived" && statSync(join(gatewaysDir, d)).isDirectory()
+          && existsSync(join(gatewaysDir, d, "definition.json"))
+          && gatewayHasSuite(d, SUITE_ID);
       } catch { return false; }
     }).sort()
   : [];
@@ -260,7 +298,7 @@ function readJson(path) {
   }
 }
 
-const SNAP_DIR = join(ROOT, "results", "snapshots");
+const SNAP_DIR = join(ROOT, SUITE_SPEC.snapshot_dir || (IS_LLM ? "results/snapshots" : `results/snapshots/${SUITE_ID}`));
 const withdrawnPath = join(ROOT, "results", "withdrawn-runs.json");
 const withdrawnRuns = existsSync(withdrawnPath) ? JSON.parse(readFileSync(withdrawnPath, "utf8")).runs : {};
 // A baseline run that is missing would silently shift every other row's old position. A withdrawn one is not
@@ -291,6 +329,8 @@ function resolvedSnapshot(key) {
     // A CANDIDATE CHECK (run-field.py --candidate-image; results/candidates/) is never a published result,
     // even if one is copied here by mistake.
     if (isCandidateCheck(snap)) { console.warn(`gen-data: ignoring candidate-check snapshot ${f} (not a published result)`); continue; }
+    const snapSuite = snap.suite || (IS_LLM ? "llm" : SUITE_ID);
+    if (snapSuite !== SUITE_ID) continue;
     snap.__file = f;
     snap.__ms = snap.measured_at ? Date.parse(snap.measured_at) : 0;
     // An unparseable stamp cannot be ordered: NaN compares false against everything, so a scoped re-run
@@ -394,9 +434,11 @@ const allGateways = gatewayKeys.map((key) => {
     // weeks are different statements.
     first_commit: starsSnap[key]?.first_commit ?? null,
   };
-  for (const suite of SUITES) {
-    const j = readJson(join(ROOT, "results", suite, `${key}.json`));
-    if (j) g[suite] = j;
+  if (IS_LLM) {
+    for (const suite of SUITES) {
+      const j = readJson(join(ROOT, "results", suite, `${key}.json`));
+      if (j) g[suite] = j;
+    }
   }
   // ---- snapshot artifact (task #65): the SINGLE self-describing per-gateway run ------------------
   // Prefer the NEWEST snapshot (results/snapshots/result_<key>_<measured_at>.json) as the source of the
@@ -525,25 +567,34 @@ const allGateways = gatewayKeys.map((key) => {
       const r = g.matrix.upstreams?.[egress]?.cells?.[ingress]?.__run;
       return r ? [r.build ?? null, r.measured_at ?? null] : [build, at];
     };
-    const bc = bestCell(g.matrix);
-    if (bc) g.best_cell = sealPerfCell(bc, { ingress: bc.dialect, egress: bc.dialect, dialect: bc.dialect },
-      makeSource("matrix", SWEEP.DIAGONAL, ...stampOf(bc.dialect, bc.dialect)), bc.absences);
+    const bc = bestCell(g.matrix, SUITE_SPEC);
+    if (bc) {
+      const bcPath = IS_LLM
+        ? { ingress: bc.dialect, egress: bc.dialect, dialect: bc.dialect }
+        : { ingress: bc.ingress, egress: bc.egress, dialect: `${bc.ingress}>${bc.egress}` };
+      g.best_cell = sealPerfCell(bc, bcPath,
+        makeSource("matrix", SUITE_SWEEP.primary, ...stampOf(bc.egress, bc.ingress)), bc.absences);
+    }
     // THE DOLLAR LANES RIDE ON THE CELL THEY DESCRIBE, derived from its own frontier reading at the
     // default bound. The matrix cells get theirs once they are sealed, below: Same and Custom read them.
     if (g.best_cell) Object.assign(g.best_cell, costLanes(g.best_cell));
-    // The gateway's TRANSLATION cell (openai in -> best non-openai egress).
-    const tc = translationCell(g.matrix);
+    // The gateway's TRANSLATION / BRIDGE cell.
+    const tc = translationCell(g.matrix, SUITE_SPEC);
     if (tc) g.translation_cell = sealPerfCell(tc, { ingress: tc.ingress, egress: tc.egress },
-      makeSource("matrix", SWEEP.TRANSLATION, ...stampOf(tc.egress, tc.ingress)), tc.absences);
-    // STREAMING projection (matrix single source): the BEST DIAGONAL cell's streaming - the SAME
-    // (ingress==egress) cell the headline perf is projected from (one source of truth). Only when the
-    // diagonal ACTUALLY STREAMED (stream_served===true); a non-streaming cell leaves g.streaming absent.
+      makeSource("matrix", SUITE_SWEEP.bridge, ...stampOf(tc.egress, tc.ingress)), tc.absences);
+    // STREAMING projection (matrix single source): the representative cell's streaming - the SAME
+    // cell the headline perf is projected from (one source of truth). Only when the cell ACTUALLY
+    // STREAMED (stream_served===true); a non-streaming cell leaves g.streaming absent.
     if (bc) {
-      const cell = g.matrix.upstreams?.[bc.dialect]?.cells?.[bc.dialect];
+      const cell = g.matrix.upstreams?.[bc.egress]?.cells?.[bc.ingress];
       if (cell && cell.stream && cell.stream.stream_served === true) {
-        g.streaming = sealStreaming(cell.stream, bc.dialect,
-          makeSource("matrix", SWEEP.STREAM_DIAGONAL, ...stampOf(bc.dialect, bc.dialect)), cell.absences);
+        const sPath = IS_LLM ? bc.dialect : { ingress: bc.ingress, egress: bc.egress, dialect: `${bc.ingress}>${bc.egress}` };
+        g.streaming = sealStreaming(cell.stream, sPath,
+          makeSource("matrix", SUITE_SWEEP.stream_primary, ...stampOf(bc.egress, bc.ingress)), cell.absences);
       }
+    }
+    if (!IS_LLM) {
+      g.tier1a_features = deriveTier1aFeatures(SUITE_SPEC, g.matrix);
     }
     // MEMORY: NOT projected. Memory is measured per cell (its own cold-started, plateau-terminated
     // window on EVERY served cell) and stays per cell all the way to the reader - the board's memory lane
@@ -759,56 +810,55 @@ function addedP99Rank(rec) {
   return abs && abs.reason === "below_resolution" ? 0 : Infinity;
 }
 
-function bestCell(m) {
+function bestCell(m, suite = SUITE_SPEC) {
   if (!m.upstreams) return null;
-  const diag = [];
-  for (const [egress, up] of Object.entries(m.upstreams)) {
-    const cell = up && up.cells && up.cells[egress];        // ingress === egress
-    // ADDED LATENCY RANKS THIS CHOICE; IT DOES NOT QUALIFY THE CELL.
-    //
-    // It used to be a precondition, and that quietly deleted whole rows. A gateway with a measured
-    // throughput curve but no c=1 latency reading produced NO best_cell, so its entire Peak row read
-    // n/a - while Same mode, which reads the cell directly, showed the same numbers fine. One-API
-    // published 40 rps @ c16 and Plano 85 @ c512 on the 2026-07-29 board and both vanished from Peak,
-    // which is the board disagreeing with itself about a cell it measured.
-    //
-    // A cell qualifies by having been SERVED and carrying perf. Latency then orders the candidates,
-    // and a cell without one sorts last rather than being struck from the list.
-    if (cell && cell.served === true && cell.perf)
-      diag.push({ ingress: egress, egress, dialect: egress, absences: cell.absences ?? null, ...cell.perf });
+  const prio = Array.isArray(suite?.representative_priority) ? suite.representative_priority : ["openai>openai"];
+  for (const coord of prio) {
+    const [ing, eg] = String(coord).split(">");
+    const cell = m.upstreams?.[eg]?.cells?.[ing];
+    if (cell && cell.served === true && cell.perf) {
+      return { ingress: ing, egress: eg, dialect: suite?.id === "llm" ? eg : coord, absences: cell.absences ?? null, ...cell.perf };
+    }
   }
-  if (!diag.length) return null;
-  const openai = diag.find((d) => d.dialect === "openai");
-  if (openai) return openai;
-  // Rank through addedP99Rank so a below-resolution p99 (the best possible reading) sorts first,
-  // not last: a null there is the engine saying "too small to weigh", never "unknown".
-  return diag.reduce((a, b) => (addedP99Rank(b) < addedP99Rank(a) ? b : a));
-}
-
-// The gateway's TRANSLATION cell for the Translation tab: openai INGRESS (fixed fair input) translated
-// to its best non-openai EGRESS. "Best" = LOWEST added latency p99 (a proxy's quality is its overhead;
-// RPS is capacity-bound and noisier). Fixing ingress to openai keeps the input side identical across
-// gateways; the egress varies and is shown as the row's path pill. Returns {ingress:"openai", egress,
-// ...perf} or null when the gateway serves no openai-in translation path.
-// The MATRIX WINS whenever it measured ANY translation cell, not only an openai-ingress one: a gateway
-// whose matrix measured translation in the other direction (anthropic in -> openai out) must not fall
-// through to the legacy xlate suite's stale number just because it lacks the fair-tier direction.
-// Selection is two tiers: the FAIR tier first (openai ingress, identical input side across gateways),
-// and only when the matrix has none of those, ANY served cross-dialect cell it did measure. The legacy
-// fallback fires only when the matrix genuinely has NO translation cell at all.
-function translationCell(m) {
-  if (!m.upstreams) return null;
-  const fair = [], any = [];
+  if (!suite || suite.id === "llm") {
+    const diag = [];
+    for (const [egress, up] of Object.entries(m.upstreams)) {
+      const cell = up && up.cells && up.cells[egress];
+      if (cell && cell.served === true && cell.perf)
+        diag.push({ ingress: egress, egress, dialect: egress, absences: cell.absences ?? null, ...cell.perf });
+    }
+    if (!diag.length) return null;
+    return diag.reduce((a, b) => (addedP99Rank(b) < addedP99Rank(a) ? b : a));
+  }
+  const cands = [];
   for (const [egress, up] of Object.entries(m.upstreams)) {
     for (const [ingress, cell] of Object.entries((up && up.cells) || {})) {
-      if (ingress === egress) continue;                     // same dialect is passthrough, not translation
+      if (cell && cell.served === true && cell.perf)
+        cands.push({ ingress, egress, dialect: `${ingress}>${egress}`, absences: cell.absences ?? null, ...cell.perf });
+    }
+  }
+  if (!cands.length) return null;
+  const primary = cands.filter((c) => isPrimaryPair(suite, c.ingress, c.egress));
+  const pool = primary.length ? primary : cands;
+  return pool.reduce((a, b) => (addedP99Rank(b) < addedP99Rank(a) ? b : a));
+}
+
+function translationCell(m, suite = SUITE_SPEC) {
+  if (!m.upstreams) return null;
+  const fair = [], any = [];
+  const defaultIn = suite?.default_pair?.ingress || "openai";
+  const defaultOut = suite?.default_pair?.egress || "openai";
+  for (const [egress, up] of Object.entries(m.upstreams)) {
+    for (const [ingress, cell] of Object.entries((up && up.cells) || {})) {
+      if (!suite || suite.id === "llm") {
+        if (ingress === egress) continue;
+      } else {
+        if (isPrimaryPair(suite, ingress, egress)) continue;
+      }
       if (!(cell && cell.served === true && cell.perf)) continue;
       const rec = { ingress, egress, absences: cell.absences ?? null, ...cell.perf };
-      // A cell qualifies when its p99 rank is real: a measured number OR a below-resolution reading
-      // (rank 0, the best outcome the rig can express). Requiring a non-null scalar here dropped the
-      // below-resolution win entirely and let the legacy xlate fallback publish over the matrix.
       if (addedP99Rank(rec) === Infinity) continue;
-      if (ingress === "openai" && egress !== "openai") fair.push(rec);
+      if (ingress === defaultIn && egress !== defaultOut) fair.push(rec);
       any.push(rec);
     }
   }
@@ -1203,6 +1253,22 @@ if (boardEngine != null) {
 
 const data = {
   active_field: activeField,
+  ...(IS_LLM ? {} : {
+    suite: SUITE_SPEC.id,
+    suite_meta: {
+      id: SUITE_SPEC.id,
+      label: SUITE_SPEC.label,
+      title: SUITE_SPEC.title,
+      route_prefix: SUITE_SPEC.route_prefix,
+      data_bundle: SUITE_SPEC.data_bundle,
+      api_prefix: SUITE_SPEC.api_prefix || `/api/v1/${SUITE_SPEC.id}`,
+      axes: SUITE_SPEC.axes,
+      frontier_bounds_ms: SUITE_SPEC.frontier_bounds_ms,
+      default_bound_ms: SUITE_DEFAULT_BOUND_MS,
+      default_pair: SUITE_SPEC.default_pair,
+      lanes: SUITE_SPEC.lanes,
+    },
+  }),
   category: "gateways", // which category bundle this is (see CATEGORIES in app.js)
   generated_at: generatedAt,
   hardware,
@@ -1227,7 +1293,7 @@ const data = {
 // named in gateways/archived.json (never hand-copied), carrying its exact engine commit, run date,
 // raw snapshot SHA-256, and drop reason.
 const archivedSpecPath = join(ROOT, "gateways", "archived.json");
-if (!BASELINE_RUNS && existsSync(archivedSpecPath)) {
+if (IS_LLM && !BASELINE_RUNS && existsSync(archivedSpecPath)) {
   const archivedSpec = JSON.parse(readFileSync(archivedSpecPath, "utf8"));
   data.archived_policy = archivedSpec.policy ?? null;
   data.archived_gateways = (archivedSpec.gateways || []).map((entry) => {
@@ -1357,7 +1423,7 @@ let thinnedFrom = 0, thinnedTo = 0;
 // nested baseline-mode run of this file, embedded so the board can say how far each row moved since then.
 // Only identity and measurement fields the table reads are kept; drawing series are dropped.
 const rankBaselinePath = join(ROOT, "results", "rank-baseline.json");
-if (!BASELINE_RUNS && existsSync(rankBaselinePath)) {
+if (IS_LLM && !BASELINE_RUNS && existsSync(rankBaselinePath)) {
   const spec = JSON.parse(readFileSync(rankBaselinePath, "utf8"));
   const collection = JSON.parse(gunzipSync(readFileSync(join(ROOT, "results", "baselines", spec.baseline, "collection.json.gz"))));
   const shas = [...new Set(collection.measurements.map((m) => String(m.run_id).slice(-64)))].filter((h) => /^[a-f0-9]{64}$/.test(h));
@@ -1385,6 +1451,8 @@ if (!BASELINE_RUNS && existsSync(rankBaselinePath)) {
 
 // Compact, not indented. The indentation was one space per level on a 14 MB document - megabytes of
 // whitespace shipped to every reader for a file no human opens by hand.
-writeFileSync(join(OUT, "data.json"), JSON.stringify(data) + "\n");
+const outFile = IS_LLM ? join(OUT, "data.json") : join(OUT, "data", `${SUITE_ID}.json`);
+mkdirSync(dirname(outFile), { recursive: true });
+writeFileSync(outFile, JSON.stringify(data) + "\n");
 if (thinnedFrom) console.log(`gen-data: rss samples ${thinnedFrom} -> ${thinnedTo} for drawing (full series stay in the snapshots)`);
-console.log(`gen-data: ${gateways.length} gateways -> ${join(OUT, "data.json")}`);
+console.log(`gen-data: ${gateways.length} gateways (${SUITE_ID}) -> ${outFile}`);

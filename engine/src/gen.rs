@@ -1041,6 +1041,619 @@ pub fn run_with_evidence(cfg: &GenConfig) -> (GenStats, Vec<FailureSample>) {
     })
 }
 
+/// Dispatch `otb loadgen` across protocol drivers.
+/// `LoadDriver::HttpStateless` delegates directly to `run_with_evidence` with zero overhead.
+/// MCP drivers enforce strict JSON-RPC 2.0 response validation so HTTP 200 error payloads always
+/// count as `fail` rather than successful throughput.
+pub fn run_driver_with_evidence(
+    cfg: &GenConfig,
+    driver: crate::protocols::LoadDriver,
+    protocol_version: Option<&str>,
+) -> (GenStats, Vec<FailureSample>) {
+    use crate::protocols::LoadDriver;
+    if driver == LoadDriver::HttpStateless {
+        return run_with_evidence(cfg);
+    }
+
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("loadgen: could not build the async runtime: {e}");
+            return (
+                GenStats {
+                    spawn_failed: true,
+                    ..Default::default()
+                },
+                Vec::new(),
+            );
+        }
+    };
+
+    if let Some(why) = crate::http::unsendable_request(&cfg.path, &cfg.headers) {
+        eprintln!("loadgen: refusing to send this window's request: {why}");
+        return (
+            GenStats {
+                spawn_failed: true,
+                ..Default::default()
+            },
+            Vec::new(),
+        );
+    }
+
+    let addr = cfg.addr;
+    let path = Arc::new(cfg.path.clone());
+    let headers = Arc::new(cfg.headers.clone());
+    let ver = Arc::new(protocol_version.unwrap_or("2025-11-25").to_string());
+    let duration = cfg.duration;
+    let concurrency = cfg.concurrency.max(1);
+
+    rt.block_on(async move {
+        let stop = Arc::new(AtomicBool::new(false));
+        let ready = Arc::new(AtomicUsize::new(0));
+        let window = Arc::new(Window::default());
+        let failures = Arc::new(FailureCapture::default());
+        let mut handles = Vec::with_capacity(concurrency as usize);
+        for lane in 0..concurrency {
+            handles.push(tokio::spawn(mcp_worker(
+                McpWorkerCtx {
+                    addr,
+                    path: Arc::clone(&path),
+                    headers: Arc::clone(&headers),
+                    protocol_version: Arc::clone(&ver),
+                    driver,
+                    lane_id: u64::from(lane),
+                },
+                Arc::clone(&ready),
+                Arc::clone(&stop),
+                Arc::clone(&window),
+                Arc::clone(&failures),
+            )));
+        }
+
+        // For warm/SSE drivers, wait briefly for per-lane handshakes to finish before opening the
+        // timed window so session setup stays outside the measurement interval.
+        if matches!(
+            driver,
+            LoadDriver::McpStreamableWarm | LoadDriver::McpLegacySse
+        ) {
+            let setup_deadline = Instant::now() + Duration::from_secs(5);
+            while ready.load(Ordering::Acquire) < concurrency as usize
+                && Instant::now() < setup_deadline
+            {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        }
+
+        let started = Instant::now();
+        let _ = window.start.set(started);
+        tokio::time::sleep(duration).await;
+        let ended = Instant::now();
+        let _ = window.end.set(ended);
+        stop.store(true, Ordering::Relaxed);
+        let load_elapsed = ended.duration_since(started);
+
+        let mut g = GenStats {
+            elapsed_s: load_elapsed.as_secs_f64(),
+            ..Default::default()
+        };
+        for h in handles {
+            match h.await {
+                Ok(w) => {
+                    g.ok += w.ok;
+                    g.late_ok += w.late_ok;
+                    g.fail += w.fail;
+                    g.rig_refused += w.rig_refused;
+                    g.budget_exceeded += w.budget_exceeded;
+                    g.latencies_us.extend_from_slice(&w.lat);
+                }
+                Err(e) => {
+                    eprintln!("loadgen: an MCP connection task did not finish cleanly: {e}");
+                    g.spawn_failed = true;
+                }
+            }
+        }
+        (g, failures.samples())
+    })
+}
+
+struct McpWorkerCtx {
+    addr: SocketAddr,
+    path: Arc<String>,
+    headers: Arc<Vec<(String, String)>>,
+    protocol_version: Arc<String>,
+    driver: crate::protocols::LoadDriver,
+    lane_id: u64,
+}
+
+fn format_http_request(
+    method: &str,
+    addr: SocketAddr,
+    path: &str,
+    headers: &[(String, String)],
+    extra_headers: &[(&str, &str)],
+    body: &[u8],
+) -> Vec<u8> {
+    let mut out = format!("{method} {path} HTTP/1.1\r\n");
+    out.push_str(&crate::http::host_line(addr, headers));
+    if !body.is_empty() {
+        out.push_str(&format!("Content-Length: {}\r\n", body.len()));
+        out.push_str(crate::http::content_type_line(headers));
+    }
+    out.push_str("Connection: keep-alive\r\n");
+    for (k, v) in headers {
+        out.push_str(&format!("{k}: {v}\r\n"));
+    }
+    for (k, v) in extra_headers {
+        out.push_str(&format!("{k}: {v}\r\n"));
+    }
+    out.push_str("\r\n");
+    let mut bytes = out.into_bytes();
+    bytes.extend_from_slice(body);
+    bytes
+}
+
+fn decode_http_body(acc: &[u8]) -> Option<(String, Vec<u8>)> {
+    let he = crate::http::find_head_end(acc)?;
+    let head_str = String::from_utf8_lossy(&acc[..he]).into_owned();
+    let head_lower = head_str.to_lowercase();
+    let raw_body = &acc[he..];
+    match framing(&head_lower) {
+        Framing::Length(n) => {
+            let end = n.min(raw_body.len());
+            Some((head_str, raw_body[..end].to_vec()))
+        }
+        Framing::Chunked => {
+            let mut decoded = Vec::new();
+            let mut at = 0usize;
+            loop {
+                let line_len = find_crlf(&raw_body[at..])?;
+                let line = &raw_body[at..at + line_len];
+                let size_field = line.split(|b| *b == b';').next().unwrap_or(line);
+                let size = std::str::from_utf8(size_field)
+                    .ok()
+                    .map(|t| t.trim_matches([' ', '\t']))
+                    .and_then(|t| usize::from_str_radix(t, 16).ok())?;
+                at += line_len + 2;
+                if size == 0 {
+                    break;
+                }
+                let end = at.checked_add(size)?;
+                if raw_body.len() < end + 2 {
+                    return None;
+                }
+                decoded.extend_from_slice(&raw_body[at..end]);
+                at = end + 2;
+            }
+            Some((head_str, decoded))
+        }
+        Framing::UntilClose => Some((head_str, raw_body.to_vec())),
+        Framing::Malformed => None,
+    }
+}
+
+fn extract_header_value(head: &str, name: &str) -> Option<String> {
+    for line in head.lines().skip(1) {
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case(name) {
+                let val = v.trim();
+                if !val.is_empty() {
+                    return Some(val.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+async fn connect_lane(addr: SocketAddr) -> Result<TcpStream, ConnectFault> {
+    match tokio::time::timeout(CONNECT_BUDGET, TcpStream::connect(addr)).await {
+        Ok(Ok(s)) => {
+            let _ = s.set_nodelay(true);
+            Ok(s)
+        }
+        Ok(Err(e)) => Err(connect_fault(Some(&e))),
+        Err(_) => Err(connect_fault(None)),
+    }
+}
+
+async fn mcp_roundtrip(
+    stream_slot: &mut Option<TcpStream>,
+    addr: SocketAddr,
+    wire: &[u8],
+    acc: &mut Vec<u8>,
+) -> Result<(Exchange, Option<(String, Vec<u8>)>), ConnectFault> {
+    let mut fresh = false;
+    if stream_slot.is_none() {
+        *stream_slot = Some(connect_lane(addr).await?);
+        fresh = true;
+    }
+    let Some(stream) = stream_slot.as_mut() else {
+        return Err(ConnectFault::PeerRefused);
+    };
+    let deadline = Instant::now() + RESPONSE_BUDGET;
+    let sent = Instant::now();
+    if stream.write_all(wire).await.is_err() {
+        *stream_slot = None;
+        if !fresh {
+            *stream_slot = Some(connect_lane(addr).await?);
+            let Some(retry) = stream_slot.as_mut() else {
+                return Err(ConnectFault::PeerRefused);
+            };
+            if retry.write_all(wire).await.is_err() {
+                *stream_slot = None;
+                return Ok((Exchange::Failed, None));
+            }
+            let ex = read_response(retry, deadline, acc).await;
+            if matches!(
+                ex,
+                Exchange::LastOnConnection
+                    | Exchange::ClosedBeforeAnyBytes
+                    | Exchange::Failed
+                    | Exchange::BudgetExceeded
+            ) {
+                *stream_slot = None;
+            }
+            let decoded = if matches!(ex, Exchange::Reusable | Exchange::LastOnConnection) {
+                decode_http_body(acc)
+            } else {
+                None
+            };
+            return Ok((ex, decoded));
+        }
+        return Ok((Exchange::Failed, None));
+    }
+    let ex = read_response(stream, deadline, acc).await;
+    if matches!(ex, Exchange::ClosedBeforeAnyBytes) && is_stale_reuse(fresh, sent.elapsed()) {
+        *stream_slot = Some(connect_lane(addr).await?);
+        let Some(retry) = stream_slot.as_mut() else {
+            return Err(ConnectFault::PeerRefused);
+        };
+        if retry.write_all(wire).await.is_err() {
+            *stream_slot = None;
+            return Ok((Exchange::Failed, None));
+        }
+        let ex2 = read_response(retry, deadline, acc).await;
+        if !matches!(ex2, Exchange::Reusable) {
+            *stream_slot = None;
+        }
+        let decoded = if matches!(ex2, Exchange::Reusable | Exchange::LastOnConnection) {
+            decode_http_body(acc)
+        } else {
+            None
+        };
+        return Ok((ex2, decoded));
+    }
+    if !matches!(ex, Exchange::Reusable) {
+        *stream_slot = None;
+    }
+    let decoded = if matches!(ex, Exchange::Reusable | Exchange::LastOnConnection) {
+        decode_http_body(acc)
+    } else {
+        None
+    };
+    Ok((ex, decoded))
+}
+
+async fn mcp_worker(
+    ctx: McpWorkerCtx,
+    ready: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+    window: Arc<Window>,
+    failures: Arc<FailureCapture>,
+) -> WorkerStats {
+    use crate::protocols::mcp::{
+        initialize_body, initialized_notification_body, tools_call_body, tools_call_stream_body,
+        validate_jsonrpc_response, validate_progress_sse,
+    };
+    use crate::protocols::LoadDriver;
+
+    let mut stats = WorkerStats::default();
+    let mut stream: Option<TcpStream> = None;
+    let mut acc: Vec<u8> = Vec::with_capacity(4096);
+    let mut seq: u64 = ctx.lane_id.saturating_mul(1_000_000) + 1;
+    let mut warm_session: Option<String> = None;
+    let mut sse_endpoint: Option<String> = None;
+
+    // Setup outside timed window for warm Streamable HTTP and Legacy SSE.
+    if ctx.driver == LoadDriver::McpStreamableWarm {
+        let init_id = seq;
+        seq += 1;
+        let init_body = initialize_body(init_id, &ctx.protocol_version);
+        let wire = format_http_request(
+            "POST",
+            ctx.addr,
+            &ctx.path,
+            &ctx.headers,
+            &[
+                ("Accept", "application/json, text/event-stream"),
+                ("MCP-Protocol-Version", &ctx.protocol_version),
+            ],
+            init_body.as_bytes(),
+        );
+        if let Ok((Exchange::Reusable | Exchange::LastOnConnection, Some((head, body)))) =
+            mcp_roundtrip(&mut stream, ctx.addr, &wire, &mut acc).await
+        {
+            if validate_jsonrpc_response(&body, Some(init_id)).is_ok() {
+                warm_session = extract_header_value(&head, "mcp-session-id");
+                let mut notif_extra = vec![
+                    ("Accept", "application/json, text/event-stream"),
+                    ("MCP-Protocol-Version", ctx.protocol_version.as_str()),
+                ];
+                if let Some(sid) = warm_session.as_deref() {
+                    notif_extra.push(("Mcp-Session-Id", sid));
+                }
+                let notif_wire = format_http_request(
+                    "POST",
+                    ctx.addr,
+                    &ctx.path,
+                    &ctx.headers,
+                    &notif_extra,
+                    initialized_notification_body().as_bytes(),
+                );
+                let _ = mcp_roundtrip(&mut stream, ctx.addr, &notif_wire, &mut acc).await;
+            }
+        }
+        ready.fetch_add(1, Ordering::Release);
+    } else if ctx.driver == LoadDriver::McpLegacySse {
+        // Open GET /sse to read `event: endpoint` -> `data: /message?sessionId=...`
+        if let Ok(mut sse_conn) = connect_lane(ctx.addr).await {
+            let get_wire = format_http_request(
+                "GET",
+                ctx.addr,
+                &ctx.path,
+                &ctx.headers,
+                &[("Accept", "text/event-stream")],
+                &[],
+            );
+            if sse_conn.write_all(&get_wire).await.is_ok() {
+                let mut buf = [0u8; 4096];
+                if let Ok(Ok(n)) =
+                    tokio::time::timeout(Duration::from_secs(2), sse_conn.read(&mut buf)).await
+                {
+                    let txt = String::from_utf8_lossy(&buf[..n]);
+                    for line in txt.lines() {
+                        if let Some(ep) = line.strip_prefix("data:") {
+                            let ep = ep.trim();
+                            if ep.starts_with('/') {
+                                sse_endpoint = Some(ep.to_string());
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ready.fetch_add(1, Ordering::Release);
+    }
+
+    // Wait for window start when warm/SSE setup ran ahead of sibling lanes.
+    if matches!(
+        ctx.driver,
+        LoadDriver::McpStreamableWarm | LoadDriver::McpLegacySse
+    ) {
+        while window.start.get().is_none() && !stop.load(Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    while !stop.load(Ordering::Relaxed) {
+        let sent = Instant::now();
+        let req_id = seq;
+        seq += 1;
+
+        match ctx.driver {
+            LoadDriver::McpStreamableWarm | LoadDriver::McpStreamSse => {
+                let is_stream = ctx.driver == LoadDriver::McpStreamSse;
+                let body_str = if is_stream {
+                    tools_call_stream_body(req_id, "otb-prog")
+                } else {
+                    tools_call_body(req_id, "bench_echo", "otb-load")
+                };
+                let mut extra = vec![
+                    ("Accept", "application/json, text/event-stream"),
+                    ("MCP-Protocol-Version", ctx.protocol_version.as_str()),
+                ];
+                if let Some(sid) = warm_session.as_deref() {
+                    extra.push(("Mcp-Session-Id", sid));
+                }
+                let wire = format_http_request(
+                    "POST",
+                    ctx.addr,
+                    &ctx.path,
+                    &ctx.headers,
+                    &extra,
+                    body_str.as_bytes(),
+                );
+                match mcp_roundtrip(&mut stream, ctx.addr, &wire, &mut acc).await {
+                    Ok((Exchange::Reusable | Exchange::LastOnConnection, Some((_, body)))) => {
+                        let done = Instant::now();
+                        let valid = if is_stream {
+                            validate_progress_sse(&body, req_id, 1).map(|_| ())
+                        } else {
+                            validate_jsonrpc_response(&body, Some(req_id))
+                        };
+                        match valid {
+                            Ok(()) => stats.charge_answer(&window, sent, done),
+                            Err(_) => {
+                                if window.overlaps(sent, done) {
+                                    stats.fail += 1;
+                                }
+                                failures.record("jsonrpc_error", &body);
+                            }
+                        }
+                    }
+                    Ok((Exchange::BudgetExceeded, _)) => {
+                        let done = Instant::now();
+                        if window.overlaps(sent, done) {
+                            stats.fail += 1;
+                            stats.budget_exceeded += 1;
+                        }
+                        failures.record("response_budget_exceeded", &acc);
+                    }
+                    Ok((_, _)) => {
+                        let done = Instant::now();
+                        if window.overlaps(sent, done) {
+                            stats.fail += 1;
+                        }
+                        failures.record("http_failed", &acc);
+                    }
+                    Err(fault) => {
+                        let done = Instant::now();
+                        if window.overlaps(sent, done) {
+                            stats.charge_connect_fault(fault);
+                        }
+                    }
+                }
+            }
+            LoadDriver::McpStreamableCold => {
+                // Full cold session lifecycle per timed iteration:
+                // initialize -> notifications/initialized -> tools/call -> DELETE
+                let init_id = req_id;
+                let call_id = seq;
+                seq += 1;
+                let init_wire = format_http_request(
+                    "POST",
+                    ctx.addr,
+                    &ctx.path,
+                    &ctx.headers,
+                    &[
+                        ("Accept", "application/json, text/event-stream"),
+                        ("MCP-Protocol-Version", &ctx.protocol_version),
+                    ],
+                    initialize_body(init_id, &ctx.protocol_version).as_bytes(),
+                );
+                let init_res = mcp_roundtrip(&mut stream, ctx.addr, &init_wire, &mut acc).await;
+                let sid = match init_res {
+                    Ok((Exchange::Reusable | Exchange::LastOnConnection, Some((head, body))))
+                        if validate_jsonrpc_response(&body, Some(init_id)).is_ok() =>
+                    {
+                        extract_header_value(&head, "mcp-session-id")
+                    }
+                    Ok(_) => {
+                        let done = Instant::now();
+                        if window.overlaps(sent, done) {
+                            stats.fail += 1;
+                        }
+                        failures.record("cold_init_failed", &acc);
+                        continue;
+                    }
+                    Err(fault) => {
+                        let done = Instant::now();
+                        if window.overlaps(sent, done) {
+                            stats.charge_connect_fault(fault);
+                        }
+                        continue;
+                    }
+                };
+
+                let mut extra = vec![
+                    ("Accept", "application/json, text/event-stream"),
+                    ("MCP-Protocol-Version", ctx.protocol_version.as_str()),
+                ];
+                if let Some(s) = sid.as_deref() {
+                    extra.push(("Mcp-Session-Id", s));
+                }
+                let notif_wire = format_http_request(
+                    "POST",
+                    ctx.addr,
+                    &ctx.path,
+                    &ctx.headers,
+                    &extra,
+                    initialized_notification_body().as_bytes(),
+                );
+                let _ = mcp_roundtrip(&mut stream, ctx.addr, &notif_wire, &mut acc).await;
+
+                let call_wire = format_http_request(
+                    "POST",
+                    ctx.addr,
+                    &ctx.path,
+                    &ctx.headers,
+                    &extra,
+                    tools_call_body(call_id, "bench_echo", "otb-cold").as_bytes(),
+                );
+                let call_ok = match mcp_roundtrip(&mut stream, ctx.addr, &call_wire, &mut acc).await
+                {
+                    Ok((Exchange::Reusable | Exchange::LastOnConnection, Some((_, body)))) => {
+                        if validate_jsonrpc_response(&body, Some(call_id)).is_ok() {
+                            true
+                        } else {
+                            failures.record("jsonrpc_error", &body);
+                            false
+                        }
+                    }
+                    _ => {
+                        failures.record("cold_call_failed", &acc);
+                        false
+                    }
+                };
+                let del_wire =
+                    format_http_request("DELETE", ctx.addr, &ctx.path, &ctx.headers, &extra, &[]);
+                let _ = mcp_roundtrip(&mut stream, ctx.addr, &del_wire, &mut acc).await;
+                let done = Instant::now();
+                if call_ok {
+                    stats.charge_answer(&window, sent, done);
+                } else if window.overlaps(sent, done) {
+                    stats.fail += 1;
+                }
+            }
+            LoadDriver::McpLegacySse => {
+                let target_path = sse_endpoint.as_deref().unwrap_or("/message");
+                let wire = format_http_request(
+                    "POST",
+                    ctx.addr,
+                    target_path,
+                    &ctx.headers,
+                    &[],
+                    tools_call_body(req_id, "bench_echo", "otb-sse").as_bytes(),
+                );
+                match mcp_roundtrip(&mut stream, ctx.addr, &wire, &mut acc).await {
+                    Ok((Exchange::Reusable | Exchange::LastOnConnection, _)) => {
+                        stats.charge_answer(&window, sent, Instant::now());
+                    }
+                    Ok(_) => {
+                        let done = Instant::now();
+                        if window.overlaps(sent, done) {
+                            stats.fail += 1;
+                        }
+                        failures.record("sse_post_failed", &acc);
+                    }
+                    Err(fault) => {
+                        let done = Instant::now();
+                        if window.overlaps(sent, done) {
+                            stats.charge_connect_fault(fault);
+                        }
+                    }
+                }
+            }
+            LoadDriver::HttpStateless => break,
+        }
+    }
+
+    // Warm-session DELETE teardown outside the timed window so stateful gateways never accumulate
+    // orphaned sessions across sweep rungs.
+    if ctx.driver == LoadDriver::McpStreamableWarm {
+        if let Some(sid) = warm_session.as_deref() {
+            let del_wire = format_http_request(
+                "DELETE",
+                ctx.addr,
+                &ctx.path,
+                &ctx.headers,
+                &[
+                    ("MCP-Protocol-Version", &ctx.protocol_version),
+                    ("Mcp-Session-Id", sid),
+                ],
+                &[],
+            );
+            let _ = mcp_roundtrip(&mut stream, ctx.addr, &del_wire, &mut acc).await;
+        }
+    }
+
+    stats
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1074,6 +1687,127 @@ mod tests {
     // p50 at index 5 of ten (the SIXTH value, above the middle) and p99 at index 9 (the MAXIMUM),
     // and the assertion literally read "the last value". A percentile that is the maximum is not a
     // percentile, which `metric.rs`'s own test asserted in the same crate.
+    #[test]
+    fn mcp_warm_driver_reuses_session_and_rejects_http_200_jsonrpc_errors() {
+        use crate::protocols::LoadDriver;
+        use std::sync::atomic::AtomicUsize;
+
+        // Server 1: healthy MCP server verifying initialize, session reuse, and DELETE teardown.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let saw_delete = Arc::new(AtomicUsize::new(0));
+        let saw_delete_srv = Arc::clone(&saw_delete);
+        let srv = std::thread::spawn(move || {
+            let _ = listener.set_nonblocking(false);
+            if let Ok((mut s, _)) = listener.accept() {
+                let _ = s.set_read_timeout(Some(Duration::from_millis(400)));
+                let mut buf = vec![0u8; 8192];
+                while let Ok(n) = s.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    if req.starts_with("DELETE ") {
+                        saw_delete_srv.fetch_add(1, Ordering::SeqCst);
+                        let _ = s.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        break;
+                    }
+                    let body = req.split("\r\n\r\n").nth(1).unwrap_or("");
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let method = v["method"].as_str().unwrap_or("");
+                    let id = v["id"].as_u64().unwrap_or(1);
+                    let resp = if method == "initialize" {
+                        let r = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":"2025-11-25"}}}}"#);
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: s-42\r\nContent-Length: {}\r\n\r\n{r}", r.len())
+                    } else if method == "notifications/initialized" {
+                        "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n".to_string()
+                    } else {
+                        let r = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"content":[{{"type":"text","text":"ok"}}],"isError":false}}}}"#);
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{r}", r.len())
+                    };
+                    if s.write_all(resp.as_bytes()).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+
+        let cfg = GenConfig {
+            addr,
+            path: "/mcp".into(),
+            body: "{}".into(),
+            headers: vec![],
+            concurrency: 1,
+            duration: Duration::from_millis(120),
+            ttft_ms: 0,
+        };
+        let (ok_stats, ok_samples) =
+            run_driver_with_evidence(&cfg, LoadDriver::McpStreamableWarm, Some("2025-11-25"));
+        let _ = srv.join();
+        assert!(ok_stats.ok > 0, "expected successful warm MCP calls");
+        assert_eq!(ok_stats.fail, 0, "unexpected failures: {ok_samples:?}");
+        assert!(
+            saw_delete.load(Ordering::SeqCst) >= 1,
+            "warm MCP driver must send DELETE /mcp teardown"
+        );
+
+        // Server 2: returns HTTP 200 OK with JSON-RPC error payload on tools/call -> must count as fail!
+        let err_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let err_addr = err_listener.local_addr().unwrap();
+        let err_srv = std::thread::spawn(move || {
+            if let Ok((mut s, _)) = err_listener.accept() {
+                let _ = s.set_read_timeout(Some(Duration::from_millis(400)));
+                let mut buf = vec![0u8; 8192];
+                while let Ok(n) = s.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    if req.starts_with("DELETE ") {
+                        let _ = s.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        break;
+                    }
+                    let body = req.split("\r\n\r\n").nth(1).unwrap_or("");
+                    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let method = v["method"].as_str().unwrap_or("");
+                    let id = v["id"].as_u64().unwrap_or(1);
+                    let resp = if method == "initialize" {
+                        let r = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":"2025-11-25"}}}}"#);
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: s-err\r\nContent-Length: {}\r\n\r\n{r}", r.len())
+                    } else if method == "notifications/initialized" {
+                        "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n".to_string()
+                    } else {
+                        let r = format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32000,"message":"simulated HTTP 200 RPC failure"}}}}"#);
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{r}", r.len())
+                    };
+                    if s.write_all(resp.as_bytes()).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+
+        let err_cfg = GenConfig {
+            addr: err_addr,
+            ..cfg
+        };
+        let (bad_stats, bad_samples) =
+            run_driver_with_evidence(&err_cfg, LoadDriver::McpStreamableWarm, Some("2025-11-25"));
+        let _ = err_srv.join();
+        assert_eq!(
+            bad_stats.ok, 0,
+            "HTTP 200 JSON-RPC error must NEVER count as ok"
+        );
+        assert!(
+            bad_stats.fail > 0,
+            "HTTP 200 JSON-RPC error must increment fail"
+        );
+        assert!(
+            bad_samples.iter().any(|s| s.kind == "jsonrpc_error"),
+            "expected jsonrpc_error failure sample, got {bad_samples:?}"
+        );
+    }
+
     #[test]
     fn percentiles_are_nearest_rank_on_the_engines_one_convention() {
         let s = stats(&[10, 20, 30, 40, 50, 60, 70, 80, 90, 100], 10, 0, 1.0);

@@ -1,0 +1,56 @@
+{
+  "id": "llm",
+  "label": "LLM",
+  "title": "LLM Gateway Benchmark",
+  "route_prefix": "/llm",
+  "legacy_route_prefix": "/gateways",
+  "snapshot_dir": "results/snapshots",
+  "data_bundle": "/data.json",
+  "api_prefix": "/api/v1",
+  "axes": {
+    "ingress_label": "Client protocol",
+    "egress_label": "Upstream provider",
+    "ingress": [
+      { "id": "openai", "label": "OpenAI Chat Completions", "short": "OpenAI", "inbound_only": false },
+      { "id": "openai-responses", "label": "OpenAI Responses", "short": "Responses", "inbound_only": false },
+      { "id": "anthropic", "label": "Anthropic Messages", "short": "Anthropic", "inbound_only": false },
+      { "id": "gemini", "label": "Google Gemini", "short": "Gemini", "inbound_only": false },
+      { "id": "cohere", "label": "Cohere Chat", "short": "Cohere", "inbound_only": false },
+      { "id": "bedrock", "label": "AWS Bedrock", "short": "Bedrock", "inbound_only": false },
+      { "id": "ag-ui", "label": "AG-UI 1.0", "short": "AG-UI", "inbound_only": true },
+      { "id": "ui-message-stream", "label": "Vercel AI SDK UI Message Stream", "short": "UI Stream", "inbound_only": true }
+    ],
+    "egress": [
+      { "id": "openai", "label": "OpenAI Chat Completions", "short": "OpenAI" },
+      { "id": "openai-responses", "label": "OpenAI Responses", "short": "Responses" },
+      { "id": "anthropic", "label": "Anthropic Messages", "short": "Anthropic" },
+      { "id": "gemini", "label": "Google Gemini", "short": "Gemini" },
+      { "id": "cohere", "label": "Cohere Chat", "short": "Cohere" },
+      { "id": "bedrock", "label": "AWS Bedrock", "short": "Bedrock" }
+    ]
+  },
+  "frontier_bounds_ms": [1, 5, 10, 50, 100],
+  "default_bound_ms": null,
+  "default_pair": { "ingress": "openai", "egress": "openai" },
+  "representative_priority": [
+    "openai>openai"
+  ],
+  "representative_fallback": "lowest_added_latency_p99_diagonal",
+  "lanes": ["throughput", "frontier", "streaming", "memory", "protocols", "charts"],
+  "sweep_tokens": {
+    "primary": "6x6-diagonal",
+    "bridge": "6x6-translation",
+    "stream_primary": "6x6-stream-diagonal",
+    "stream_bridge": "6x6-stream-translation",
+    "memory": "6x6-memory-window"
+  },
+  "tier1a_features": [
+    { "feature_id": "openai_ingress", "rule": "any_served_ingress", "value": "openai" },
+    { "feature_id": "openai_responses_ingress", "rule": "any_served_ingress", "value": "openai-responses" },
+    { "feature_id": "anthropic_ingress", "rule": "any_served_ingress", "value": "anthropic" },
+    { "feature_id": "gemini_ingress", "rule": "any_served_ingress", "value": "gemini" },
+    { "feature_id": "cohere_ingress", "rule": "any_served_ingress", "value": "cohere" },
+    { "feature_id": "bedrock_ingress", "rule": "any_served_ingress", "value": "bedrock" },
+    { "feature_id": "protocol_translation", "rule": "any_served_off_diagonal" }
+  ]
+}

@@ -63,7 +63,23 @@ export const SWEEP = {
   PERF_SUITE: "perf-suite",
   XLATE_SUITE: "xlate-suite",
   STREAM_SUITE: "stream-suite",
+  MCP_PRIMARY: "mcp-4x4-primary",
+  MCP_BRIDGE: "mcp-4x4-bridge",
+  MCP_STREAM_PRIMARY: "mcp-4x4-stream-primary",
+  MCP_STREAM_BRIDGE: "mcp-4x4-stream-bridge",
+  MCP_MEMORY: "mcp-4x4-memory-window",
 };
+
+export function sweepTokensFor(suite) {
+  const t = suite && suite.sweep_tokens;
+  return {
+    primary: (t && t.primary) || SWEEP.DIAGONAL,
+    bridge: (t && t.bridge) || SWEEP.TRANSLATION,
+    stream_primary: (t && t.stream_primary) || SWEEP.STREAM_DIAGONAL,
+    stream_bridge: (t && t.stream_bridge) || SWEEP.STREAM_TRANSLATION,
+    memory: (t && t.memory) || SWEEP.MEMORY,
+  };
+}
 
 // ---- the ONE metric-field vocabulary ---------------------------------------
 // gen-data seals these, check-consistency asserts these. Both IMPORT from here, so a producer field
