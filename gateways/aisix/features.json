@@ -126,6 +126,14 @@
       "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/rerank.rs",
       "evidence_label": "aisix v1.15.0 aisix-proxy/rerank.rs"
     },
+    "decisions_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native POST /v1/decisions and POST /v1/systemone structured decision endpoints in crates/aisix-proxy/src/decisions.rs.",
+      "config_surface": "/v1/decisions, /v1/systemone",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/decisions.rs",
+      "evidence_label": "AISIX v1.15.0 decisions.rs"
+    },
     "prompt_caching": {
       "status": "yes",
       "tier": "2",
@@ -133,6 +141,14 @@
       "config_surface": "aisix-gateway bridge cache_control / usage accounting",
       "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-gateway/src/bridge.rs",
       "evidence_label": "aisix v1.15.0 aisix-gateway/bridge.rs"
+    },
+    "raw_passthrough": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native /passthrough/* path-prefix and host-based passthrough routes (PassthroughRoute) forwarding arbitrary upstream REST paths under gateway auth and observability.",
+      "config_surface": "passthrough_routes, /passthrough/*",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/passthrough_route.rs",
+      "evidence_label": "AISIX v1.15.0 passthrough_route.rs"
     },
     "fallbacks_retries": {
       "status": "yes",
@@ -246,6 +262,14 @@
       "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-mcp/src/lib.rs",
       "evidence_label": "aisix v1.15.0 aisix-mcp/lib.rs"
     },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Rewrites and serves /.well-known/agent-card.json in crates/aisix-a2a/src/bridge.rs with no AgentCardSignature JWS verification or card digest pinning.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-a2a/src/bridge.rs",
+      "evidence_label": "AISIX v1.15.0 aisix-a2a/bridge.rs"
+    },
     "virtual_keys_rbac": {
       "status": "yes",
       "tier": "2",
@@ -286,6 +310,14 @@
       "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-core/src/config.rs",
       "evidence_label": "aisix v1.15.0 aisix-core/config.rs"
     },
+    "pqc_tls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Enables hybrid post-quantum TLS 1.3 key exchange (X25519MLKEM768, SecP256r1MLKEM768) by default via post_quantum_key_exchange and key_exchange_groups in crates/aisix-gateway/src/tls_policy.rs.",
+      "config_surface": "tls.post_quantum_key_exchange, tls.key_exchange_groups",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-gateway/src/tls_policy.rs",
+      "evidence_label": "AISIX v1.15.0 tls_policy.rs"
+    },
     "inbound_sigv4": {
       "status": "no",
       "tier": "2",
@@ -309,6 +341,22 @@
       "config_surface": "observability_exporters (datadog, aliyun_sls, object_store, otlp_http)",
       "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-obs/src/sink/mod.rs",
       "evidence_label": "aisix v1.15.0 aisix-obs/sink/mod.rs"
+    },
+    "tamper_evident_audit": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Streams structured access and guardrail events to SIEM/object sinks in v1.15.0 without cryptographically hash-chained or signed tamper-evident audit records.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/tree/v1.15.0/crates/aisix-proxy/src",
+      "evidence_label": "AISIX v1.15.0 aisix-proxy/src"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Compiles policies and guardrails into the static Rust binary with no cryptographically signed dynamic plugin loader in v1.15.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/Cargo.toml",
+      "evidence_label": "AISIX v1.15.0 Cargo.toml"
     },
     "fips_140_3": {
       "status": "yes",

@@ -2,11 +2,11 @@
   "schema_version": "1.0",
   "tiers": {
     "1A": {
-      "label": "Tier 1A · Harness-verified",
+      "label": "Tier 1A \u00b7 Harness-verified",
       "description": "Auto-derived from committed benchmark snapshot matrices on the tested image or build."
     },
     "2": {
-      "label": "Tier 2 · Source-audited",
+      "label": "Tier 2 \u00b7 Source-audited",
       "description": "Audited against the pinned OSS image, tag, or commit config surface and documentation. Unverified cells stay marked '?' rather than guessed."
     }
   },
@@ -135,11 +135,25 @@
           "description": "Document/RAG reranking endpoint (/v1/rerank or /rerank) in the tested build."
         },
         {
+          "id": "decisions_api",
+          "label": "Decisions API (/v1/decisions)",
+          "short": "Decisions API",
+          "tier": "2",
+          "description": "Structured decision or classification inference endpoints (/v1/decisions, /v1/systemone, or /v1beta/decisions) in the tested build."
+        },
+        {
           "id": "prompt_caching",
           "label": "Prompt Caching",
           "short": "Prompt Cache",
           "tier": "2",
           "description": "Provider-side prompt cache control, cache breakpoints, or cache-read token accounting/passthrough in the tested build."
+        },
+        {
+          "id": "raw_passthrough",
+          "label": "Raw Provider Passthrough",
+          "short": "Passthrough",
+          "tier": "2",
+          "description": "Forwards arbitrary provider-native REST endpoints transparently under gateway auth, logging, or governance without requiring a typed protocol codec."
         }
       ]
     },
@@ -266,6 +280,13 @@
           "description": "Cryptographic or catalog-snapshot pinning of MCP tool definitions with drift detection, freeze, or quarantine before dispatch to the LLM."
         },
         {
+          "id": "agent_card_pinning",
+          "label": "A2A Agent Card Pinning / Verification",
+          "short": "Card Pinning",
+          "tier": "2",
+          "description": "Cryptographic signature verification (A2A AgentCardSignature JWS / RFC 8785 JCS) or SPKI/digest pinning of remote A2A Agent Cards to prevent agent spoofing or rug-pulls."
+        },
+        {
           "id": "virtual_keys_rbac",
           "label": "Virtual Keys & RBAC",
           "short": "Keys & RBAC",
@@ -301,6 +322,13 @@
           "description": "Mutual TLS client-certificate authentication on ingress listeners and/or upstream connections."
         },
         {
+          "id": "pqc_tls",
+          "label": "Hybrid Post-Quantum TLS (ML-KEM)",
+          "short": "PQ TLS",
+          "tier": "2",
+          "description": "Hybrid post-quantum TLS key exchange (e.g. X25519MLKEM768 or SecP256r1MLKEM768) supported in TLS handshakes on the pinned release."
+        },
+        {
           "id": "inbound_sigv4",
           "label": "Inbound AWS SigV4 Auth",
           "short": "Inbound SigV4",
@@ -320,6 +348,20 @@
           "short": "Audit / SIEM",
           "tier": "2",
           "description": "Structured immutable audit logging or streaming export to SIEM / S3 / Splunk / Datadog / Kafka."
+        },
+        {
+          "id": "tamper_evident_audit",
+          "label": "Tamper-Evident Audit Chain",
+          "short": "Audit Chain",
+          "tier": "2",
+          "description": "Cryptographically hash-chained or signed audit log entries enabling verifiable tamper and deletion detection (distinct from plain structured log/SIEM export)."
+        },
+        {
+          "id": "signed_plugins",
+          "label": "Signed Plugins / Extensions",
+          "short": "Signed Plugins",
+          "tier": "2",
+          "description": "Cryptographic signature verification (Ed25519, Cosign/Sigstore, or pinned publisher keys) of dynamically loaded plugins, hooks, or Wasm extensions before execution."
         },
         {
           "id": "fips_140_3",

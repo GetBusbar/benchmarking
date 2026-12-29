@@ -126,6 +126,14 @@
       "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
       "evidence_label": "crates/gateway/src/routes/external.rs"
     },
+    "decisions_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "crates/gateway/src/routes/external.rs registers no /v1/decisions or /v1/systemone structured decision endpoint in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "TensorZero 2026.6.0 routes/external.rs"
+    },
     "prompt_caching": {
       "status": "yes",
       "tier": "2",
@@ -133,6 +141,14 @@
       "config_surface": "usage.provider_cache_read_input_tokens / cost pointers",
       "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/providers/anthropic.rs",
       "evidence_label": "crates/tensorzero-core/src/providers/anthropic.rs"
+    },
+    "raw_passthrough": {
+      "status": "no",
+      "tier": "2",
+      "summary": "crates/gateway/src/routes/external.rs serves typed TensorZero and OpenAI-compatible inference, batch, and feedback endpoints only with no arbitrary raw provider REST passthrough.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "TensorZero 2026.6.0 routes/external.rs"
     },
     "fallbacks_retries": {
       "status": "yes",
@@ -246,6 +262,14 @@
       "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-mcp/src/handler.rs",
       "evidence_label": "crates/tensorzero-mcp/src/handler.rs"
     },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A protocol routing or Agent Card verification in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "TensorZero 2026.6.0 routes/external.rs"
+    },
     "virtual_keys_rbac": {
       "status": "no",
       "tier": "2",
@@ -286,6 +310,14 @@
       "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/main.rs",
       "evidence_label": "crates/gateway/src/main.rs"
     },
+    "pqc_tls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "crates/Cargo.toml compiles rustls 0.23 with aws_lc_rs, whose DEFAULT_KX_GROUPS includes hybrid post-quantum X25519MLKEM768 key exchange.",
+      "config_surface": "rustls 0.23 aws_lc_rs (X25519MLKEM768)",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/Cargo.toml",
+      "evidence_label": "TensorZero 2026.6.0 crates/Cargo.toml"
+    },
     "inbound_sigv4": {
       "status": "no",
       "tier": "2",
@@ -309,6 +341,22 @@
       "config_surface": null,
       "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/db/clickhouse/mod.rs",
       "evidence_label": "crates/tensorzero-core/src/db/clickhouse/mod.rs"
+    },
+    "tamper_evident_audit": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Logs inferences and feedback to ClickHouse/PostgreSQL without cryptographic hash-chaining or per-record signatures.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "TensorZero 2026.6.0 routes/external.rs"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Ships as a statically compiled Rust gateway binary with no dynamic plugin loader or cryptographic plugin signature verification.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/Cargo.toml",
+      "evidence_label": "TensorZero 2026.6.0 gateway/Cargo.toml"
     },
     "fips_140_3": {
       "status": "no",

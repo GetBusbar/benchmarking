@@ -126,6 +126,14 @@
       "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins/ai-protocols",
       "evidence_label": "APISIX 3.21.0 ai-protocols"
     },
+    "decisions_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/decisions or /v1/systemone structured decision endpoint in APISIX 3.21.0 ai-proxy plugins.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
+      "evidence_label": "APISIX 3.21.0 apisix/plugins/"
+    },
     "prompt_caching": {
       "status": "yes",
       "tier": "2",
@@ -133,6 +141,14 @@
       "config_surface": "ai-proxy / ai-protocols llm_cache_* variables",
       "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/ai-proxy/base.lua",
       "evidence_label": "APISIX 3.21.0 ai-proxy/base.lua"
+    },
+    "raw_passthrough": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native generic HTTP reverse-proxy routing (proxy_pass) forwards arbitrary upstream REST endpoints through APISIX auth, rate-limit, and logging plugins.",
+      "config_surface": "routes[].uri, routes[].upstream",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/init.lua",
+      "evidence_label": "APISIX 3.21.0 apisix/init.lua"
     },
     "fallbacks_retries": {
       "status": "yes",
@@ -246,6 +262,14 @@
       "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/openapi-to-mcp.lua",
       "evidence_label": "APISIX 3.21.0 openapi-to-mcp.lua"
     },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A protocol plugin or Agent Card cryptographic signature verification in Apache APISIX 3.21.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
+      "evidence_label": "APISIX 3.21.0 apisix/plugins/"
+    },
     "virtual_keys_rbac": {
       "status": "yes",
       "tier": "2",
@@ -286,6 +310,14 @@
       "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/ssl.lua",
       "evidence_label": "APISIX 3.21.0 ssl.lua"
     },
+    "pqc_tls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "APISIX-Runtime 1.4.2 in release 3.21.0 upgrades OpenSSL to 3.5.9 and adds hybrid post-quantum group X25519MLKEM768 to the default TLS 1.3 key shares.",
+      "config_surface": "OpenSSL 3.5.9 default TLS 1.3 X25519MLKEM768",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/CHANGELOG.md",
+      "evidence_label": "APISIX 3.21.0 CHANGELOG.md"
+    },
     "inbound_sigv4": {
       "status": "no",
       "tier": "2",
@@ -309,6 +341,22 @@
       "config_surface": "splunk-hec-logging / kafka-logger / datadog / syslog",
       "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/splunk-hec-logging.lua",
       "evidence_label": "APISIX 3.21.0 splunk-hec-logging.lua"
+    },
+    "tamper_evident_audit": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Provides SIEM log-shipping plugins (Splunk, Kafka, Datadog, Syslog) in 3.21.0 with no cryptographically hash-chained or signed tamper-evident audit log.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
+      "evidence_label": "APISIX 3.21.0 apisix/plugins/"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Loads Lua plugins, external plugin runners, and Proxy-Wasm files from disk without cryptographic signature verification in APISIX 3.21.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugin.lua",
+      "evidence_label": "APISIX 3.21.0 apisix/plugin.lua"
     },
     "fips_140_3": {
       "status": "no",

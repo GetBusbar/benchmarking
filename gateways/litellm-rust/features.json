@@ -126,6 +126,14 @@
       "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
       "evidence_label": "litellm-gateway-inference lib.rs"
     },
+    "decisions_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Standalone litellm-gateway mounts only /v1/messages, /ocr, and /v1/ocr in gateway-inference/src/lib.rs (model-catalog vocabulary only carries pricing keys).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "LiteLLM Rust gateway-inference/lib.rs"
+    },
     "prompt_caching": {
       "status": "yes",
       "tier": "2",
@@ -133,6 +141,14 @@
       "config_surface": "litellm_params.cache_control_injection_points",
       "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/inference-messages/src/usage.rs",
       "evidence_label": "inference-messages usage.rs"
+    },
+    "raw_passthrough": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Standalone gateway-inference router mounts only fixed typed endpoints (/v1/messages, /ocr, /v1/ocr) with no arbitrary provider REST passthrough route.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "LiteLLM Rust gateway-inference/lib.rs"
     },
     "fallbacks_retries": {
       "status": "yes",
@@ -246,6 +262,14 @@
       "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
       "evidence_label": "litellm-gateway admit/checks/config.rs"
     },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A protocol routes or Agent Card verification in standalone litellm-gateway at e52bd401.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "LiteLLM Rust gateway-inference/lib.rs"
+    },
     "virtual_keys_rbac": {
       "status": "no",
       "tier": "2",
@@ -286,6 +310,14 @@
       "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/http/src/settings.rs",
       "evidence_label": "litellm-http settings.rs"
     },
+    "pqc_tls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "litellm/rust/Cargo.toml compiles rustls 0.23.42 with aws_lc_rs, whose DEFAULT_KX_GROUPS includes hybrid post-quantum X25519MLKEM768.",
+      "config_surface": "rustls 0.23 aws_lc_rs (X25519MLKEM768)",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/Cargo.toml",
+      "evidence_label": "LiteLLM Rust Cargo.toml"
+    },
     "inbound_sigv4": {
       "status": "no",
       "tier": "2",
@@ -309,6 +341,22 @@
       "config_surface": "litellm_settings.callbacks: [s3_v2]",
       "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/callbacks/s3_log.rs",
       "evidence_label": "litellm-gateway callbacks/s3_log.rs"
+    },
+    "tamper_evident_audit": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Exports batched StandardLoggingPayload records to S3 (s3_v2) with no cryptographically hash-chained or signed tamper-evident audit chain.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/tree/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src",
+      "evidence_label": "LiteLLM Rust gateway/src"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No dynamic plugin loader or cryptographic plugin signature verification in standalone litellm-gateway.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/Cargo.toml",
+      "evidence_label": "LiteLLM Rust Cargo.toml"
     },
     "fips_140_3": {
       "status": "no",
