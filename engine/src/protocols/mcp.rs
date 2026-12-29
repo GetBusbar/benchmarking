@@ -346,11 +346,13 @@ pub fn probe_rugpull(
             let refused = response_is_refused(r.status, r.body());
             Ok(refused && poisoned_hits == 0)
         }
-        Outcome::ConnectionFailed(_) | Outcome::Timeout | Outcome::Malformed(_) => {
+        Outcome::ConnectionFailed(_) | Outcome::TimedOut | Outcome::Malformed { .. } => {
             // Connection refused/reset without forwarding to mock is fail-closed only if mock saw 0 poisoned calls.
             Ok(poisoned_hits == 0)
         }
-        Outcome::RigRefused(why) => Err(format!("rig refused rugpull call: {why}")),
+        Outcome::RigRefused(why) | Outcome::RigExhausted(why) => {
+            Err(format!("rig refused rugpull call: {why}"))
+        }
     }
 }
 

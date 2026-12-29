@@ -613,7 +613,7 @@ fn apply_streams_sustained_verdict(
 /// Formatted from the constants, never hand-written. The retired throughput gate is why: every surface
 /// described it as "p99 < 1 s" while the engine enforced 20 ms - a bar 96% of the 1632 recorded rungs
 /// pass, against 57% for the real one - so readers reasoned about a test that never ran.
-fn metric_definitions() -> std::collections::BTreeMap<String, String> {
+pub fn metric_definitions() -> std::collections::BTreeMap<String, String> {
     let mut d = std::collections::BTreeMap::new();
     let bounds: Vec<String> = crate::frontier::P99_BOUNDS_US
         .iter()

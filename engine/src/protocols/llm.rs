@@ -62,7 +62,7 @@ impl ProtocolDriver for LlmProtocolDriver {
         } else {
             ctx.path.to_string()
         };
-        let body = ingress.probe_body("gpt-4o-mini");
+        let body = ingress.body("gpt-4o-mini");
         let mut headers = ingress.auth_headers(ctx.auth);
         headers.extend(ctx.headers.iter().cloned());
         match http::post_json(
@@ -96,27 +96,29 @@ impl ProtocolDriver for LlmProtocolDriver {
                 },
                 format!("HTTP {}", resp.status),
             )),
-            Outcome::RigRefused(why) => ProbeResult::plain(CellOutcome::untestable(
-                cell.clone(),
-                format!("rig refused request: {why}"),
-            )),
+            Outcome::RigRefused(why) | Outcome::RigExhausted(why) => {
+                ProbeResult::plain(CellOutcome::untestable(
+                    cell.clone(),
+                    format!("rig refused request: {why}"),
+                ))
+            }
             Outcome::ConnectionFailed(why) => ProbeResult::plain(CellOutcome::not_served(
                 cell.clone(),
                 Verdict::Failed,
                 Evidence::default(),
                 format!("connection failed: {why}"),
             )),
-            Outcome::Timeout => ProbeResult::plain(CellOutcome::not_served(
+            Outcome::TimedOut => ProbeResult::plain(CellOutcome::not_served(
                 cell.clone(),
                 Verdict::Failed,
                 Evidence::default(),
                 "probe timed out",
             )),
-            Outcome::Malformed(why) => ProbeResult::plain(CellOutcome::not_served(
+            Outcome::Malformed { message, .. } => ProbeResult::plain(CellOutcome::not_served(
                 cell.clone(),
                 Verdict::Failed,
                 Evidence::default(),
-                format!("malformed response: {why}"),
+                format!("malformed response: {message}"),
             )),
         }
     }
@@ -132,7 +134,7 @@ impl ProtocolDriver for LlmProtocolDriver {
             driver: LoadDriver::HttpStateless,
             path: resolved_path,
             headers: Vec::new(),
-            body: dialect.probe_body("gpt-4o-mini"),
+            body: dialect.body("gpt-4o-mini"),
             protocol_version: None,
         }
     }
