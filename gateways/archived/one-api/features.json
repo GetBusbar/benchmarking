@@ -54,18 +54,18 @@
       "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
       "evidence_label": "router/relay.go"
     },
-    "x402": {
-      "status": "no",
-      "tier": "2",
-      "summary": "router/relay.go exposes no HTTP 402 (x402) pay-per-request challenge or facilitator verification in One-API v0.6.10.",
-      "config_surface": null,
-      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
-      "evidence_label": "router/relay.go"
-    },
     "ap2": {
       "status": "no",
       "tier": "2",
       "summary": "router/relay.go exposes no Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router/relay.go exposes no HTTP 402 (x402) pay-per-request challenge or facilitator verification in One-API v0.6.10.",
       "config_surface": null,
       "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
       "evidence_label": "router/relay.go"
@@ -238,6 +238,14 @@
       "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
       "evidence_label": "router/relay.go"
     },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No MCP gateway plane or MCP tool pinning in router/relay.go at One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
     "virtual_keys_rbac": {
       "status": "yes",
       "tier": "2",
@@ -277,6 +285,14 @@
       "config_surface": null,
       "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/main.go",
       "evidence_label": "main.go"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound caller AWS SigV4 authentication middleware in router/relay.go at One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
     },
     "secrets_vault": {
       "status": "no",

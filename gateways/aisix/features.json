@@ -54,18 +54,18 @@
       "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/lib.rs",
       "evidence_label": "aisix v1.15.0 aisix-proxy/lib.rs"
     },
-    "x402": {
-      "status": "no",
-      "tier": "2",
-      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification in aisix-proxy/src/lib.rs at v1.15.0.",
-      "config_surface": null,
-      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/lib.rs",
-      "evidence_label": "aisix v1.15.0 aisix-proxy/lib.rs"
-    },
     "ap2": {
       "status": "no",
       "tier": "2",
       "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in aisix-proxy/src/lib.rs (or aisix-a2a) at v1.15.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/lib.rs"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification in aisix-proxy/src/lib.rs at v1.15.0.",
       "config_surface": null,
       "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/lib.rs",
       "evidence_label": "aisix v1.15.0 aisix-proxy/lib.rs"
@@ -238,6 +238,14 @@
       "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-pii-core/src/lib.rs",
       "evidence_label": "aisix v1.15.0 aisix-pii-core/lib.rs"
     },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No cryptographic SHA-256 MCP tool pinning or schema drift quarantine in crates/aisix-mcp/src/lib.rs at v1.15.0 (supports per-caller tool ACLs).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-mcp/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-mcp/lib.rs"
+    },
     "virtual_keys_rbac": {
       "status": "yes",
       "tier": "2",
@@ -277,6 +285,14 @@
       "config_surface": "upstream.tls.client_cert_file / etcd.tls",
       "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-core/src/config.rs",
       "evidence_label": "aisix v1.15.0 aisix-core/config.rs"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound caller AWS SigV4 verification in AISIX v1.15.0 (crates/aisix-gateway/src/aws_auth.rs signs outbound Bedrock requests only).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-gateway/src/aws_auth.rs",
+      "evidence_label": "aisix v1.15.0 aws_auth.rs"
     },
     "secrets_vault": {
       "status": "no",

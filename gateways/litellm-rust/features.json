@@ -54,18 +54,18 @@
       "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
       "evidence_label": "litellm-gateway-inference lib.rs"
     },
-    "x402": {
-      "status": "no",
-      "tier": "2",
-      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification in litellm-gateway-inference/src/lib.rs at commit e52bd401.",
-      "config_surface": null,
-      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
-      "evidence_label": "litellm-gateway-inference lib.rs"
-    },
     "ap2": {
       "status": "no",
       "tier": "2",
       "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in litellm-gateway-inference/src/lib.rs at commit e52bd401.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "litellm-gateway-inference lib.rs"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification in litellm-gateway-inference/src/lib.rs at commit e52bd401.",
       "config_surface": null,
       "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
       "evidence_label": "litellm-gateway-inference lib.rs"
@@ -238,6 +238,14 @@
       "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
       "evidence_label": "litellm-gateway admit/checks/config.rs"
     },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No MCP gateway plane or MCP tool pinning in standalone litellm-gateway at commit e52bd401.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
+      "evidence_label": "litellm-gateway admit/checks/config.rs"
+    },
     "virtual_keys_rbac": {
       "status": "no",
       "tier": "2",
@@ -277,6 +285,14 @@
       "config_surface": "litellm_settings.ssl_certificate, SSL_CERTIFICATE",
       "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/http/src/settings.rs",
       "evidence_label": "litellm-http settings.rs"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound caller AWS SigV4 authentication in standalone litellm-gateway at commit e52bd401 (auth-aws signs outbound upstream requests only).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
+      "evidence_label": "litellm-gateway admit/checks/config.rs"
     },
     "secrets_vault": {
       "status": "no",

@@ -54,18 +54,18 @@
       "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/constants.lua",
       "evidence_label": "Kong 3.9.5 constants.lua"
     },
-    "x402": {
-      "status": "no",
-      "tier": "2",
-      "summary": "No official HTTP 402 (x402) payment plugin in Kong OSS 3.9.5 (kong/constants.lua) or Kong Enterprise (only third-party community plugins exist externally).",
-      "config_surface": null,
-      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/constants.lua",
-      "evidence_label": "Kong 3.9.5 constants.lua"
-    },
     "ap2": {
       "status": "no",
       "tier": "2",
       "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate plugin in Kong OSS 3.9.5 (kong/constants.lua) or Kong Enterprise.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/constants.lua",
+      "evidence_label": "Kong 3.9.5 constants.lua"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No official HTTP 402 (x402) payment plugin in Kong OSS 3.9.5 (kong/constants.lua) or Kong Enterprise (only third-party community plugins exist externally).",
       "config_surface": null,
       "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/constants.lua",
       "evidence_label": "Kong 3.9.5 constants.lua"
@@ -238,6 +238,14 @@
       "evidence_url": "https://developer.konghq.com/plugins/ai-sanitizer/",
       "evidence_label": "Kong AI Sanitizer docs (Min Version 3.10)"
     },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No MCP gateway or MCP tool pinning in Kong OSS 3.9.5 (ai-mcp-proxy requires Kong 3.12+ and does not ship tool pinning in 3.9.5).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/constants.lua",
+      "evidence_label": "Kong 3.9.5 constants.lua"
+    },
     "virtual_keys_rbac": {
       "status": "ee",
       "tier": "2",
@@ -277,6 +285,14 @@
       "config_surface": "service.client_certificate, client_ssl",
       "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/db/schema/entities/services.lua",
       "evidence_label": "Kong 3.9.5 services.lua"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound caller AWS SigV4 verification plugin in Kong OSS 3.9.5 (kong/constants.lua) or Kong Enterprise (AWS Request Signing plugin signs outbound upstream calls only).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/constants.lua",
+      "evidence_label": "Kong 3.9.5 constants.lua"
     },
     "secrets_vault": {
       "status": "ee",

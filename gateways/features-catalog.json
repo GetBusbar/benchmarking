@@ -72,18 +72,18 @@
           "description": "Zed / IBM Agent Client Protocol (ACP) IDE-to-agent JSON-RPC session mediation in the tested build."
         },
         {
-          "id": "x402",
-          "label": "x402 (HTTP 402 Payments)",
-          "short": "x402",
-          "tier": "2",
-          "description": "HTTP 402 (x402) pay-per-request payment challenge and facilitator verification protocol in the tested build."
-        },
-        {
           "id": "ap2",
           "label": "AP2 (Agent Payments Protocol)",
           "short": "AP2",
           "tier": "2",
           "description": "Google Agent Payments Protocol (AP2) SD-JWT / mandate-based agent payment mediation over A2A in the tested build."
+        },
+        {
+          "id": "x402",
+          "label": "x402 (HTTP 402 Payments)",
+          "short": "x402",
+          "tier": "2",
+          "description": "HTTP 402 (x402) pay-per-request payment challenge and facilitator verification protocol in the tested build."
         },
         {
           "id": "realtime_ws",
@@ -259,6 +259,13 @@
           "description": "Built-in or natively integrated PII detection, masking, or redaction on prompts and responses."
         },
         {
+          "id": "mcp_tool_pinning",
+          "label": "MCP Tool Pinning / Rug-Pull Defense",
+          "short": "MCP Pinning",
+          "tier": "2",
+          "description": "Cryptographic or catalog-snapshot pinning of MCP tool definitions with drift detection, freeze, or quarantine before dispatch to the LLM."
+        },
+        {
           "id": "virtual_keys_rbac",
           "label": "Virtual Keys & RBAC",
           "short": "Keys & RBAC",
@@ -292,6 +299,13 @@
           "short": "mTLS",
           "tier": "2",
           "description": "Mutual TLS client-certificate authentication on ingress listeners and/or upstream connections."
+        },
+        {
+          "id": "inbound_sigv4",
+          "label": "Inbound AWS SigV4 Auth",
+          "short": "Inbound SigV4",
+          "tier": "2",
+          "description": "Verifies callers authenticating to the gateway with AWS IAM Signature Version 4 (AWS4-HMAC-SHA256) and payload digest integrity (excludes outbound-only Bedrock/MCP signing)."
         },
         {
           "id": "secrets_vault",

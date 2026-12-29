@@ -54,18 +54,18 @@
       "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
       "evidence_label": "wso2/api-platform gateway (ae2a5add)"
     },
-    "x402": {
-      "status": "no",
-      "tier": "2",
-      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification in gateway/ at commit ae2a5add.",
-      "config_surface": null,
-      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
-      "evidence_label": "wso2/api-platform gateway (ae2a5add)"
-    },
     "ap2": {
       "status": "no",
       "tier": "2",
       "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in gateway/ at commit ae2a5add.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
+      "evidence_label": "wso2/api-platform gateway (ae2a5add)"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification in gateway/ at commit ae2a5add.",
       "config_surface": null,
       "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
       "evidence_label": "wso2/api-platform gateway (ae2a5add)"
@@ -238,6 +238,14 @@
       "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/build-manifest.yaml",
       "evidence_label": "gateway/build-manifest.yaml"
     },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No cryptographic SHA-256 MCP tool pinning or schema drift quarantine in gateway-controller/pkg/utils/mcp_transformer.go at commit ae2a5add.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/utils/mcp_transformer.go",
+      "evidence_label": "mcp_transformer.go (2026.09.24)"
+    },
     "virtual_keys_rbac": {
       "status": "yes",
       "tier": "2",
@@ -274,6 +282,14 @@
       "status": "no",
       "tier": "2",
       "summary": "Internal xDS, policy-engine, and controller-outbound links support mTLS, but Envoy API ingress listeners (DownstreamTLS) and API upstream clusters (UpstreamTLS) do not expose client-certificate mTLS in this commit.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/config/config.go",
+      "evidence_label": "gateway-controller/pkg/config/config.go"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound caller AWS SigV4 authentication middleware in wso2/api-platform gateway/ at commit ae2a5add.",
       "config_surface": null,
       "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/config/config.go",
       "evidence_label": "gateway-controller/pkg/config/config.go"

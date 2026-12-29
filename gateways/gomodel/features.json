@@ -54,18 +54,18 @@
       "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
       "evidence_label": "internal/server/http.go"
     },
-    "x402": {
-      "status": "no",
-      "tier": "2",
-      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification middleware in internal/server/http.go at v0.2.15.",
-      "config_surface": null,
-      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
-      "evidence_label": "internal/server/http.go"
-    },
     "ap2": {
       "status": "no",
       "tier": "2",
       "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in internal/server/http.go at v0.2.15.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
+      "evidence_label": "internal/server/http.go"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification middleware in internal/server/http.go at v0.2.15.",
       "config_surface": null,
       "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
       "evidence_label": "internal/server/http.go"
@@ -238,6 +238,14 @@
       "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/plugins/builtin/presidio/plugin.go",
       "evidence_label": "builtin/presidio/plugin.go"
     },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No cryptographic SHA-256 MCP tool pinning or schema drift quarantine in internal/mcpgateway/tool_catalog.go at GoModel v0.2.15.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/mcpgateway/tool_catalog.go",
+      "evidence_label": "internal/mcpgateway/tool_catalog.go"
+    },
     "virtual_keys_rbac": {
       "status": "yes",
       "tier": "2",
@@ -277,6 +285,14 @@
       "config_surface": "server.tls (client_ca) + http.tls (client_cert/key)",
       "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/servertls/servertls.go",
       "evidence_label": "internal/servertls/servertls.go"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound caller AWS SigV4 authentication middleware in internal/server/http.go at GoModel v0.2.15.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
+      "evidence_label": "internal/server/http.go"
     },
     "secrets_vault": {
       "status": "ee",
