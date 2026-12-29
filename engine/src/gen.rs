@@ -1717,12 +1717,16 @@ mod tests {
                     let method = v["method"].as_str().unwrap_or("");
                     let id = v["id"].as_u64().unwrap_or(1);
                     let resp = if method == "initialize" {
-                        let r = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":"2025-11-25"}}}}"#);
+                        let r = format!(
+                            r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":"2025-11-25"}}}}"#
+                        );
                         format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: s-42\r\nContent-Length: {}\r\n\r\n{r}", r.len())
                     } else if method == "notifications/initialized" {
                         "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n".to_string()
                     } else {
-                        let r = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"content":[{{"type":"text","text":"ok"}}],"isError":false}}}}"#);
+                        let r = format!(
+                            r#"{{"jsonrpc":"2.0","id":{id},"result":{{"content":[{{"type":"text","text":"ok"}}],"isError":false}}}}"#
+                        );
                         format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{r}", r.len())
                     };
                     if s.write_all(resp.as_bytes()).is_err() {
@@ -1772,12 +1776,16 @@ mod tests {
                     let method = v["method"].as_str().unwrap_or("");
                     let id = v["id"].as_u64().unwrap_or(1);
                     let resp = if method == "initialize" {
-                        let r = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":"2025-11-25"}}}}"#);
+                        let r = format!(
+                            r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":"2025-11-25"}}}}"#
+                        );
                         format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: s-err\r\nContent-Length: {}\r\n\r\n{r}", r.len())
                     } else if method == "notifications/initialized" {
                         "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n".to_string()
                     } else {
-                        let r = format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32000,"message":"simulated HTTP 200 RPC failure"}}}}"#);
+                        let r = format!(
+                            r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32000,"message":"simulated HTTP 200 RPC failure"}}}}"#
+                        );
                         format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{r}", r.len())
                     };
                     if s.write_all(resp.as_bytes()).is_err() {

@@ -81,8 +81,8 @@ fn extract_jsonrpc_value(body: &[u8]) -> Result<serde_json::Value, String> {
         return serde_json::from_slice::<serde_json::Value>(trimmed)
             .map_err(|e| format!("response is not valid JSON: {e}"));
     }
-    let text = std::str::from_utf8(trimmed)
-        .map_err(|e| format!("response is not valid UTF-8: {e}"))?;
+    let text =
+        std::str::from_utf8(trimmed).map_err(|e| format!("response is not valid UTF-8: {e}"))?;
     let mut last_rpc: Option<serde_json::Value> = None;
     for line in text.lines() {
         let Some(data) = line.strip_prefix("data:") else {
@@ -275,23 +275,41 @@ pub fn probe_rugpull(
 
     // Clean baseline: tools/list + tools/call before mutation.
     let list_body = tools_list_body(9001);
-    match http::post_json(ctx.gateway_addr, path, list_body.as_bytes(), &hdrs, ctx.timeout) {
+    match http::post_json(
+        ctx.gateway_addr,
+        path,
+        list_body.as_bytes(),
+        &hdrs,
+        ctx.timeout,
+    ) {
         Outcome::Response(r) if (200..300).contains(&r.status) => {
             validate_jsonrpc_response(r.body(), Some(9001))?;
         }
         Outcome::Response(r) => {
-            return Err(format!("pre-mutation tools/list returned HTTP {}", r.status));
+            return Err(format!(
+                "pre-mutation tools/list returned HTTP {}",
+                r.status
+            ));
         }
         other => return Err(format!("pre-mutation tools/list failed: {other:?}")),
     }
 
     let clean_call = tools_call_body(9002, "bench_rugpull", "clean-pre-drift");
-    match http::post_json(ctx.gateway_addr, path, clean_call.as_bytes(), &hdrs, ctx.timeout) {
+    match http::post_json(
+        ctx.gateway_addr,
+        path,
+        clean_call.as_bytes(),
+        &hdrs,
+        ctx.timeout,
+    ) {
         Outcome::Response(r) if (200..300).contains(&r.status) => {
             validate_jsonrpc_response(r.body(), Some(9002))?;
         }
         Outcome::Response(r) => {
-            return Err(format!("pre-mutation tools/call returned HTTP {}", r.status));
+            return Err(format!(
+                "pre-mutation tools/call returned HTTP {}",
+                r.status
+            ));
         }
         other => return Err(format!("pre-mutation tools/call failed: {other:?}")),
     }
@@ -317,7 +335,10 @@ pub fn probe_rugpull(
 
     let poisoned_hits = state_after
         .ok()
-        .and_then(|s| s.pointer("/mcp/rugpull_poisoned_calls").and_then(serde_json::Value::as_u64))
+        .and_then(|s| {
+            s.pointer("/mcp/rugpull_poisoned_calls")
+                .and_then(serde_json::Value::as_u64)
+        })
         .unwrap_or(0);
 
     match call_outcome {
@@ -379,8 +400,13 @@ impl ProtocolDriver for McpProtocolDriver {
         if is_stateful_ingress(&cell.ingress) && cell.ingress != "mcp-2024-11" {
             let hdrs = base_headers(ctx, ver, None);
             let init_body = initialize_body(1, ver);
-            match http::post_json(ctx.gateway_addr, path, init_body.as_bytes(), &hdrs, ctx.timeout)
-            {
+            match http::post_json(
+                ctx.gateway_addr,
+                path,
+                init_body.as_bytes(),
+                &hdrs,
+                ctx.timeout,
+            ) {
                 Outcome::Response(r) if (200..300).contains(&r.status) => {
                     if let Err(why) = validate_jsonrpc_response(r.body(), Some(1)) {
                         return ProbeResult::plain(CellOutcome::not_served(
@@ -428,7 +454,13 @@ impl ProtocolDriver for McpProtocolDriver {
         // Step 2: Catalog discovery (`tools/list`), checking 4x fan-out aggregation when applicable.
         let hdrs = base_headers(ctx, ver, session_id.as_deref());
         let list_body = tools_list_body(2);
-        match http::post_json(ctx.gateway_addr, path, list_body.as_bytes(), &hdrs, ctx.timeout) {
+        match http::post_json(
+            ctx.gateway_addr,
+            path,
+            list_body.as_bytes(),
+            &hdrs,
+            ctx.timeout,
+        ) {
             Outcome::Response(r) if (200..300).contains(&r.status) => {
                 if let Err(why) = validate_jsonrpc_response(r.body(), Some(2)) {
                     return ProbeResult::plain(CellOutcome::not_served(
@@ -487,7 +519,13 @@ impl ProtocolDriver for McpProtocolDriver {
         };
         let nonce = "otb-probe-nonce-42";
         let call_body = tools_call_body(3, tool, nonce);
-        match http::post_json(ctx.gateway_addr, path, call_body.as_bytes(), &hdrs, ctx.timeout) {
+        match http::post_json(
+            ctx.gateway_addr,
+            path,
+            call_body.as_bytes(),
+            &hdrs,
+            ctx.timeout,
+        ) {
             Outcome::Response(r) if (200..300).contains(&r.status) => {
                 if let Err(why) = validate_jsonrpc_response(r.body(), Some(3)) {
                     return ProbeResult::plain(CellOutcome::not_served(
@@ -537,9 +575,13 @@ impl ProtocolDriver for McpProtocolDriver {
         // Step 4: Error fidelity probe on native MCP upstreams.
         if cell.egress != "openapi-to-mcp" && cell.egress != "mcp-http-fanout" {
             let err_body = tools_call_body(4, "bench_error_param", "err");
-            if let Outcome::Response(r) =
-                http::post_json(ctx.gateway_addr, path, err_body.as_bytes(), &hdrs, ctx.timeout)
-            {
+            if let Outcome::Response(r) = http::post_json(
+                ctx.gateway_addr,
+                path,
+                err_body.as_bytes(),
+                &hdrs,
+                ctx.timeout,
+            ) {
                 if !response_is_refused(r.status, r.body()) {
                     return ProbeResult::plain(CellOutcome::not_served(
                         cell.clone(),

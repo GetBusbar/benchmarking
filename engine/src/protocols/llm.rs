@@ -65,7 +65,13 @@ impl ProtocolDriver for LlmProtocolDriver {
         let body = ingress.probe_body("gpt-4o-mini");
         let mut headers = ingress.auth_headers(ctx.auth);
         headers.extend(ctx.headers.iter().cloned());
-        match http::post_json(ctx.gateway_addr, &path, body.as_bytes(), &headers, ctx.timeout) {
+        match http::post_json(
+            ctx.gateway_addr,
+            &path,
+            body.as_bytes(),
+            &headers,
+            ctx.timeout,
+        ) {
             Outcome::Response(resp) if (200..300).contains(&resp.status) => {
                 if let Some(why) = ingress.nonstream_response_problem(resp.body()) {
                     ProbeResult::plain(CellOutcome::not_served(

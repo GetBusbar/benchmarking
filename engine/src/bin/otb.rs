@@ -296,14 +296,11 @@ fn main() -> ExitCode {
                 Ok(v) => v,
                 Err(why) => return usage_error(&format!("otb loadgen: {why}")),
             };
-            let driver: otb_engine::protocols::LoadDriver = match driver_raw
-                .as_deref()
-                .unwrap_or("http-stateless")
-                .parse()
-            {
-                Ok(d) => d,
-                Err(why) => return usage_error(&format!("otb loadgen: {why}")),
-            };
+            let driver: otb_engine::protocols::LoadDriver =
+                match driver_raw.as_deref().unwrap_or("http-stateless").parse() {
+                    Ok(d) => d,
+                    Err(why) => return usage_error(&format!("otb loadgen: {why}")),
+                };
             let addr = match args.get(1).and_then(|a| a.parse().ok()) {
                 Some(a) => a,
                 None => {
@@ -375,7 +372,9 @@ fn main() -> ExitCode {
             let gw = args.get(1).and_then(|a| a.parse().ok());
             let mk = args.get(2).and_then(|a| a.parse().ok());
             let (Some(gateway_addr), Some(mock_addr)) = (gw, mk) else {
-                eprintln!("usage: otb smoke [--suite <id>] <gateway ip:port> <mock ip:port> [model]");
+                eprintln!(
+                    "usage: otb smoke [--suite <id>] <gateway ip:port> <mock ip:port> [model]"
+                );
                 return ExitCode::from(2);
             };
             if suite_id != "llm" {

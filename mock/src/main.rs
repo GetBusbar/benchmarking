@@ -952,7 +952,9 @@ async fn handle(
                 return Ok(Response::builder()
                     .status(hyper::StatusCode::PAYLOAD_TOO_LARGE)
                     .header("content-type", "application/json")
-                    .body(Full::new(Bytes::from_static(b"{\"error\":\"payload too large\"}")).boxed())
+                    .body(
+                        Full::new(Bytes::from_static(b"{\"error\":\"payload too large\"}")).boxed(),
+                    )
                     .unwrap());
             }
         };
