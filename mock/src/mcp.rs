@@ -32,6 +32,7 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
 pub type OutBody = http_body_util::combinators::BoxBody<Bytes, Infallible>;
+type SseTx = mpsc::Sender<Result<Frame<Bytes>, Infallible>>;
 
 const SUPPORTED_VERSIONS: [&str; 5] = [
     "2026-07-28",
@@ -54,7 +55,7 @@ pub struct McpState {
     up_calls: [AtomicU64; 4],
     sse_calls: AtomicU64,
     openapi_calls: AtomicU64,
-    sse_sessions: Mutex<HashMap<String, mpsc::Sender<Result<Frame<Bytes>, Infallible>>>>,
+    sse_sessions: Mutex<HashMap<String, SseTx>>,
 }
 
 impl McpState {
