@@ -1,0 +1,386 @@
+{
+  "schema_version": "1.0",
+  "gateway": "helicone",
+  "verified_version": "v0.2.0-beta.30",
+  "verified_pin": "https://github.com/Helicone/ai-gateway@081f310be779f27122e6038e81e2359c44db4ecb",
+  "source_ref": "https://github.com/Helicone/ai-gateway/tree/081f310be779f27122e6038e81e2359c44db4ecb",
+  "audited_at": "2026-12-29",
+  "features": {
+    "mcp": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router_details.rs registers only OpenAI-compatible router and provider-prefixed proxy paths with no MCP server proxy or tool gateway in v0.2.0-beta.30 (Helicone's separate MCP server only queries observability logs).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/router/router_details.rs",
+      "evidence_label": "ai-gateway/src/router/router_details.rs"
+    },
+    "a2a": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router_details.rs registers no A2A agent card discovery or task mediation routes in v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/router/router_details.rs",
+      "evidence_label": "ai-gateway/src/router/router_details.rs"
+    },
+    "ag_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router_details.rs registers no AG-UI event stream protocol routes in v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/router/router_details.rs",
+      "evidence_label": "ai-gateway/src/router/router_details.rs"
+    },
+    "vercel_ui_stream": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream protocol handler in Helicone AI Gateway v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/tree/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src",
+      "evidence_label": "Helicone v0.2.0-beta.30 src/"
+    },
+    "ap2_x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router_details.rs registers no AP2 or HTTP 402 (x402) agent payment mediation in v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/router/router_details.rs",
+      "evidence_label": "ai-gateway/src/router/router_details.rs"
+    },
+    "realtime_ws": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No OpenAI /v1/realtime WebSocket proxy in v0.2.0-beta.30 (websocket.rs is only an outbound client to the Helicone control plane).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/control_plane/websocket.rs",
+      "evidence_label": "ai-gateway/src/control_plane/websocket.rs"
+    },
+    "webrtc_realtime": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router_details.rs serves HTTP inference proxy routes only with no WebRTC realtime transport or signaling in v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/router/router_details.rs",
+      "evidence_label": "ai-gateway/src/router/router_details.rs"
+    },
+    "embeddings": {
+      "status": "no",
+      "tier": "2",
+      "summary": "EndpointRoute in endpoints/mod.rs only registers chat/completions for unified and router APIs; no first-class embeddings endpoint handler in v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/endpoints/mod.rs",
+      "evidence_label": "ai-gateway/src/endpoints/mod.rs"
+    },
+    "audio_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "EndpointType::Audio exists as a placeholder enum, but only ChatCompletions is implemented in EndpointRoute with no /v1/audio/* handlers in v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/endpoints/mod.rs",
+      "evidence_label": "ai-gateway/src/endpoints/mod.rs"
+    },
+    "images_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "EndpointType::Image exists as a placeholder enum, but only ChatCompletions is implemented in EndpointRoute with no /v1/images/* handlers in v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/endpoints/mod.rs",
+      "evidence_label": "ai-gateway/src/endpoints/mod.rs"
+    },
+    "batch_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/batches or /v1/files asynchronous batch endpoints in v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/endpoints/mod.rs",
+      "evidence_label": "ai-gateway/src/endpoints/mod.rs"
+    },
+    "rerank_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/rerank endpoint in v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/endpoints/mod.rs",
+      "evidence_label": "ai-gateway/src/endpoints/mod.rs"
+    },
+    "prompt_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Maps Bedrock response usage.cache_read_input_tokens into OpenAI prompt_tokens_details.cached_tokens in the Bedrock mapper (does not inject or translate CachePoint breakpoints).",
+      "config_surface": "prompt_tokens_details.cached_tokens",
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/middleware/mapper/bedrock.rs",
+      "evidence_label": "ai-gateway/src/middleware/mapper/bedrock.rs"
+    },
+    "fallbacks_retries": {
+      "status": "no",
+      "tier": "2",
+      "summary": "dispatcher/service.rs retries only the same selected upstream provider with exponential or constant backoff on 5xx/connect errors; v0.2.0-beta.30 implements no per-request cross-model or cross-provider fallback chain.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/dispatcher/service.rs",
+      "evidence_label": "ai-gateway/src/dispatcher/service.rs"
+    },
+    "load_balancing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Weighted (provider-weighted, model-weighted) and PeakEWMA P2C latency-aware (balanced-latency, model-latency) load balancing.",
+      "config_surface": "routers.<name>.load-balance.chat.strategy",
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/config/balance.rs",
+      "evidence_label": "ai-gateway/src/config/balance.rs"
+    },
+    "response_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Deterministic exact-match response caching middleware supporting in-memory Moka and Redis stores with cache buckets and seeds.",
+      "config_surface": "cache-store / routers.<name>.cache",
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/middleware/cache/service.rs",
+      "evidence_label": "ai-gateway/src/middleware/cache/service.rs"
+    },
+    "semantic_caching": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Only exact-match request-hash caching in v0.2.0-beta.30; no vector-similarity semantic cache in OSS or Helicone Cloud caching docs.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/middleware/cache/service.rs",
+      "evidence_label": "ai-gateway/src/middleware/cache/service.rs"
+    },
+    "circuit_breakers": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Rolling-window ErrorRatio health monitor automatically ejects unhealthy providers from load balancers and reinserts them on recovery, alongside 429 rate-limit cooldown tracking.",
+      "config_surface": "discover.monitor.health (error-ratio)",
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/discover/monitor/health/provider.rs",
+      "evidence_label": "ai-gateway/src/discover/monitor/health/provider.rs"
+    },
+    "data_residency": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS v0.2.0-beta.30 only reads AWS_REGION for Bedrock endpoints without tenant residency constraints; Helicone Cloud offers EU and US regional data residency.",
+      "config_surface": "Helicone Cloud (EU / US regions)",
+      "evidence_url": "https://docs.helicone.ai/references/data-autonomy",
+      "evidence_label": "Helicone Docs: Data Security & Privacy"
+    },
+    "semantic_routing": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Routing strategies are weighted or latency-based with no prompt-content, intent, or classifier-driven smart routing.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/router/strategy.rs",
+      "evidence_label": "ai-gateway/src/router/strategy.rs"
+    },
+    "canary_shadow": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Percentage traffic splitting across providers and models via provider-weighted and model-weighted load-balancing strategies (no async request shadowing).",
+      "config_surface": "load-balance.chat.strategy: model-weighted / provider-weighted",
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/config/balance.rs",
+      "evidence_label": "ai-gateway/src/config/balance.rs"
+    },
+    "prompt_templates": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in PromptLayer middleware fetches versioned prompt templates (prompt_id, prompt_version_id) from Helicone Jawn/S3 and renders typed {{hc:var:type}} variables.",
+      "config_surface": "helicone.features (prompts) + request prompt_id",
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/middleware/prompts/service.rs",
+      "evidence_label": "ai-gateway/src/middleware/prompts/service.rs"
+    },
+    "rate_limits": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "GCRA request rate limiting globally, per-router, and per-API-key backed by in-memory tower_governor or Redis.",
+      "config_surface": "rate-limit-store / global.rate-limit / routers.<name>.rate-limit",
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/config/rate_limit.rs",
+      "evidence_label": "ai-gateway/src/config/rate_limit.rs"
+    },
+    "cost_budget_caps": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Spend controls are not implemented in standalone v0.2.0-beta.30; Helicone Cloud custom rate limits enforce dollar/cents spend caps (u=cents).",
+      "config_surface": "Helicone-RateLimit-Policy (u=cents)",
+      "evidence_url": "https://docs.helicone.ai/features/advanced-usage/custom-rate-limits",
+      "evidence_label": "Helicone Docs: Custom Rate Limits"
+    },
+    "guardrails_hooks": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "No content safety guardrail engine in standalone v0.2.0-beta.30; Helicone Cloud provides built-in LLM Security prompt-injection and jailbreak protection.",
+      "config_surface": "Helicone-LLM-Security-Enabled (Cloud)",
+      "evidence_url": "https://docs.helicone.ai/features/advanced-usage/llm-security",
+      "evidence_label": "Helicone Docs: LLM Security"
+    },
+    "pii_redaction": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No PII detection, masking, or redaction middleware in the app.rs pipeline at v0.2.0-beta.30 or Helicone Cloud LLM Security docs.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/app.rs",
+      "evidence_label": "ai-gateway/src/app.rs"
+    },
+    "virtual_keys_rbac": {
+      "status": "no",
+      "tier": "2",
+      "summary": "auth.rs checks Helicone API key hashes against organization/router ownership in cloud/sidecar mode with no scoped virtual-key RBAC policy engine in v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/middleware/auth.rs",
+      "evidence_label": "ai-gateway/src/middleware/auth.rs"
+    },
+    "sso_oidc_jwt": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "No JWT/JWKS, OIDC, or SAML authentication in standalone v0.2.0-beta.30; SAML SSO is offered on the Helicone Enterprise plan.",
+      "config_surface": "Helicone Enterprise SAML SSO",
+      "evidence_url": "https://www.helicone.ai/pricing",
+      "evidence_label": "Helicone Pricing: Enterprise"
+    },
+    "fapi_oauth21": {
+      "status": "no",
+      "tier": "2",
+      "summary": "auth.rs validates Helicone API key hashes only with no OAuth 2.1 or FAPI 2.0 (DPoP, PAR, PKCE, RFC 9728) support in v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/middleware/auth.rs",
+      "evidence_label": "ai-gateway/src/middleware/auth.rs"
+    },
+    "scim_provisioning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No SCIM 2.0 user or group lifecycle provisioning in auth.rs at v0.2.0-beta.30 or Helicone Enterprise pricing/docs.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/middleware/auth.rs",
+      "evidence_label": "ai-gateway/src/middleware/auth.rs"
+    },
+    "mtls": {
+      "status": "no",
+      "tier": "2",
+      "summary": "ServerConfig supports server-side TLS (cert and key via RustlsConfig::from_pem_file) with no client-certificate mTLS verification.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/config/server.rs",
+      "evidence_label": "ai-gateway/src/config/server.rs"
+    },
+    "secrets_vault": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Reads provider credentials from env vars, config.yaml, or Postgres router store; no HashiCorp Vault or cloud KMS backend in v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/config/providers.rs",
+      "evidence_label": "ai-gateway/src/config/providers.rs"
+    },
+    "audit_siem": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Ships LLM request logs to Helicone Jawn/MinIO with no immutable admin audit log or SIEM exporter in v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/logger/service.rs",
+      "evidence_label": "ai-gateway/src/logger/service.rs"
+    },
+    "fips_140_3": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Builds standard Rust release binaries on Debian with no published FIPS 140-3 validated crypto module artifact at v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/Dockerfile",
+      "evidence_label": "Helicone v0.2.0-beta.30 Dockerfile"
+    },
+    "otlp_tracing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native OpenTelemetry OTLP gRPC export for traces, logs, and metrics built into crates/telemetry.",
+      "config_surface": "telemetry.exporter (otlp/both), telemetry.otlp-endpoint",
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/crates/telemetry/src/lib.rs",
+      "evidence_label": "crates/telemetry/src/lib.rs"
+    },
+    "prometheus_metrics": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Exports metrics solely via OpenTelemetry OTLP (crates/telemetry/src/lib.rs) with no Prometheus /metrics HTTP scrape endpoint in v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/crates/telemetry/src/lib.rs",
+      "evidence_label": "crates/telemetry/src/lib.rs"
+    },
+    "web_admin_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Headless Rust gateway binary serving only proxy routes and /health; web UI is a separate Helicone app.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/app.rs",
+      "evidence_label": "ai-gateway/src/app.rs"
+    },
+    "zero_db": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Runs as a standalone Rust binary in sidecar mode from config.yaml with in-memory cache and rate-limiting and no required Postgres or Redis.",
+      "config_surface": "deployment-target: sidecar (config.yaml)",
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/config/local.yaml",
+      "evidence_label": "ai-gateway/config/local.yaml"
+    },
+    "signed_sbom": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Release v0.2.0-beta.30 publishes plain .sha256 checksums via cargo-dist with no Cosign/Sigstore/GPG cryptographic signatures or SBOM.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/.github/workflows/release.yml",
+      "evidence_label": ".github/workflows/release.yml"
+    },
+    "hot_reload": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Zero-downtime dynamic router insertion and removal via Postgres LISTEN/NOTIFY (db_listener.rs) in cloud deployment mode (control-plane WebSocket syncs auth keys only; standalone local YAML requires restart).",
+      "config_surface": "deployment-target: cloud (Postgres LISTEN/NOTIFY)",
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/store/db_listener.rs",
+      "evidence_label": "ai-gateway/src/store/db_listener.rs"
+    },
+    "admin_config_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Headless data-plane binary exposing proxy routes and /health only; dynamic router updates depend on an external Helicone Cloud/Postgres control-plane WebSocket or LISTEN/NOTIFY rather than an OSS Admin API or K8s CRD controller.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/control_plane/mod.rs",
+      "evidence_label": "Helicone v0.2.0-beta.30 control_plane/mod.rs"
+    },
+    "grpc_transport": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Uses tonic solely for outbound OTLP telemetry export; gateway ingress is HTTP/HTTPS only with no gRPC inference proxy.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/app.rs",
+      "evidence_label": "ai-gateway/src/app.rs"
+    },
+    "air_gapped": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Apache-2.0 Rust gateway runs completely air-gapped in sidecar mode from local config.yaml (helicone.features: none), and optional control-plane URLs can point to a self-hosted open-source Helicone instance with zero required vendor cloud.",
+      "config_surface": "deployment-target: sidecar, helicone.features: none (or self-hosted base-url)",
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/config/local.yaml",
+      "evidence_label": "Helicone ai-gateway local.yaml"
+    },
+    "linux_binary": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Publishes x86_64-only Linux artifacts (ai-gateway-x86_64-unknown-linux-gnu.tar.xz and linux/amd64-only helicone/ai-gateway:0.2.0-beta.30 container); no official linux/arm64 binary or image at v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/.github/workflows/docker.yml",
+      "evidence_label": "Helicone v0.2.0-beta.30 docker.yml"
+    },
+    "macos_native": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official prebuilt native macOS binaries (ai-gateway-aarch64-apple-darwin.tar.xz, ai-gateway-x86_64-apple-darwin.tar.xz) plus Homebrew tap (Helicone/homebrew-tap) published on v0.2.0-beta.30.",
+      "config_surface": "ai-gateway-{aarch64,x86_64}-apple-darwin.tar.xz, Helicone/homebrew-tap",
+      "evidence_url": "https://github.com/Helicone/ai-gateway/releases/tag/v0.2.0-beta.30",
+      "evidence_label": "Helicone v0.2.0-beta.30 release"
+    },
+    "windows_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "dist-workspace.toml and release v0.2.0-beta.30 build macOS and Linux x86_64 targets only; no native Windows .exe binary.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/releases/tag/v0.2.0-beta.30",
+      "evidence_label": "Helicone v0.2.0-beta.30 release"
+    },
+    "kubernetes_helm": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official Kubernetes Helm chart for helicone/ai-gateway (charts/helicone-ai-gateway, version 0.2.0) published in Helicone/helicone-helm-v3.",
+      "config_surface": "charts/helicone-ai-gateway (Helicone/helicone-helm-v3)",
+      "evidence_url": "https://github.com/Helicone/helicone-helm-v3/tree/17735381708b0ac688d1fb883abac4e021329575/charts/helicone-ai-gateway",
+      "evidence_label": "Helicone/helicone-helm-v3 charts/helicone-ai-gateway"
+    }
+  }
+}

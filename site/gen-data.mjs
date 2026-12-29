@@ -367,6 +367,10 @@ function resolvedSnapshot(key) {
 // API call, so the bundle stays reproducible and CI needs no network. Absent file or
 // absent key degrades to null; the site renders those muted.
 const starsSnap = readJson(join(gatewaysDir, "stars.json")) || {};
+// Exact pinned release dates for each gateway's benchmarked version (gateways/release-dates.json).
+const releaseDatesSnap = readJson(join(gatewaysDir, "release-dates.json")) || {};
+const validHttpsUrl = (u) => (typeof u === "string" && /^https:\/\/[^\s"'<>]+$/.test(u) ? u : null);
+const validIsoDate = (d) => (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null);
 
 // snapshotDefinitionsByKey: gateway key -> the metric-definitions map off the SAME snapshot that
 // became that gateway's g.matrix (see the capture below). Kept OUT of the gateway object itself -
@@ -393,6 +397,8 @@ const allGateways = gatewayKeys.map((key) => {
     // renames). Rendered as a simple relative age - 43k stars over 10 years and 100 over 3
     // weeks are different statements.
     first_commit: starsSnap[key]?.first_commit ?? null,
+    release_date: validIsoDate(releaseDatesSnap[key]?.date),
+    release_url: validHttpsUrl(releaseDatesSnap[key]?.url),
   };
   for (const suite of SUITES) {
     const j = readJson(join(ROOT, "results", suite, `${key}.json`));
@@ -1147,7 +1153,7 @@ const suppressedForEngine = [];
 if (SINGLE_ENGINE && boardEngine != null) {
   const IDENTITY = new Set([
     "contributed_by", "key", "display", "lang", "cls", "repo", "version",
-    "stars", "stars_as_of", "first_commit", "engine",
+    "stars", "stars_as_of", "first_commit", "release_date", "release_url", "engine",
   ]);
   for (const g of gateways) {
     if (g.engine.current) continue;
@@ -1222,6 +1228,166 @@ const data = {
   gateways,
 };
 
+// ---- CAPABILITY MATRIX (Features tab): Tier 1A auto-derivation + Tier 2 pinned audits ----
+const orgsBook = existsSync(join(gatewaysDir, "orgs.json")) ? readJson(join(gatewaysDir, "orgs.json")) || {} : {};
+function orgFor(key, repo) {
+  const o = orgsBook[key];
+  if (!o) return repo ? { name: null, website: null, github: repo, linkedin: null, trendshift_id: null } : null;
+  return {
+    name: o.name ?? null,
+    website: o.website ?? null,
+    github: repo ?? null,
+    linkedin: o.linkedin ?? null,
+    trendshift_id: o.trendshift_id ?? null,
+  };
+}
+for (const g of gateways) {
+  const org = orgFor(g.key, g.repo);
+  if (org) g.org = org;
+}
+const featuresCatalogPath = join(gatewaysDir, "features-catalog.json");
+const featuresCatalog = !BASELINE_RUNS && existsSync(featuresCatalogPath) ? readJson(featuresCatalogPath) : null;
+if (featuresCatalog) data.features_catalog = featuresCatalog;
+
+function deriveTier1AFeatures(matrix, evidenceUrl, evidenceLabel) {
+  const mk = (status, summary, config_surface = null, anchor = null) => ({
+    status, tier: "1A", summary,
+    config_surface: status === "no" ? null : config_surface,
+    evidence_url: evidenceUrl ? (anchor ? `${evidenceUrl}#${anchor}` : evidenceUrl) : null,
+    evidence_label: evidenceLabel || "Benchmark snapshot",
+  });
+  if (!matrix || !matrix.upstreams) {
+    return {
+      sse_streaming: mk("unknown", "No benchmark snapshot available on the current engine yet.", null, "sec-streaming"),
+      openai_responses: mk("unknown", "No benchmark snapshot available on the current engine yet.", null, "sec-protocols"),
+      cross_provider_translation: mk("unknown", "No benchmark snapshot available on the current engine yet.", null, "sec-translation"),
+      multi_provider_egress: mk("unknown", "No benchmark snapshot available on the current engine yet.", null, "sec-matrix"),
+    };
+  }
+  const ups = matrix.upstreams || {};
+  let servedCount = 0;
+  const streamCells = [], respInCells = [], respOutCells = [], xlateCells = [], egressSet = new Set();
+  for (const [egress, u] of Object.entries(ups)) {
+    for (const [ingress, cell] of Object.entries((u && u.cells) || {})) {
+      if (canonicalCellState(cell) !== "served") continue;
+      servedCount++;
+      egressSet.add(egress);
+      if (cell.stream && cell.stream.stream_served === true) streamCells.push(`${ingress} -> ${egress}`);
+      if (ingress === "openai-responses") respInCells.push(`${ingress} -> ${egress}`);
+      if (egress === "openai-responses") respOutCells.push(`${ingress} -> ${egress}`);
+      if (ingress !== egress && cell.xlate_passthrough !== true) xlateCells.push(`${ingress} -> ${egress}`);
+    }
+  }
+  const egressList = [...egressSet].sort();
+  const sample = (arr) => arr.slice(0, 3).join(", ") + (arr.length > 3 ? ` (+${arr.length - 3} more)` : "");
+  return {
+    sse_streaming: streamCells.length > 0
+      ? mk("yes", `Verified SSE streaming on ${streamCells.length} of ${servedCount} served cells (${sample(streamCells)}).`, "SSE stream=true probe", "sec-streaming")
+      : mk("no", `No served cell framed SSE streaming across ${servedCount} served cells.`, null, "sec-streaming"),
+    openai_responses: (respInCells.length > 0 || respOutCells.length > 0)
+      ? mk("yes", `Verified /v1/responses on ${respInCells.length} ingress cell(s) and ${respOutCells.length} egress cell(s).`, "/v1/responses", "sec-protocols")
+      : mk("no", "No /v1/responses ingress or egress cell served in the benchmark matrix.", null, "sec-protocols"),
+    cross_provider_translation: xlateCells.length > 0
+      ? mk("yes", `Verified non-passthrough translation on ${xlateCells.length} off-diagonal cells (${sample(xlateCells)}).`, "Unified multi-provider matrix config", "sec-translation")
+      : mk("no", "No cross-provider off-diagonal translation cell verified in the benchmark matrix.", null, "sec-translation"),
+    multi_provider_egress: egressList.length >= 2
+      ? mk("yes", `Verified ${egressList.length} distinct upstream dialects from one config: ${egressList.join(", ")}.`, "Unified multi-provider matrix config", "sec-matrix")
+      : mk("no", `Only ${egressList.length} upstream dialect verified (${egressList.join(", ") || "none"}).`, null, "sec-matrix"),
+  };
+}
+
+function canonicalPinFor(key, archived = false) {
+  const dir = archived ? join(archivedGatewaysDir, key) : gatewayManifestDir(key);
+  const defPath = join(dir, "definition.json");
+  if (!existsSync(defPath)) return null;
+  let def;
+  try { def = JSON.parse(readFileSync(defPath, "utf8")); } catch { return null; }
+  if (typeof def?.launch?.image === "string" && def.launch.image.trim()) {
+    return def.launch.image.trim();
+  }
+  const repo = typeof def?.repo === "string" ? def.repo.replace(/\/+$/, "") : null;
+  if (typeof def?.launch?.commit === "string" && /^[0-9a-f]{7,40}$/i.test(def.launch.commit.trim())) {
+    return repo ? `${repo}@${def.launch.commit.trim()}` : def.launch.commit.trim();
+  }
+  const buildPath = join(dir, "build.sh");
+  if (existsSync(buildPath)) {
+    let text = "";
+    try { text = readFileSync(buildPath, "utf8"); } catch { return null; }
+    const line = text.split("\n").find((l) => /^\s*COMMIT=/.test(l));
+    if (line) {
+      const sha = line.match(/:-([0-9a-f]{7,40})\}/i) || line.match(/COMMIT=["']?([0-9a-f]{7,40})/i);
+      if (sha) return repo ? `${repo}@${sha[1]}` : sha[1];
+    }
+  }
+  return null;
+}
+
+function buildGatewayFeatures(key, { matrix, archived = false, runId = null, snapshotFile = null } = {}) {
+  const relPath = archived ? `gateways/archived/${key}/features.json` : `gateways/${key}/features.json`;
+  const diskPath = join(ROOT, relPath);
+  const tier2Doc = existsSync(diskPath) ? readJson(diskPath) : null;
+  const canonicalPin = canonicalPinFor(key, archived);
+  const verifiedPin = typeof tier2Doc?.verified_pin === "string" ? tier2Doc.verified_pin.trim() : null;
+  const pinMatches = Boolean(canonicalPin && verifiedPin && verifiedPin === canonicalPin);
+  const evidenceUrl = runId ? `/gateways/runs/${runId}` : `/gateways/${key}`;
+  const evidenceLabel = snapshotFile ? `Snapshot ${snapshotFile}` : `Current ${key} benchmark evidence`;
+  const tier1A = deriveTier1AFeatures(matrix, evidenceUrl, evidenceLabel);
+  const cells = {};
+  if (tier2Doc && tier2Doc.features) {
+    for (const [fid, entry] of Object.entries(tier2Doc.features)) {
+      if (!pinMatches && (entry.status === "yes" || entry.status === "ee")) {
+        cells[fid] = {
+          ...entry,
+          status: "unknown",
+          summary: `Pinned build drifted (${verifiedPin || "none"} != ${canonicalPin || "unknown"}); re-audit required before claiming ${entry.status}.`,
+        };
+      } else {
+        cells[fid] = entry;
+      }
+    }
+  }
+  for (const [fid, entry] of Object.entries(tier1A)) cells[fid] = entry;
+  const capabilities = {};
+  for (const [fid, entry] of Object.entries(cells)) {
+    capabilities[fid] = {
+      status: entry.status,
+      tier: entry.tier,
+      evidence_type: entry.tier === "1A" ? "harness_verified" : "source_audited",
+      verified_version: tier2Doc?.verified_version ?? null,
+      verified_pin: verifiedPin,
+      pin_matches: pinMatches,
+      config_surface: entry.config_surface ?? null,
+      summary: entry.summary ?? null,
+      evidence_url: entry.evidence_url ?? null,
+      evidence_label: entry.evidence_label ?? null,
+    };
+  }
+  return {
+    verified_version: tier2Doc?.verified_version ?? null,
+    verified_pin: verifiedPin,
+    canonical_pin: canonicalPin,
+    pin_matches: pinMatches,
+    source_ref: tier2Doc?.source_ref ?? null,
+    audited_at: tier2Doc?.audited_at ?? null,
+    file_path: relPath,
+    cells,
+    capabilities,
+  };
+}
+
+if (featuresCatalog) {
+  for (const g of gateways) {
+    let runId = null;
+    if (g.snapshot_file && existsSync(join(SNAP_DIR, g.snapshot_file))) {
+      const sha = createHash("sha256").update(readFileSync(join(SNAP_DIR, g.snapshot_file))).digest("hex");
+      runId = `run-${g.key}-${sha}`;
+    }
+    const built = buildGatewayFeatures(g.key, { matrix: g.matrix, archived: false, runId, snapshotFile: g.snapshot_file });
+    g.features = built;
+    g.capabilities = built.capabilities;
+  }
+}
+
 // ARCHIVED GATEWAYS (gateways/archived.json): projects archived on GitHub or inactive for 365+ days.
 // Every metric published on /gateways/archived is derived directly from the committed snapshot JSON
 // named in gateways/archived.json (never hand-copied), carrying its exact engine commit, run date,
@@ -1256,6 +1422,21 @@ if (!BASELINE_RUNS && existsSync(archivedSpecPath)) {
     // The rig's own words when it cut the sweep short, which a floor's tooltip repeats.
     const stops = Object.entries(oo.absences || {}).filter(([k]) => oo.perf && k.endsWith(".first_disqualified_conc"));
     const engineCommit = snap.rig?.engine?.commit ?? null;
+    const runId = withdrawn ? null : `run-${entry.key}-${sha256}`;
+    const matrixVerdicts = withdrawn ? null : Object.fromEntries(
+      Object.entries(ups).map(([eg, up]) => [eg, Object.fromEntries(
+        Object.entries(up?.cells || {}).map(([ing, cell]) => [ing, {
+          served: cell?.served ?? false,
+          reason: cell?.reason ?? null,
+          status: cell?.status ?? null,
+          verdict_note: cell?.verdict_note ?? null,
+          probe_note: cell?.probe_note ?? null,
+          xlate_passthrough: cell?.xlate_passthrough ?? false,
+        }])
+      )])
+    );
+    const starRec = starsSnap[entry.key] || null;
+    const archFeat = (withdrawn || !featuresCatalog) ? null : buildGatewayFeatures(entry.key, { matrix: snap.matrix, archived: true, runId, snapshotFile: entry.snapshot_file });
     return {
       key: entry.key,
       display: entry.display,
@@ -1269,7 +1450,7 @@ if (!BASELINE_RUNS && existsSync(archivedSpecPath)) {
       reason: entry.reason,
       withdrawn: withdrawn && { reason: withdrawn.reason },
       snapshot_file: withdrawn ? null : entry.snapshot_file,
-      run_id: withdrawn ? null : `run-${entry.key}-${sha256}`,
+      run_id: runId,
       sha256: withdrawn ? null : sha256,
       measured_at: snap.measured_at ?? null,
       build: snap.build ?? null,
@@ -1278,11 +1459,29 @@ if (!BASELINE_RUNS && existsSync(archivedSpecPath)) {
       engine_commit: engineCommit,
       engine_short: engineCommit ? engineCommit.slice(0, 7) : null,
       served_pairs: withdrawn ? null : servedPairs,
+      stars: withdrawn ? null : (starRec?.stars ?? null),
+      stars_as_of: withdrawn ? null : (starRec?.as_of ?? null),
+      first_commit: withdrawn ? null : (starRec?.first_commit ?? null),
+      release_date: validIsoDate(releaseDatesSnap[entry.key]?.date),
+      release_url: validHttpsUrl(releaseDatesSnap[entry.key]?.url),
+      org: withdrawn ? null : orgFor(entry.key, entry.repo),
+      features: archFeat,
+      capabilities: archFeat ? archFeat.capabilities : null,
+      matrix_verdicts: matrixVerdicts,
+      streaming_o2o: withdrawn ? null : {
+        stream_served: oo.stream?.stream_served ?? false,
+        added_ttft_p50_us: reading("stream", "added_ttft_p50_us"),
+        added_ttft_p99_us: reading("stream", "added_ttft_p99_us"),
+        added_gap_p50_us: reading("stream", "added_gap_p50_us"),
+        added_gap_p99_us: reading("stream", "added_gap_p99_us"),
+        streams_sustained: reading("stream", "streams_sustained"),
+      },
       openai_to_openai: withdrawn ? null : {
         added_latency_p50_us: reading("perf", "added_latency_p50_us"),
         added_latency_p99_us: reading("perf", "added_latency_p99_us"),
         steady_state_rss_mib: reading("memory", "steady_state_rss_mib"),
         idle_rss_mib: reading("memory", "idle_rss_mib"),
+        recovered_rss_mib: reading("memory", "recovered_rss_mib"),
         frontier: sealFrontier(oo.perf?.frontier, oo.absences),
         ...(stops.length ? { absences: Object.fromEntries(stops) } : {}),
       },

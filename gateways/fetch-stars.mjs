@@ -164,6 +164,90 @@ export async function refreshStars({
   return out;
 }
 
+function pinnedVersionAndCommit(gwDir, def) {
+  let version = null;
+  let commit = null;
+  const img = def?.launch?.image;
+  if (typeof img === "string" && img.includes(":")) {
+    const tag = img.split("@")[0].slice(img.split("@")[0].lastIndexOf(":") + 1);
+    if (tag && tag !== "latest") version = tag;
+  }
+  if (typeof def?.launch?.commit === "string" && /^[0-9a-f]{7,40}$/i.test(def.launch.commit)) {
+    commit = def.launch.commit;
+  }
+  const buildPath = join(gwDir, "build.sh");
+  if (existsSync(buildPath)) {
+    const line = readFileSync(buildPath, "utf8").split("\n").find((l) => /^\s*COMMIT=/.test(l));
+    if (line) {
+      const sha = line.match(/:-([0-9a-f]{7,40})\}/i) || line.match(/COMMIT=["']?([0-9a-f]{7,40})/i);
+      if (sha && !commit) commit = sha[1];
+      const tag = line.match(/#\s*tag\s+(\S+)/) || line.match(/#\s*(v\d[\w.+-]*)/);
+      if (tag && !version) version = tag[1];
+    }
+  }
+  return { version: version || (commit ? commit.slice(0, 7) : null), commit };
+}
+
+export async function refreshReleaseDates({
+  dir = HERE,
+  outPath = join(dir, "release-dates.json"),
+  token = process.env.GITHUB_TOKEN || "",
+  fetcher = fetch,
+  sleep = defaultSleep,
+} = {}) {
+  const existing = readExistingSnapshot(outPath);
+  const fetchOpts = { fetcher, token, sleep };
+  const dirs = [];
+  for (const d of readdirSync(dir).sort()) {
+    if (d === "archived") continue;
+    const p = join(dir, d);
+    if (statSync(p).isDirectory() && existsSync(join(p, "definition.json"))) dirs.push({ key: d, path: p });
+  }
+  const archDir = join(dir, "archived");
+  if (existsSync(archDir)) {
+    for (const d of readdirSync(archDir).sort()) {
+      const p = join(archDir, d);
+      if (statSync(p).isDirectory() && existsSync(join(p, "definition.json"))) dirs.push({ key: d, path: p });
+    }
+  }
+  const out = {};
+  for (const { key, path: gwDir } of dirs) {
+    const def = JSON.parse(readFileSync(join(gwDir, "definition.json"), "utf8"));
+    const slug = def.repo && def.repo.match(/github\.com\/([^/]+\/[^/\s#?]+)/)?.[1];
+    const { version, commit } = pinnedVersionAndCommit(gwDir, def);
+    if (!slug || !version) {
+      if (existing[key]) out[key] = existing[key];
+      continue;
+    }
+    if (existing[key] && existing[key].version === version && ISO_DATE_RE.test(existing[key].date || "")) {
+      out[key] = existing[key];
+      continue;
+    }
+    const baseTag = version.replace(/-debian$/, "");
+    const candidates = [...new Set([version, baseTag, baseTag.startsWith("v") ? baseTag.slice(1) : `v${baseTag}`, `transports/${baseTag}`])];
+    let rec = null;
+    for (const tag of candidates) {
+      try {
+        const rel = await (await ghFetch(`https://api.github.com/repos/${slug}/releases/tags/${encodeURIComponent(tag)}`, `${slug}@${tag}`, fetchOpts)).json();
+        if (rel?.published_at) {
+          rec = { version, date: rel.published_at.slice(0, 10), url: rel.html_url };
+          break;
+        }
+      } catch { /* try next candidate tag */ }
+    }
+    if (!rec && commit) {
+      const c = await (await ghFetch(`https://api.github.com/repos/${slug}/commits/${commit}`, `${slug}@${commit}`, fetchOpts)).json();
+      const dt = c?.commit?.committer?.date || c?.commit?.author?.date;
+      if (dt) rec = { version, date: dt.slice(0, 10), url: c.html_url };
+    }
+    if (rec) out[key] = rec;
+    else if (existing[key]) out[key] = existing[key];
+  }
+  writeFileSync(outPath, JSON.stringify(out, null, 2) + "\n");
+  console.log(`wrote ${Object.keys(out).length} release date entries -> ${outPath}`);
+  return out;
+}
+
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   await refreshStars({
     dir: HERE,
@@ -171,4 +255,11 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     token: process.env.GITHUB_TOKEN || "",
     refreshFirstCommit: process.argv.includes("--refresh-first-commit"),
   });
+  if (process.argv.includes("--release-dates")) {
+    await refreshReleaseDates({
+      dir: HERE,
+      outPath: join(HERE, "release-dates.json"),
+      token: process.env.GITHUB_TOKEN || "",
+    });
+  }
 }

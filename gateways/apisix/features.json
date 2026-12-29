@@ -1,0 +1,386 @@
+{
+  "schema_version": "1.0",
+  "gateway": "apisix",
+  "verified_version": "3.21.0-debian",
+  "verified_pin": "apache/apisix:3.21.0-debian@sha256:c10909c5b65eef6a20b948deace761a2a677b9824695a6ad490b8b317b421cdf",
+  "source_ref": "https://github.com/apache/apisix/tree/3.21.0",
+  "audited_at": "2026-12-29",
+  "features": {
+    "mcp": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in openapi-to-mcp plugin embeds an MCP server (Streamable HTTP and HTTP+SSE) inside APISIX to expose OpenAPI HTTP endpoints as MCP tools.",
+      "config_surface": "openapi-to-mcp plugin (transport: sse|streamable_http)",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/openapi-to-mcp.lua",
+      "evidence_label": "APISIX 3.21.0 openapi-to-mcp.lua"
+    },
+    "a2a": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Agent-to-Agent (A2A) protocol plugin in Apache APISIX 3.21.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
+      "evidence_label": "APISIX 3.21.0 plugins"
+    },
+    "ag_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AG-UI event stream protocol plugin in Apache APISIX 3.21.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
+      "evidence_label": "APISIX 3.21.0 plugins"
+    },
+    "vercel_ui_stream": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream plugin in Apache APISIX 3.21.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
+      "evidence_label": "APISIX 3.21.0 plugins/"
+    },
+    "ap2_x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AP2 or HTTP 402 (x402) autonomous agent payment plugin in Apache APISIX 3.21.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
+      "evidence_label": "APISIX 3.21.0 plugins"
+    },
+    "realtime_ws": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native bidirectional WebSocket proxying via route.enable_websocket and the websocket-proxy plugin.",
+      "config_surface": "route.enable_websocket: true / websocket-proxy plugin",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/websocket-proxy.lua",
+      "evidence_label": "APISIX 3.21.0 websocket-proxy.lua"
+    },
+    "webrtc_realtime": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No WebRTC media or SDP signaling transport plugin in Apache APISIX 3.21.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
+      "evidence_label": "APISIX 3.21.0 plugins"
+    },
+    "embeddings": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native openai-embeddings protocol adapter and openai-embeddings-to-vertex-predict converter in ai-proxy and ai-proxy-multi.",
+      "config_surface": "ai-proxy / ai-proxy-multi (openai-embeddings protocol)",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/ai-protocols/openai-embeddings.lua",
+      "evidence_label": "APISIX 3.21.0 openai-embeddings.lua"
+    },
+    "audio_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No dedicated /v1/audio/* TTS/STT protocol adapter in APISIX 3.21.0 ai-protocols.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins/ai-protocols",
+      "evidence_label": "APISIX 3.21.0 ai-protocols"
+    },
+    "images_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No dedicated /v1/images/* protocol adapter in APISIX 3.21.0 ai-protocols.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins/ai-protocols",
+      "evidence_label": "APISIX 3.21.0 ai-protocols"
+    },
+    "batch_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No async LLM Batch API (/v1/batches, /v1/files) plugin in APISIX 3.21.0 (batch-requests is generic HTTP request pipelining).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins/ai-protocols",
+      "evidence_label": "APISIX 3.21.0 ai-protocols"
+    },
+    "rerank_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/rerank document reranking protocol adapter in APISIX 3.21.0 ai-protocols.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins/ai-protocols",
+      "evidence_label": "APISIX 3.21.0 ai-protocols"
+    },
+    "prompt_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Extracts and logs provider prompt-cache token accounting (cache_read_input_tokens, cache_creation_input_tokens, cached_tokens) across Anthropic, OpenAI Chat, OpenAI Responses, and Bedrock Converse.",
+      "config_surface": "ai-proxy / ai-protocols llm_cache_* variables",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/ai-proxy/base.lua",
+      "evidence_label": "APISIX 3.21.0 ai-proxy/base.lua"
+    },
+    "fallbacks_retries": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Multi-provider priority failover and retries via ai-proxy-multi (fallback_strategy, fallback_http_statuses, max_retries, retry_on_failure_within_ms).",
+      "config_surface": "ai-proxy-multi (fallback_strategy, max_retries)",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/ai-proxy-multi.lua",
+      "evidence_label": "APISIX 3.21.0 ai-proxy-multi.lua"
+    },
+    "load_balancing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Weighted round-robin, consistent hashing, EWMA, least-conn, and multi-instance AI load balancing in core balancer and ai-proxy-multi.",
+      "config_surface": "ai-proxy-multi balancer / instances[].weight",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/ai-proxy-multi.lua",
+      "evidence_label": "APISIX 3.21.0 ai-proxy-multi.lua"
+    },
+    "response_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in ai-cache Exact (L1) SHA-256 prompt response caching in Redis plus generic HTTP proxy-cache (memory/disk).",
+      "config_surface": "ai-cache (layers: [exact]) / proxy-cache",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/ai-cache.lua",
+      "evidence_label": "APISIX 3.21.0 ai-cache.lua"
+    },
+    "semantic_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in ai-cache Semantic (L2) vector-similarity response caching using OpenAI/Azure embeddings and Redis vector search.",
+      "config_surface": "ai-cache (layers: [semantic], vector_search: redis)",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/ai-cache/semantic.lua",
+      "evidence_label": "APISIX 3.21.0 ai-cache/semantic.lua"
+    },
+    "circuit_breakers": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in api-breaker circuit-breaker plugin plus active/passive upstream health checks and ai-proxy-multi instance health tracking.",
+      "config_surface": "api-breaker plugin / upstream.checks",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/api-breaker.lua",
+      "evidence_label": "APISIX 3.21.0 api-breaker.lua"
+    },
+    "data_residency": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No dedicated geographic routing or tenant data-residency enforcement plugin in APISIX 3.21.0 beyond static per-provider region settings.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
+      "evidence_label": "APISIX 3.21.0 plugins"
+    },
+    "semantic_routing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in semantic balancer in ai-proxy-multi (balancer.algorithm: semantic) ranking instances by embedding cosine similarity against per-instance example phrases.",
+      "config_surface": "ai-proxy-multi (balancer.algorithm: semantic, semantic_opts)",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/ai-proxy/semantic.lua",
+      "evidence_label": "APISIX 3.21.0 ai-proxy/semantic.lua"
+    },
+    "canary_shadow": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in weighted/rule-based traffic splitting (traffic-split) and asynchronous request mirroring (proxy-mirror).",
+      "config_surface": "traffic-split / proxy-mirror plugins",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/traffic-split.lua",
+      "evidence_label": "APISIX 3.21.0 traffic-split.lua"
+    },
+    "prompt_templates": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in ai-prompt-template (reusable parameterized templates) and ai-prompt-decorator (prepend/append system messages).",
+      "config_surface": "ai-prompt-template / ai-prompt-decorator plugins",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/ai-prompt-template.lua",
+      "evidence_label": "APISIX 3.21.0 ai-prompt-template.lua"
+    },
+    "rate_limits": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in token rate limiting (ai-rate-limiting) plus request and concurrency rate limits (limit-count, limit-req, limit-conn) with local or Redis storage.",
+      "config_surface": "ai-rate-limiting / limit-count / limit-req",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/ai-rate-limiting.lua",
+      "evidence_label": "APISIX 3.21.0 ai-rate-limiting.lua"
+    },
+    "cost_budget_caps": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No built-in real-time USD cost calculator or hard dollar budget cap in APISIX 3.21.0 (ai-rate-limiting caps tokens only; lago plugin pushes async billing events externally).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/lago.lua",
+      "evidence_label": "APISIX 3.21.0 lago.lua"
+    },
+    "guardrails_hooks": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in ai-prompt-guard, ai-lakera-guard, ai-aws-content-moderation, ai-aliyun-content-moderation, opa, ext-plugin-*, and serverless pre/post hooks.",
+      "config_surface": "ai-prompt-guard / ai-lakera-guard / ai-*-content-moderation / opa",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/ai-prompt-guard.lua",
+      "evidence_label": "APISIX 3.21.0 ai-prompt-guard.lua"
+    },
+    "pii_redaction": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No built-in prompt/response PII redaction plugin in APISIX 3.21.0 (data-mask operates only in the log phase to scrub access logs before export, not upstream LLM payloads).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/data-mask.lua",
+      "evidence_label": "APISIX 3.21.0 data-mask.lua"
+    },
+    "virtual_keys_rbac": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Consumer credentials (key-auth, consumer_groups, consumer-restriction) paired with label-based acl, authz-casbin, authz-keycloak, and wolf-rbac.",
+      "config_surface": "key-auth / consumer_groups / acl / authz-casbin",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/acl.lua",
+      "evidence_label": "APISIX 3.21.0 acl.lua"
+    },
+    "sso_oidc_jwt": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in openid-connect, jwt-auth, saml-auth, cas-auth, and ldap-auth plugins in OSS 3.21.0.",
+      "config_surface": "openid-connect / jwt-auth / saml-auth plugins",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/openid-connect.lua",
+      "evidence_label": "APISIX 3.21.0 openid-connect.lua"
+    },
+    "fapi_oauth21": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native OAuth 2.1 and FAPI 2.0 security primitives in openid-connect: Pushed Authorization Requests (par.enabled), DPoP proof JWTs (dpop.enabled), and PKCE (use_pkce).",
+      "config_surface": "openid-connect (par.enabled, dpop.enabled, use_pkce)",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/openid-connect.lua",
+      "evidence_label": "APISIX 3.21.0 openid-connect.lua"
+    },
+    "scim_provisioning": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Absent in OSS APISIX 3.21.0; SCIM 2.0 user provisioning is provided by API7 Enterprise (API7 Gateway).",
+      "config_surface": "API7 Enterprise SCIM 2.0",
+      "evidence_url": "https://docs.api7.ai/api7-gateway/3.9.x/security-and-compliance/authenticate/scim",
+      "evidence_label": "API7 Enterprise SCIM docs"
+    },
+    "mtls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native mutual TLS client-certificate verification on ingress listeners (ssl.client.ca) and upstream mTLS client certificates (upstream.tls).",
+      "config_surface": "ssl.client / upstream.tls (apisix/ssl.lua)",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/ssl.lua",
+      "evidence_label": "APISIX 3.21.0 ssl.lua"
+    },
+    "secrets_vault": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Secrets Manager supporting HashiCorp Vault, AWS Secrets Manager, and GCP Secret Manager via $secret:// URI references.",
+      "config_surface": "$secret://vault/... / $secret://aws/... / $secret://gcp/...",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/secret/vault.lua",
+      "evidence_label": "APISIX 3.21.0 secret/vault.lua"
+    },
+    "audit_siem": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in streaming SIEM/log export plugins including splunk-hec-logging, kafka-logger, datadog, elasticsearch-logger, syslog, clickhouse-logger, and loki-logger (control-plane admin audit logs are in API7 Enterprise).",
+      "config_surface": "splunk-hec-logging / kafka-logger / datadog / syslog",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/splunk-hec-logging.lua",
+      "evidence_label": "APISIX 3.21.0 splunk-hec-logging.lua"
+    },
+    "fips_140_3": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Standard apache/apisix:3.21.0-debian ships without a FIPS 140-3 crypto module (API7 Enterprise Gateway documents FIPS 140-2 via OpenSSL 3.0, not FIPS 140-3).",
+      "config_surface": null,
+      "evidence_url": "https://docs.api7.ai/api7-gateway/3.9.x/enterprise-features/compliance",
+      "evidence_label": "API7 Enterprise compliance docs"
+    },
+    "otlp_tracing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in OpenTelemetry OTLP trace exporter plugin.",
+      "config_surface": "opentelemetry plugin",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/opentelemetry.lua",
+      "evidence_label": "APISIX 3.21.0 opentelemetry.lua"
+    },
+    "prometheus_metrics": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Prometheus metrics exporter plugin (/apisix/prometheus/metrics).",
+      "config_surface": "prometheus plugin (/apisix/prometheus/metrics)",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/prometheus.lua",
+      "evidence_label": "APISIX 3.21.0 prometheus.lua"
+    },
+    "web_admin_ui": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Not bundled in apache/apisix:3.21.0-debian (community apisix-dashboard is a separate project); integrated management Dashboard UI ships in API7 Enterprise.",
+      "config_surface": "API7 Enterprise Dashboard",
+      "evidence_url": "https://docs.api7.ai/api7-gateway/3.9.x/enterprise-features/overview",
+      "evidence_label": "API7 Enterprise overview docs"
+    },
+    "zero_db": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Runs in standalone declarative YAML mode (deployment.role: data_plane, config_provider: yaml) without etcd or any external database.",
+      "config_surface": "deployment.role: data_plane, config_provider: yaml",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/core/config_yaml.lua",
+      "evidence_label": "APISIX 3.21.0 core/config_yaml.lua"
+    },
+    "signed_sbom": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official Apache 3.21.0 source release ships ASF GPG signatures (.asc) and SHA-512 checksums, and the pinned apache/apisix:3.21.0-debian OCI image index publishes in-toto SLSA provenance v1 attestations.",
+      "config_surface": "ASF GPG .asc + SLSA provenance v1 OCI attestation",
+      "evidence_url": "https://downloads.apache.org/apisix/3.21.0/",
+      "evidence_label": "Apache APISIX 3.21.0 release"
+    },
+    "hot_reload": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Standalone YAML mode watches apisix.yaml modification time to hot-reload routes and plugins with zero downtime, alongside dynamic etcd/Admin API sync.",
+      "config_surface": "apisix/core/config_yaml.lua mtime watcher",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/core/config_yaml.lua",
+      "evidence_label": "APISIX 3.21.0 core/config_yaml.lua"
+    },
+    "admin_config_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native REST Admin API (/apisix/admin/* for routes, upstreams, consumers, SSL, and plugins) paired with official apache/apisix-ingress-controller for Kubernetes Gateway API and CRDs.",
+      "config_surface": "/apisix/admin/* REST API + apisix-ingress-controller CRDs",
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/admin",
+      "evidence_label": "APISIX 3.21.0 apisix/admin/"
+    },
+    "grpc_transport": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native HTTP/2 gRPC proxying (scheme: grpc/grpcs) plus built-in grpc-transcode and grpc-web plugins.",
+      "config_surface": "upstream.scheme: grpc / grpc-transcode / grpc-web",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/grpc-transcode.lua",
+      "evidence_label": "APISIX 3.21.0 grpc-transcode.lua"
+    },
+    "air_gapped": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Apache-2.0 gateway runs full proxy, standalone YAML or local etcd config, Admin API, consumer keys/RBAC, OIDC/SAML, and observability completely air-gapped with zero cloud control plane or license server.",
+      "config_surface": "deployment.role: data_plane (YAML) or local etcd",
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/core/config_yaml.lua",
+      "evidence_label": "APISIX 3.21.0 config_yaml.lua"
+    },
+    "linux_binary": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official multi-arch Linux x86_64 and ARM64 container image apache/apisix:3.21.0-debian plus official Linux distribution packages.",
+      "config_surface": "apache/apisix:3.21.0-debian (linux/amd64, linux/arm64)",
+      "evidence_url": "https://downloads.apache.org/apisix/3.21.0/",
+      "evidence_label": "Apache APISIX 3.21.0 downloads"
+    },
+    "macos_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Official Apache APISIX 3.21.0 releases publish source tarballs, Linux packages, and Linux container images only; no native macOS gateway binary.",
+      "config_surface": null,
+      "evidence_url": "https://downloads.apache.org/apisix/3.21.0/",
+      "evidence_label": "Apache APISIX 3.21.0 downloads"
+    },
+    "windows_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Official Apache APISIX 3.21.0 releases target Linux packages and containers only; no native Windows .exe gateway binary.",
+      "config_surface": null,
+      "evidence_url": "https://downloads.apache.org/apisix/3.21.0/",
+      "evidence_label": "Apache APISIX 3.21.0 downloads"
+    },
+    "kubernetes_helm": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official Kubernetes Helm chart maintained in apache/apisix-helm-chart (apisix and apisix-ingress-controller charts).",
+      "config_surface": "apache/apisix-helm-chart (apisix-2.9.0)",
+      "evidence_url": "https://github.com/apache/apisix-helm-chart/tree/apisix-2.9.0",
+      "evidence_label": "apache/apisix-helm-chart apisix-2.9.0"
+    }
+  }
+}

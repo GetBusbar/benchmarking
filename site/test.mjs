@@ -880,10 +880,15 @@ test("url state round-trips through /<category>/<view>?<params>", () => {
   st.cmpOpen = true;
   st.drawer = "alpha";
   const url = app.encodeUrl(st);
-  assert.ok(url.startsWith("/gateways/matrix?"), `path carries category+view: ${url}`);
+  assert.ok(url.startsWith("/llm/protocols?"), `path carries canonical view: ${url}`);
   const back = app.decodeUrl(...parts(url));
   for (const k of ["category", "view", "q", "sortCol", "sortDesc", "cmpOpen", "drawer"]) {
     assert.deepEqual(back[k], st[k], `field ${k}`);
+  }
+  // Legacy /gateways/matrix?... paths still decode identically to the canonical /llm/protocols?... path.
+  const legacyBack = app.decodeUrl("/gateways/matrix", "?" + url.split("?")[1]);
+  for (const k of ["category", "view", "q", "sortCol", "sortDesc", "cmpOpen", "drawer"]) {
+    assert.deepEqual(legacyBack[k], st[k], `legacy field ${k}`);
   }
   // The capability filters have no visible control any more, so they must NOT travel in a link: an
   // invisible filter nobody can clear hides gateways (same rule as the retired ?cls= / ?lang=).
@@ -905,11 +910,12 @@ test("default state encodes to /gateways and decodes back to defaults", () => {
   assert.equal(back.sortDesc, def.sortDesc);
   assert.equal(back.drawer, null);
   assert.deepEqual(back.cmp, []);
-  // Performance is a real tab at its own path now, no longer the landing view.
+  // Performance (Throughput) is a real tab under /llm/throughput, and legacy /gateways/performance still decodes.
   assert.equal(app.decodeUrl("/gateways/performance", "").view, "performance");
+  assert.equal(app.decodeUrl("/llm/throughput", "").view, "performance");
   const st = app.newState();
   st.view = "performance";
-  assert.equal(app.encodeUrl(st), "/gateways/performance");
+  assert.equal(app.encodeUrl(st), "/llm/throughput");
 });
 
 test("the site root is the HOME landing page, above the category nav", () => {
@@ -971,8 +977,8 @@ test("legacy hash URLs (#view=...&sort=...) still decode", () => {
   assert.equal(st.view, "matrix");
   assert.equal(st.sortCol, "mempeak");
   assert.equal(st.sortDesc, false);
-  // and re-encoding a legacy state yields the clean path form
-  assert.ok(app.encodeUrl(st).startsWith("/gateways/matrix?"));
+  // and re-encoding a legacy state yields the clean canonical path form
+  assert.ok(app.encodeUrl(st).startsWith("/llm/protocols?"));
 });
 
 test("decode rejects a bogus sort column", () => {
@@ -1039,20 +1045,17 @@ test("star counts format compactly and degrade to null", () => {
   assert.equal(app.fmtStars(undefined), null);
 });
 
-test("the unified tab order: Gateways · Memory · Performance · Frontier · Streaming · matrix · Charts · method", () => {
-  // FRONTIER SITS BESIDE PERFORMANCE, not at the end: it is the same measurement read every published way,
-  // and a reader who has just looked at a ranking at one bound is one tab away from the whole curve. The
-  // order is asserted because it is the reading order of the board, not an implementation detail.
-  //
-  // CHARTS SITS AFTER EVERY DATA TAB, next to Method. It replaced 25 static PNGs, and the reading
-  // order is "the numbers, then the same numbers as a picture" - a gallery a reader meets before
-  // knowing what is in it teaches nothing.
-  assert.deepEqual(app.VIEWS, ["gateways", "memory", "performance", "frontier", "streaming", "matrix", "charts", "archived", "method"]);
-  assert.equal(app.VIEW_LABELS.archived, "Archived");
+test("the unified tab order: Gateways · Features · Memory · Throughput · Frontier · Streaming · Protocols · Charts · Method", () => {
+  // Primary nav is Gateways | Features | LLM | Method, with LLM contextual sub-tabs
+  // (Throughput, Frontier, Streaming, Memory, Protocols, Charts). VIEWS is the full list
+  // of dashboard views in app.js.
+  assert.deepEqual(app.VIEWS, ["gateways", "features", "memory", "performance", "frontier", "streaming", "matrix", "charts", "method"]);
   assert.equal(app.VIEW_LABELS.gateways, "Gateways");
+  assert.equal(app.VIEW_LABELS.features, "Features");
   assert.equal(app.VIEW_LABELS.memory, "Memory");
-  assert.equal(app.VIEW_LABELS.performance, "Performance");
+  assert.equal(app.VIEW_LABELS.performance, "Throughput");
   assert.equal(app.VIEW_LABELS.frontier, "Frontier");
+  assert.equal(app.VIEW_LABELS.matrix, "Protocols");
   // the overview is a roster section, not a ranked perf table
   assert.ok(!app.PERF_VIEWS.has("gateways"));
   assert.ok(!(app.VIEW_SORT && "gateways" in app.VIEW_SORT));
@@ -4336,25 +4339,25 @@ test("memory Same defaults to the WIDEST-COVERAGE dialect, computed from the dat
 
 test("memory URL codec: the new modes round-trip, and old memory links keep working", () => {
   const rt = (path, qs) => app.encodeUrl({ ...app.decodeUrl(path, qs), data: null });
-  assert.equal(rt("/gateways/memory", "?mode=min"), "/gateways/memory?mode=min");
-  assert.equal(rt("/gateways/memory", "?mode=max"), "/gateways/memory?mode=max");
+  assert.equal(rt("/gateways/memory", "?mode=min"), "/llm/memory?mode=min");
+  assert.equal(rt("/gateways/memory", "?mode=max"), "/llm/memory?mode=max");
   assert.equal(rt("/gateways/memory", "?mode=custom&in=openai&out=gemini"),
-    "/gateways/memory?mode=custom&in=openai&out=gemini");
+    "/llm/memory?mode=custom&in=openai&out=gemini");
   // SAME is memory's default, so mode=same goes UNSPELLED while an explicit non-default dialect stays
   // in ?d=. Min, Max, and Custom name themselves explicitly.
-  assert.equal(rt("/gateways/memory", "?mode=same&d=anthropic"), "/gateways/memory?d=anthropic");
+  assert.equal(rt("/gateways/memory", "?mode=same&d=anthropic"), "/llm/memory?d=anthropic");
   assert.equal(app.decodeUrl("/gateways/memory", "?mode=same&d=anthropic").mode, "same");
   assert.equal(app.decodeUrl("/gateways/memory", "?mode=same&d=anthropic").sameDialect, "anthropic");
   const st = { ...app.decodeUrl("/gateways/memory", ""), data: { gateways: [memGw("a", { "openai>openai": {} })] } };
   st.sameDialect = "openai";
-  assert.equal(app.encodeUrl(st), "/gateways/memory", "the pristine memory view keeps a clean URL");
+  assert.equal(app.encodeUrl(st), "/llm/memory", "the pristine memory view keeps a clean URL");
   // Old shared links: the sort id is a URL CONTRACT and survives the column's rename.
   const old = app.decodeUrl("/gateways/memory", "?sort=mempeak&dir=asc");
   assert.equal(old.sortCol, "mempeak");
   assert.equal(old.mode, "same", "an old memory link with no mode lands on memory's default, Same");
-  // The perf lanes' encoding is untouched.
-  assert.equal(rt("/gateways/performance", "?mode=same&d=openai"), "/gateways/performance?mode=same&d=openai");
-  assert.equal(rt("/gateways/performance", ""), "/gateways/performance");
+  // The perf lanes' encoding is untouched (and legacy /gateways/performance decodes to canonical /llm/throughput).
+  assert.equal(rt("/gateways/performance", "?mode=same&d=openai"), "/llm/throughput?mode=same&d=openai");
+  assert.equal(rt("/gateways/performance", ""), "/llm/throughput");
 });
 
 test("memory degrades to the LEGACY single-window shape when the bundle has no per-cell data", () => {
@@ -6003,13 +6006,12 @@ test("every repo href escapes, and all FOUR render sites route through the one h
   const rawHrefs = src.match(/href="\$\{esc\(g\.repo\)\}"/g) || [];
   assert.equal(rawHrefs.length, 1,
     `exactly one place may interpolate a repo into an href (gwLink); found ${rawHrefs.length}`);
-  // Four call sites, no more and no fewer (comments and the definition line are excluded, so this
-  // counts real callers): the table name column, the drawer head, the protocol-matrix header and the
-  // roster row. A fifth hand-rolled anchor would fail the raw-href count above; a MISSING one would
-  // fail here, which is the direction a refactor breaks it in.
+  // Every gateway-name render site (active + inline archived rows across tables, drawer, protocol
+  // matrix, method archived summary, roster, and archived ledger) routes through gwLink(g); a
+  // hand-rolled anchor would fail rawHrefs above, and a missing one fails here.
   const callSites = src.split("\n").filter((ln) => /\bgwLink\(g\)/.test(ln) &&
     !/^\s*(\/\/|\*|\/\*)/.test(ln) && !/^\s*function\b/.test(ln));
-  assert.equal(callSites.length, 5, `expected five gwLink call sites, got ${callSites.length}`);
+  assert.equal(callSites.length, 9, `expected nine gwLink call sites, got ${callSites.length}`);
   for (const fn of ["renderMatrix", "renderGateways", "renderArchived"]) {
     const body = src.slice(src.indexOf(`function ${fn}(`));
     assert.match(body.slice(0, body.indexOf("\n}\n") + 3), /gwLink\(g\)/,
@@ -7860,7 +7862,7 @@ test("a Charts address draws the same Peak memory cell on arrival, after Back, a
   live.page.showView("performance");
   live.page.renderForPublication(bundle, "/gateways/charts");
   assert.equal(drawnPeak(live), 60);
-  assert.equal(app.encodeUrl({ ...app.newState(), view: "charts" }), "/gateways/charts", "the default stays a clean address");
+  assert.equal(app.encodeUrl({ ...app.newState(), view: "charts" }), "/llm/charts", "the default stays a clean address");
 });
 
 test("Back on another tab keeps the Memory tab's Min or Max, and drops a Same or Custom it cannot restore", () => {

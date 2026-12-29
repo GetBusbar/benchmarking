@@ -10,5 +10,8 @@
   ],
   "higress": [
     { "handle": "geekspeng", "name": "geekspeng", "url": "https://github.com/geekspeng" }
+  ],
+  "kaeso": [
+    { "handle": "dvnold", "name": "Devin Oldenburg", "url": "https://github.com/dvnold" }
   ]
 }

@@ -1,0 +1,98 @@
+{
+  "agentgateway": {
+    "name": "Linux Foundation / Solo.io",
+    "website": "https://agentgateway.dev",
+    "linkedin": "https://www.linkedin.com/company/solo-io/",
+    "trendshift_id": 23627
+  },
+  "aisix": {
+    "name": "API7.ai",
+    "website": "https://api7.ai/ai-gateway",
+    "linkedin": "https://www.linkedin.com/company/api7-ai/",
+    "trendshift_id": 119548
+  },
+  "apisix": {
+    "name": "Apache Software Foundation",
+    "website": "https://apisix.apache.org",
+    "linkedin": "https://www.linkedin.com/company/the-apache-software-foundation/",
+    "trendshift_id": 11356
+  },
+  "bifrost": {
+    "name": "Maxim AI",
+    "website": "https://www.getmaxim.ai/bifrost",
+    "linkedin": "https://www.linkedin.com/company/bifrost-ai-gateway/",
+    "trendshift_id": 14529
+  },
+  "busbar": {
+    "name": "Busbar, Inc.",
+    "website": "https://getbusbar.com",
+    "linkedin": "https://www.linkedin.com/company/getbusbar/",
+    "trendshift_id": 82102
+  },
+  "choreolabs": {
+    "name": "Choreo Labs (formerly WSO2)",
+    "website": "https://choreolabs.com",
+    "linkedin": "https://www.linkedin.com/company/choreolabs/",
+    "trendshift_id": 120010
+  },
+  "gomodel": {
+    "name": "enterpilot, Inc.",
+    "website": "https://gomodel.enterpilot.io",
+    "linkedin": "https://www.linkedin.com/company/enterpilot/",
+    "trendshift_id": 26363
+  },
+  "higress": {
+    "name": "Alibaba / CNCF Sandbox",
+    "website": "https://higress.ai/en/",
+    "trendshift_id": 26458
+  },
+  "kaeso": {
+    "name": "Logicplanes",
+    "website": "https://kaeso.app",
+    "trendshift_id": 316648
+  },
+  "kong": {
+    "name": "Kong Inc.",
+    "website": "https://konghq.com",
+    "linkedin": "https://www.linkedin.com/company/konghq/",
+    "trendshift_id": 3816
+  },
+  "litellm-python": {
+    "name": "Berri AI",
+    "website": "https://www.litellm.ai",
+    "linkedin": "https://www.linkedin.com/company/litellm/",
+    "trendshift_id": 435
+  },
+  "litellm-rust": {
+    "name": "Berri AI",
+    "website": "https://www.litellm.ai",
+    "linkedin": "https://www.linkedin.com/company/litellm/",
+    "trendshift_id": 435
+  },
+  "plano": {
+    "name": "Katanemo",
+    "website": "https://planoai.dev",
+    "linkedin": "https://www.linkedin.com/company/katanemo/",
+    "trendshift_id": 19747
+  },
+  "portkey": {
+    "name": "Portkey, Inc.",
+    "website": "https://portkey.ai",
+    "linkedin": "https://www.linkedin.com/company/portkey-ai/",
+    "trendshift_id": 6772
+  },
+  "helicone": {
+    "name": "Helicone",
+    "website": "https://www.helicone.ai",
+    "linkedin": "https://www.linkedin.com/company/helicone/"
+  },
+  "one-api": {
+    "name": "JustSong (Independent)",
+    "website": "https://oneapi.justsong.cn"
+  },
+  "tensorzero": {
+    "name": "TensorZero",
+    "website": "https://tensorzero.com",
+    "linkedin": "https://www.linkedin.com/company/tensorzero/"
+  }
+}

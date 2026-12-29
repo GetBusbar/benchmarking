@@ -4,33 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>On the Bench · AI tool benchmarks</title>
-<meta name="description" content="On the Bench: reproducible AI tool benchmarks. Current category: self-hostable AI gateways, measured on the same machine type, same mock, same load, same CPU pin.">
+<meta name="description" content="On the Bench: reproducible AI tool benchmarks. Current category: self-hostable AI gateways, measured on the same box, same mock, same load, same CPU pin.">
 <link rel="canonical" href="https://onthebench.ai/">
 <meta property="og:title" content="On the Bench: AI tool benchmarks">
-<meta property="og:description" content="Reproducible benchmarks for self-hostable AI gateways: same machine type, same mock upstream, same load, same CPU pin for every gateway; every number regenerates from committed JSON.">
+<meta property="og:description" content="Reproducible benchmarks for self-hostable AI gateways: same box, same mock upstream, same load, same CPU pin for every gateway; every number regenerates from committed JSON.">
 <meta property="og:url" content="https://onthebench.ai/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="On the Bench">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="On the Bench: AI tool benchmarks">
-<meta name="twitter:description" content="Reproducible benchmarks for self-hostable AI gateways: same machine type, same mock, same load, same CPU pin; every number regenerates from committed JSON.">
-<!-- Root-absolute asset URLs: the SPA fallback serves this shell for deep paths
-     like /gateways/matrix, where relative hrefs would resolve under the route. -->
+<meta name="twitter:description" content="Reproducible benchmarks for self-hostable AI gateways: same box, same mock, same load, same CPU pin; every number regenerates from committed JSON.">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/style.css">
-<!-- Privacy-friendly analytics by Plausible: cookieless, no PII, aggregate only.
-     Site-specific pa-<id> script (onthebench.ai is registered in Plausible; the id
-     encodes the site, so no data-domain attribute is needed). The script auto-tracks
-     history.pushState navigations, so the SPA virtual pageviews (Performance/matrix/
-     charts/method routes) are counted without any manual trigger. -->
 <script async src="https://plausible.io/js/pa-duWXDrBvUrYVaSx6gqjuS.js"></script>
 <script>
-  window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+  window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=window.plausible.init||function(i){plausible.o=i||{}};
   plausible.init()
 </script>
 <script>
-/* Set the theme before first paint so there is no flash of the wrong palette.
-   Stored choice wins; otherwise follow the OS prefers-color-scheme. */
 (function () {
   try {
     var stored = localStorage.getItem("theme");
@@ -58,31 +49,36 @@
       <span class="brand-sub">AI tool benchmarks</span>
     </a></div>
     <p class="tagline" id="tagline">Reproducible gateway overhead measurement on neutral hardware. Same box, same mock upstream, same load, same CPU pin for every gateway; every number regenerates from committed JSON.</p>
-    <!-- Benchmark category row (populated by app.js from CATEGORIES): the thing
-         being benchmarked. Gateways today; future categories slot in beside it. -->
-    <nav class="catnav" id="catnav" aria-label="Benchmark categories"></nav>
-    <nav class="tabs" id="tabs">
-      <a class="tab active" data-view="gateways" href="/gateways">Gateways</a>
-      <a class="tab" data-view="memory" href="/gateways/memory">Memory</a>
-      <a class="tab" data-view="performance" href="/gateways/performance">Performance</a>
-      <!-- Frontier: the whole latency-throughput curve, all six published readings per gateway side by
-           side. Its own tab because it answers a different question from Performance (what SHAPE is this
-           gateway, not who is fastest at my bound) and because a second table below the first would be a
-           taller page - the board's rule is that less scrolling wins even at the cost of another tab. -->
-      <a class="tab" data-view="frontier" href="/gateways/frontier">Frontier</a>
-      <a class="tab" data-view="streaming" href="/gateways/streaming">Streaming</a>
-      <a class="tab" data-view="matrix" href="/gateways/matrix">Protocol matrix</a>
-      <a class="tab" data-view="charts" href="/gateways/charts">Charts</a>
-      <a class="tab" data-view="archived" href="/gateways/archived">Archived</a>
-      <a class="tab" data-view="method" href="/gateways/method">Method</a>
-    </nav>
+  </div>
+  <!-- Two-row contextual navigation shell:
+       Row 1 = Primary nav (Gateways | Features | LLM | Method; future suites like MCP, A2A, Realtime drop cleanly into Row 1)
+       Row 2 = Contextual sub-nav (persistent whenever inside LLM, collapses on top-level tabs with 150ms hover preview on LLM) -->
+  <div class="nav-shell" id="nav-shell">
+    <div class="wrap">
+      <nav class="tabs primary-tabs" id="tabs" aria-label="Primary navigation">
+        <a class="tab active" data-primary="gateways" data-view="gateways" href="/gateways">Gateways</a>
+        <a class="tab" data-primary="features" data-view="features" href="/features">Features</a>
+        <a class="tab has-subnav" data-primary="llm" data-view="performance" href="/llm/throughput">LLM <span class="tab-caret" aria-hidden="true">&#9662;</span></a>
+        <a class="tab" data-primary="method" data-view="method" href="/method">Method</a>
+      </nav>
+    </div>
+    <div class="subnav-wrap" id="subnav-wrap" data-open="false" data-preview="false">
+      <div class="wrap">
+        <nav class="subnav" id="subnav" aria-label="LLM benchmark views">
+          <a class="subtab" data-parent="llm" data-view="performance" href="/llm/throughput">Throughput</a>
+          <a class="subtab" data-parent="llm" data-view="frontier" href="/llm/frontier">Frontier</a>
+          <a class="subtab" data-parent="llm" data-view="streaming" href="/llm/streaming">Streaming</a>
+          <a class="subtab" data-parent="llm" data-view="memory" href="/llm/memory">Memory</a>
+          <a class="subtab" data-parent="llm" data-view="matrix" href="/llm/protocols">Protocols</a>
+          <a class="subtab" data-parent="llm" data-view="charts" href="/llm/charts">Charts</a>
+        </nav>
+      </div>
+    </div>
   </div>
 </header>
 
 <main class="wrap">
-  <!-- Home: the landing page at the site root (/). The level ABOVE the category
-       nav: hero, pitch, neutrality line, and one CTA card per benchmark category
-       (grid populated by app.js from CATEGORIES). No perf tables here. -->
+  <!-- Home: the landing page at the site root (/). -->
   <section id="view-home" class="view hidden">
     <div class="hero">
       <h2 class="hero-word">Reproducible, honest benchmarks for the AI tooling you actually run.</h2>
@@ -93,46 +89,75 @@
     </div>
     <p class="home-neutrality">Built and operated by the Busbar team, who are also one of the entrants. Same harness for everyone. A failure is our bug until proven the gateway's.</p>
     <div class="home-cards" id="home-cards"></div>
-    <p class="home-links fineprint"><a id="home-repo" target="_blank" rel="noopener">Benchmark repository on GitHub</a> · <a data-nav href="/gateways/method">How we measure</a></p>
+    <p class="home-links fineprint"><a id="home-repo" target="_blank" rel="noopener">Benchmark repository on GitHub</a> · <a data-nav href="/method">How we measure</a></p>
   </section>
 
-  <!-- Gateways overview: the category's default view. A NEUTRAL alphabetical roster
-       (no perf numbers, no ranking, no winner highlighting); the other tabs do the measuring. -->
+  <!-- Gateways overview: alphabetical roster of active gateways (+ optional archived section pinned at bottom). -->
   <section id="view-gateways" class="view">
-    <p class="fineprint">Every gateway on the board, in alphabetical order. Language, the exact version measured (hover for the build stamp the run recorded: an immutable image digest or a pinned source commit), when it was last benchmarked, project age, stars (snapshot), and each project's own self-description. The other tabs measure how they perform.</p>
+    <div class="view-toolbar">
+      <p class="fineprint view-intro">Every active gateway on the board, in alphabetical order. Language, exact pinned version measured (hover for build digest or source commit), pinned release date, GitHub stars snapshot, and contributors.</p>
+      <div class="view-actions">
+        <label class="archived-toggle" data-archived-toggle-wrap>
+          <input type="checkbox" class="archived-toggle-input" data-archived-toggle>
+          <span>Show archived (<span data-archived-count>0</span>)</span>
+        </label>
+      </div>
+    </div>
     <div class="table-scroll">
       <table id="gateways-table">
-        <thead><tr><th data-sort="name">Gateway</th><th data-sort="lang">Language</th><th class="build" data-sort="version">Version</th><th class="lastrun" data-sort="lastrun">Last benchmarked</th><th class="age" data-sort="age">Project age</th><th class="stars" data-sort="stars">Stars</th><th class="contrib" data-sort="contrib">Contributors</th></tr></thead>
+        <thead><tr><th data-sort="name">Gateway</th><th data-sort="lang">Language</th><th class="build" data-sort="version">Version</th><th class="releasedate" data-sort="releasedate">Release date</th><th class="stars" data-sort="stars">Stars</th><th class="contrib" data-sort="contrib">Contributors</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
-    <p id="lastrun" class="fineprint muted"></p>
-    <p id="stars-asof" class="fineprint muted"></p>
   </section>
 
+  <!-- Features: Objective Capability Matrix across all gateways. -->
+  <section id="view-features" class="view hidden">
+    <div class="view-toolbar">
+      <p class="fineprint view-intro">Objective capability matrix pinned to the exact OSS image or commit benchmarked on this board. Click any cell for its pinned digest, evidence tier, config surface, and source link.</p>
+      <div class="view-actions">
+        <input type="search" id="features-search" placeholder="Search gateways" aria-label="Search gateways in capability matrix">
+        <label class="archived-toggle" data-archived-toggle-wrap>
+          <input type="checkbox" class="archived-toggle-input" data-archived-toggle>
+          <span>Show archived (<span data-archived-count>0</span>)</span>
+        </label>
+      </div>
+    </div>
+    <div class="features-bar">
+      <div class="seg" id="features-group-seg" role="tablist" aria-label="Filter capability group"></div>
+      <ul class="feat-legend" aria-label="Capability status legend">
+        <li><span class="feat-swatch feat-sw-yes">&#10003;</span> OSS yes (tested build)</li>
+        <li><span class="feat-swatch feat-sw-ee">EE</span> Paid / Enterprise</li>
+        <li><span class="feat-swatch feat-sw-no">&minus;</span> Absent</li>
+        <li><span class="feat-swatch feat-sw-unknown">?</span> Unverified</li>
+        <li class="feat-tier-note"><span class="t1a-dot" aria-hidden="true"></span> Tier 1A harness-verified</li>
+      </ul>
+    </div>
+    <div class="table-scroll features-scroll">
+      <table id="features-table">
+        <thead></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="fineprint">Click any cell to inspect its pinned digest, evidence tier, and source link.</p>
+  </section>
+
+  <!-- Shared LLM metrics table view: Throughput (performance), Frontier, Streaming, Memory. -->
   <section id="view-table" class="view hidden">
-    <!-- Caption note on the left, search + count stacked top-right in the caption's
-         own vertical band, so the controls cost no extra row (saves height). -->
     <div class="table-head">
       <p id="table-caption" class="fineprint"></p>
       <div class="controls" id="controls">
-        <input type="search" id="search" placeholder="Search gateways" aria-label="Search gateways by name">
+        <div class="controls-row">
+          <input type="search" id="search" placeholder="Search gateways" aria-label="Search gateways by name">
+          <label class="archived-toggle" data-archived-toggle-wrap>
+            <input type="checkbox" class="archived-toggle-input" data-archived-toggle>
+            <span>Show archived (<span data-archived-count>0</span>)</span>
+          </label>
+        </div>
         <span id="row-count" class="muted count"></span>
       </div>
     </div>
-    <!-- THE TWO FILTER AXES, AS ONE LABELLED BLOCK. The owner's words on the live board: "filter formatting
-         is ugly, align them". They were two sibling rows, one with a text label that indented its chips and
-         one whose chips started flush at the far left, so they read as ragged - and the second axis was never
-         NAMED at all, which is why it looked like loose chips rather than a control.
-         They are two DIFFERENT questions (which tail bound, and which cell of the 6x6 run), so the fix is not
-         an indent on the second row: each axis gets a label in a shared gutter, and the one left edge falls
-         out of the grid (style.css .filters) instead of being hand-tuned. Each group stays its own element
-         because they hide independently - the bound axis only exists on Performance + Frontier - and
-         `display: contents` lets a hidden axis take its whole grid row with it, shifting nothing sideways. -->
     <div class="filters" id="filters">
-      <!-- THE TAIL-LATENCY BOUND the throughput readings are shown at (Performance + Frontier only, since
-           nothing on Streaming or Memory is read at a bound). Rendered by app.js so the buttons come from
-           the one published list of bounds; switching re-ranks the board in front of the reader. -->
       <div class="control-group bound-chooser hidden" id="bound-chooser">
         <span class="flabel" id="bound-legend">Tail-latency bound</span>
         <div class="fcontrols">
@@ -140,12 +165,6 @@
         </div>
         <span class="fnote muted" id="bound-note"></span>
       </div>
-      <!-- THE CONCURRENCY the throughput column is read at. "Best" - each gateway at the rung where ITS
-           OWN throughput peaked - is the default, because that is the honest headline for a single
-           gateway. Pinning a rung is what makes the COMPARISON unimpeachable: every row then reports the
-           same concurrency, so "77,248 @ 128 conc" beside "44,475 @ 32 conc" - which reads as four times
-           the concurrency handed to one entrant - becomes two numbers taken at the identical rung.
-           Options come from the run (every concurrency any gateway actually drove), never a list here. -->
       <div class="control-group conc-chooser hidden" id="conc-chooser">
         <span class="flabel" id="conc-legend">Concurrency</span>
         <div class="fcontrols">
@@ -153,15 +172,6 @@
         </div>
         <span class="fnote muted" id="conc-note"></span>
       </div>
-      <!-- Cell chooser (Performance, Streaming, Memory): which cell(s) of the one 6x6 run to show, plus the
-           dialect dropdown(s) each mode needs. The MODE BUTTONS are rendered by app.js (renderFilters),
-           because the tabs offer different mode sets: Peak | Same | Custom on the perf lanes, Min | Max |
-           Same | Custom on memory, which must never be able to paint a Peak button (Peak selects by
-           throughput, and selecting on throughput to report memory is the defect per-cell measurement
-           exists to remove).
-           THE LABEL IS VISIBLE, and the seg is aria-labelledby it rather than carrying its own aria-label:
-           a control whose name only exists for a screen reader was a control with no name for everyone else,
-           and that was half of why this row read as ragged chips. -->
       <div class="control-group cell-chooser hidden" id="cell-chooser">
         <span class="flabel" id="mode-legend">Cell shown</span>
         <div class="fcontrols">
@@ -183,139 +193,34 @@
     </div>
     <p id="rank-baseline-note" class="fineprint" hidden></p>
     <p class="fineprint">Click a column to sort, a row for full detail. A muted cell carries no number, and its label and tooltip say why: not served, not declared, not measured, a rig fault, or (in red) a measured failure. Every table view, with its sort, bound, cell and filters, is shareable via its URL.</p>
-    <!-- REFERENCE MATERIAL, BELOW THE DATA. Two things live here, both populated by app.js:
-         the tab's own notes (how to read the columns, what each marker means, what a measured 0 is) and
-         the engine's OWN definition of every metric the table shows, generated from the constants that ran
-         (data.definitions, engine/src/suite.rs metric_definitions).
-         IT IS BELOW THE TABLE BECAUSE THAT IS WHERE REFERENCES GO. All of it used to sit above, and the
-         Frontier tab had grown to six paragraphs before its first number - the owner's words were "way too
-         much text on each tab" and "definitions go below data table like references". A reader who wants a
-         definition will go looking for it; a reader who wants the numbers should not have to read an essay
-         to reach them.
-         IT IS STILL ON THIS PAGE, not filed on Method: the failure it prevents is a reader reasoning
-         carefully about a test that never ran (every published surface once described the retired throughput
-         gate as "p99 < 1 s" while the engine enforced 20 ms), and a definition you must leave the page to
-         find is a definition nobody reads. -->
     <div id="table-defs" class="table-refs"></div>
-
   </section>
 
+  <!-- LLM Protocols matrix (8x6). -->
   <section id="view-matrix" class="view hidden">
-    <h2>Protocol support matrix (8x6)</h2>
-    <ul class="matrix-legend" aria-label="cell legend">
-      <li><span class="lg lg-pass"></span>pass</li>
-      <li><span class="lg lg-none"></span>no result (not configured, not declared, not measured, untestable, or not verified)</li>
-      <li><span class="lg lg-failed"></span>fail</li>
-    </ul>
-    <p class="matrix-legend-note muted">Hover or open a cell for the engine’s exact verdict and evidence. A passing probe does not establish complete semantic equivalence.</p>
+    <div class="view-toolbar">
+      <div>
+        <h2>Protocol support matrix (8x6)</h2>
+        <ul class="matrix-legend" aria-label="cell legend">
+          <li><span class="lg lg-pass"></span>pass</li>
+          <li><span class="lg lg-none"></span>no result (not configured, not declared, not measured, untestable, or not verified)</li>
+          <li><span class="lg lg-failed"></span>fail</li>
+        </ul>
+      </div>
+      <div class="view-actions">
+        <label class="archived-toggle" data-archived-toggle-wrap>
+          <input type="checkbox" class="archived-toggle-input" data-archived-toggle>
+          <span>Show archived (<span data-archived-count>0</span>)</span>
+        </label>
+      </div>
+    </div>
+    <p class="matrix-legend-note muted">Hover or open a cell for the engine's exact verdict and evidence. A passing probe does not establish complete semantic equivalence.</p>
     <div id="matrix-grid"></div>
     <div id="matrix-detail" class="matrix-detail hidden"></div>
     <p id="matrix-empty" class="muted hidden">No protocol matrix measurements are available in this collection.</p>
   </section>
 
-  <section id="view-method" class="view hidden">
-    <article class="essay">
-      <h2 class="essay-title">How we measure, and why we think this is the fair way to do it</h2>
-
-      <p class="essay-standfirst"><strong>Who runs this.</strong> Built and operated by the Busbar team; Busbar is one of the entrants. Same shared harness for every gateway, no per-gateway special-casing, every number from committed JSON, fully open source. <a href="https://github.com/GetBusbar/benchmarking" target="_blank" rel="noopener">Read the code and re-run it yourself</a>. Gateway creators are welcome to PR and maintain their gateway manifest and configuration.</p>
-
-      <p class="essay-lede">A benchmark is only worth reading if you can see what it did. Every gateway here gets its own machine, its own dedicated cores, the same local upstream, the same measuring tools, and the kind of configuration a real operator would actually deploy. Nothing is tuned to make anyone look good, including us. What follows is how it works, why we chose it, and where it can still be wrong.</p>
-      <p>The short version: one gateway per machine so nobody inherits anyone else's mess. Fixed cores so the load generator can never steal from the thing being measured. A local fake provider so we are timing the gateway and not the internet. Default configuration, because a benchmark of how well we tuned every product on the board is not a benchmark of the products. And when we are not sure a number is real, we do not print it.</p>
-
-      <h3>One gateway, one machine</h3>
-      <p>Each gateway is measured alone. It gets a fresh AWS <code>m7g.4xlarge</code>, sixteen real Graviton3 cores and 64&nbsp;GB of memory on Ubuntu 24.04, launched for that gateway and terminated when its run finishes. A run can also split one gateway's protocol combinations over several identical fresh machines, each of them used for that gateway only. Nothing another gateway built, pulled, cached or left behind in page cache is ever on the box. The field can also be run on an Intel instance of the same size, and every result records which architecture produced it, because a number from one architecture is not a number from the other.</p>
-      <p>Running the field on one shared machine would be cheaper and faster. It would also be worthless. A field of gateways taking turns on the same host shares a page cache, a disk, a network interface and a thermal budget, and the gateway that happened to run third would carry the residue of the two before it. A dedicated box per gateway is the cost of the comparison meaning anything.</p>
-
-      <h3>Three groups of cores, which is the whole basis of the comparison</h3>
-      <p>Inside that box the sixteen cores are split three ways and pinned. The gateway under test gets four cores and only those four. The load generator gets six of its own. The mock upstream gets the remaining six. The three sets are disjoint, so the process generating the load and the process answering it can never take a cycle from the process being measured.</p>
-      <p>This split is not a detail, it is the thing that makes any of the numbers comparable at all. A load generator saturating the same cores as the gateway does not measure the gateway, it measures the fight between them, and the winner of that fight changes with how efficiently each side happens to use a core. Pin them apart and the gateway is running on a known, fixed amount of hardware: four cores, the same four, for every entrant. Four cores is also a real deployment size rather than an artificial one, and it is small enough that a gateway cannot hide inefficiency behind spare capacity.</p>
-      <p>The corollary is that these numbers describe four cores. A gateway that scales well to thirty two may look different there. We publish the size we measured rather than implying it generalises.</p>
-
-      <h3>The upstream is a mock, on purpose</h3>
-      <p>Nothing in this benchmark talks to a real model provider. The upstream is a local mock running on the same box, on its own cores, a few microseconds away. That is a deliberate restriction of what we are willing to claim to measure.</p>
-      <p>Point a gateway at a real provider and most of the resulting latency belongs to somebody else: the region you landed in, the queue in front of the model, the rate limiter, the weather on the public internet that afternoon. Two gateways measured an hour apart would be measured against two different upstreams, and the ranking would move for reasons no gateway author can control or fix. With a local mock, the upstream is close to free and effectively constant, so what is left in the measurement is the gateway: its parsing, its translation, its connection handling, its scheduling.</p>
-      <p>The mock does more than answer quickly. It records what it received, so a gateway that returns a plausible 200 without ever calling the upstream in the dialect it was supposed to speak fails the correctness check rather than scoring a fast time. The mock also has a ceiling of its own, measured on the same box. A throughput number that came close to that ceiling is still published, with how close it came stated beside it (the share of the mock's own ceiling it reached), so you can see when a figure may describe our instrument rather than the entrant. We used to withhold such numbers; saying how close they came tells you strictly more.</p>
-      <p>What this cannot tell you is how a gateway behaves against a slow, flaky, remote provider, where retries, timeouts and connection reuse start to dominate. That is a real and interesting question. It is not this benchmark.</p>
-
-      <h3>Real configurations, not benchmark configurations</h3>
-      <p>Every gateway runs in a normal, sensible, documented configuration of the kind an operator would actually deploy. We start from the project's own published artifact, preferring its official image at a pinned version, then a binary it publishes, and only building from a pinned commit when the project ships neither. On top of that, the configuration is the bare minimum required to run.</p>
-      <p>That rule has a precise meaning here, and a lint enforces it. A setting may appear in a gateway's config only if it is needed to boot the process at all, to point an upstream at the test mock instead of a real provider, to expose an ingress path the matrix exercises, or to bind the port and cores the rig requires. Every setting has to name which of those four necessities justifies it, in the manifest itself, and a setting with no claim fails the build. A claim that no longer matches any setting fails too, so the list cannot rot into a record of things we used to do.</p>
-      <p>We do not turn features on and we do not turn them off. We do not even restate a default, because a line that merely repeats today's default is still a line we wrote, and it silently becomes an override the day the project changes that default. Four of our manifests once carried settings that suppressed outbound telemetry. They are gone. A gateway that reports usage by default is now measured reporting usage by default.</p>
-      <p>The consequence is that some numbers here are lower than the figures a project publishes itself, and we think that is the honest outcome rather than an embarrassing one. Vendor benchmarks are usually run in a tuned configuration by the people who know exactly which knobs to turn. We are not in a position to tune every entrant to its authors' standard, and if we tried, the board would stop being a comparison of gateways and start being a comparison of how much time we spent on each one.</p>
-      <p>This has been tested. Some gateway contributors asked us to optimise their configuration by turning off features that would have improved their numbers but would have left a less realistic running gateway. We declined. Turning a feature off because it costs performance is exactly the tuning we are trying not to do, and the configuration we run is the one a real operator would deploy, not the one that wins the benchmark. The offer stands in the other direction: if the configuration we published is not what a competent operator would actually run, that is a bug in our setup and we will fix it. Every gateway's config is published verbatim next to its numbers, with a one-click link to propose a correction, and anyone can file one.</p>
-      <p>Running defaults finds things tuning would hide. One entrant's default install ships metrics collection enabled with nothing draining it, so its resident memory grows with every request served. That is a real property of the software as shipped, and it only shows up because nobody went in and switched it off first. Softening a measurement because of what it revealed would be backwards, which is why the rule is symmetric: nothing gets turned on either.</p>
-      <p>The same configuration serves the whole run. It is not quietly retuned between one part of the matrix and another. Every upstream a gateway will be asked to reach is wired into that one config up front, and the rendered bytes are identical for every column. What changes between columns is the request, not the gateway: the client asks for a different model or sends a different provider header, exactly as a user would. That is a harder standard than it sounds, because a gateway has to serve every dialect we probe from a single deployment rather than being reconfigured into a specialist for each cell. Where a gateway genuinely cannot do that, we do not rewrite its config to help it. The cells it cannot reach are simply not claimed.</p>
-
-      <h3>The same instrument, every time</h3>
-      <p>The measuring apparatus is two programs: the engine, which drives a run and generates the load itself as one binary, and the mock upstream. Both are built once, before the run, and the same two files are copied to every machine, so the whole field runs byte-identical instruments and no box's compiler, toolchain version or build flags leak into anyone's numbers. Each machine compares its copies with their recorded checksums before using them. If the copy or that check fails, the run fails. It does not fall back to building its own, because a locally built instrument would produce numbers that look like they came from the pinned one.</p>
-      <p>Instruments change between runs. Use the harness commit, dirty-tree flag, mock digest and load-generator digest recorded in each run. Older evidence may omit some fields. Missing provenance is not proof that two instruments were identical; the comparison API explains which conditions were established.</p>
-
-      <h3>One run, and every view is a slice of it</h3>
-      <p>One program produces the whole board. The grid is forty eight combinations: the eight protocols a client can speak, against the six a provider can speak. The two that only a client speaks are AG-UI and the Vercel AI SDK's UI Message Stream. Runs taken before those two rows were added recorded the other thirty six, and say so. Every combination a gateway claims is tried, and one it does not claim is shown as not declared rather than as a failure. Each combination gets one test request before anything is timed. If the gateway refuses it, we record what it said and measure nothing else, so there is never a speed number for a route we have not shown works.</p>
-      <p>Forty two of those forty eight combinations ask the gateway to translate between two different protocols, and for those we check the mock's own record of what actually turned up. This matters more than it sounds. The mock answers all six protocols, so a gateway that simply forwards your request untouched still gets a perfectly valid reply back, and on the status code alone it looks like it translated. Reading the mock's side is how we tell a real translation from a passthrough wearing a translation's label. If the request arrived in the wrong protocol, the cell says so and carries what the mock actually received as the evidence.</p>
-      <p>Response validation depends on the recorded harness version. A successful probe alone does not establish complete request and response semantic equivalence; consult the run’s probe evidence and pinned harness source before making that claim.</p>
-      <p>Each served cell reports the measurements its run actually completed. Added latency compares the gateway and direct-to-mock legs at concurrency one. Throughput records name the tail-latency bound, operating concurrency and whether the observation is only a lower bound. Search and sweep behavior varies with the harness version; the recorded metric definitions above and the raw run are authoritative.</p>
-      <p>AG-UI and the Vercel AI SDK stream always answer as a stream, and the mock paces every stream like a model generating tokens. A request rate or a memory window taken there would measure that pacing, so those rows publish the streaming numbers only. Their added figures compare the gateway's stream with an OpenAI stream taken straight from the mock, because no provider speaks either protocol for the mock to imitate.</p>
-      <p>Memory is measured on every other cell a gateway serves and never averaged across cells. It used to be one number per gateway, which forced the harness to pick a cell to produce it, and it picked each gateway's fastest one. That selected on throughput and reported memory, two quantities with nothing to do with each other, and it meant a gateway measured on a pure passthrough was compared against one paying for a full translation on every request. Memory is the one measurement that gets a freshly restarted process, because an idle reading taken after a throughput sweep is not an idle reading at all: it is whatever the sweep left resident. Throughput and streaming are deliberately not restarted, so no published rps number is measured on a cold start.</p>
-      <p>Memory records distinguish idle, loaded and recovery windows. The recorded memory protocol states the load duration, concurrency and plateau criteria used by that run. A gateway that was still growing is distinct from one that settled, and from a run that could not establish either state. Do not infer a universal duration or stopping rule from a different harness version.</p>
-      <p>After load, recovery measurements show whether resident memory falls again. The raw run retains the original time series and window lengths. The dashboard may thin drawing series; use immutable raw evidence for exact samples.</p>
-      <p>The tabs are then choices of which cell to show, not separate experiments. The table, the matrix, the drawer and the charts all read the same per-cell record through the same accessors, and a build-time guard fails the deploy if any two of those surfaces ever disagree about a number.</p>
-
-      <h3>What a run is allowed to publish</h3>
-      <p>A run that measures nothing publishes nothing. If a run produced no fresh result anywhere, nothing derived from it is pushed, which sounds obvious until you have watched a broken harness finish in ninety seconds, report success and regenerate the whole board from the previous run's data. That happened here, and the rule exists because of it.</p>
-      <p>Below that sits a promote guard on every individual result. A gateway that failed to build or never came up at all is our environment failing, not a measured property of the gateway, and such a non-result is refused rather than allowed to overwrite a good one. A gateway that did boot and then honestly refused a request is a real observation and is published as one, because quietly republishing last week's better number in its place would bias the board.</p>
-      <p>On the surface, a value we do not have renders n/a, never a zero and never a filled-in guess. A measured zero is shown as a zero with a note, kept distinct from a value the rig could not certify. A cell a gateway does not serve is grey and carries the probe's own evidence, never a red mark, because failing to offer a protocol is not the same as failing at it. Every number on the board regenerates from committed JSON, and the per-gateway download is the complete record the board was built from (with the memory curves thinned for drawing; the full series are in the committed snapshots).</p>
-
-      <h3>Where this can still be wrong</h3>
-      <p>The uncomfortable part first: the same gateway, same version, same config, same instance type can produce materially different numbers on two different boxes. A cloud instance is a slice of shared physical hardware, and a neighbour on that host can take cycles our core pinning cannot see or prevent. We measure isolation inside our own box. We cannot measure who else is on the machine underneath it.</p>
-      <p>So every box is checked before it is trusted. Before the gateway is even installed, the load generator calls the mock directly, with no gateway in between, in three short runs, and we take the median of the three request rates. That number describes the hardware, not the entrant. It is compared with a reference rate measured earlier with the same two programs on the same type of machine, and the reference does not depend on which gateway the box is for. A box more than 8% slower than the reference is thrown away and no gateway is measured on it. The rate, the reference and the verdict are written into the result file, so the state of the box that produced a number travels with the number.</p>
-      <p>The two sides of the limit are deliberately uneven. Sharing a host only ever adds latency and removes throughput, so a slow box is the likely problem and the limit there is tight. A box a little faster than the reference is simply a clean box. One that is more than 30% faster is refused too, because at that distance it is probably not the same measurement any more. So is a box whose three runs disagree with each other by more than 15%.</p>
-      <p>Qualification thresholds are versioned evidence, not universal constants. Consult test.qualification in the measurement record for the actual band and verdict; missing qualification evidence remains unknown.</p>
-      <p>A concrete case makes the risk clearer than the mechanism. One box measured a gateway's peak throughput at eighty six percent below that gateway's own recent baseline, a sevenfold miss, while the direct check on that same box was only about five percent off, small enough to pass for ordinary noise. Nothing about the gateway had changed. A box like that passes the check above. Passing means the box was not plainly slow when it started, not that it stayed clean, and that is why the box's own measurement is recorded with the result rather than discarded.</p>
-      <p>Beyond the hardware, the honest limits are these. The upstream is a mock, so nothing here describes behaviour against a slow or failing real provider. The gateway gets four cores, so nothing here describes scaling on a much larger machine. The configuration is a competent default rather than an expert tuning, so a determined operator can very likely beat these numbers.</p>
-
-      <h3>Which door we knock on, and which model we ask for</h3>
-      <p>Every protocol has a standard address. OpenAI chat lives at <code>/v1/chat/completions</code>, Anthropic at <code>/v1/messages</code>, and so on. By default we call each protocol at its own standard address, which is exactly what a normal client would do.</p>
-      <p>Some gateways put a protocol somewhere else. One serves everything under its own <code>/router/&lt;provider&gt;/</code> scheme; another has a separate Anthropic door beside its general one; a third puts a model name inside the Bedrock URL. For those we use the address the gateway actually documents, because knocking on a door a gateway never had and recording the silence would be us marking it down for our own mistake. That is not a favour to anyone: it is the same rule for all of them, and a gateway needing no exceptions simply means it implements the protocols where they live.</p>
-      <p>The same applies to the model name. Most gateways decide which provider to send to by reading the model in your request, so asking for the same model in all six columns would send six identical requests, reach one provider, and let us label the results as six different translations. We would be publishing translation work nobody performed. So each column asks for the model that selects that provider, in whatever form that gateway uses, taken from its own configuration. This was genuinely broken until recently, and roughly sixty cells across the field were labelled as translations that never happened.</p>
-      <p>What we will not do is pick a faster route to flatter a gateway. Some offer a shortcut endpoint pinned to one provider that skips translation entirely. Where that is not the address a normal client would use for the job being measured, we do not use it, because measuring a shortcut against everyone else's real work is not a comparison. The code is public if you want to check any of this: a run is driven by <a id="lnk-matrix" target="_blank" rel="noopener">run-on-ec2.sh</a>, and every measurement, the memory window included, is taken by <a id="lnk-memory" target="_blank" rel="noopener">the engine</a>.</p>
-
-      <h3>When we refuse to grade</h3>
-      <p>Some protocols expect requests to be cryptographically signed. Bedrock is the clear case: a real client signs with AWS SigV4. Authentication support depends on the recorded harness version and configuration. A rejection caused by unsupported client authentication is a harness limitation. Marking that as a failure would be marking a gateway down for doing its job, on evidence that is entirely about our limitations. Read the cell state: unprobed auth means authentication was not tested, while untestable means the recorded harness could not pose the test. Neither establishes a gateway failure.</p>
-      <p>A route that is not offered, a harness limitation, and a measured gateway failure are different states. Metrics close to the mock ceiling must be interpreted using the state and qualification evidence recorded by that run. Missing and below-resolution values are not exact zeroes.</p>
-
-      <h3>When a gateway is archived</h3>
-      <p>Every full field run costs real cloud hardware. To keep the active board focused on maintained software, a gateway is moved to <a data-nav href="/gateways/archived">Archived gateways</a> when its upstream repository is archived on GitHub or has had no upstream commits for 365 days or more.</p>
-      <p>Archived gateways are no longer re-benchmarked on new engine revisions. Their final recorded measurements remain preserved on the Archived page alongside the exact date of the last run, the benchmark engine commit that produced them, links to the immutable raw snapshot and run history, and the specific reason the gateway was archived. Because archived rows were measured on an earlier engine revision, they are kept separate from the active board rather than mixed into current rankings. If an archived project resumes active maintenance, it can return to the active field in a future refresh.</p>
-    </article>
-
-  </section>
-
-  <section id="view-archived" class="view hidden">
-    <h2>Archived gateways</h2>
-    <p id="archived-policy" class="fineprint"></p>
-    <p class="fineprint muted">Static historical results from each gateway’s final benchmark run. Measurements from an earlier engine revision are not directly comparable to the active board.</p>
-    <div class="table-scroll">
-      <table id="archived-table">
-        <thead><tr>
-          <th>Gateway</th>
-          <th>Language</th>
-          <th class="build">Version</th>
-          <th class="lastrun">Last run</th>
-          <th>Engine</th>
-          <th>OpenAI → OpenAI (p50 / p99)</th>
-          <th>Peak RPS (≤10 ms / max)</th>
-          <th>Steady RSS</th>
-          <th>Pairs</th>
-          <th>Reason archived</th>
-          <th>Evidence</th>
-        </tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <p id="archived-empty" class="muted hidden">No gateways are currently archived.</p>
-  </section>
-
+  <!-- LLM Charts. -->
   <section id="view-charts" class="view hidden">
     <p class="lede">Every chart here is drawn from the same numbers the tables rank, on the cell and
     tail-latency bound last chosen on the table tabs; the line under each chart names them. Bars are
@@ -324,16 +229,178 @@
     <div id="chart-panel"></div>
     <p id="chart-note" class="muted"></p>
   </section>
+
+  <!-- Method: 2-column docs layout with sticky left TOC and scannable right content column. -->
+  <section id="view-method" class="view hidden">
+    <div class="method-layout">
+      <aside class="method-toc" aria-label="Method sections">
+        <p class="toc-title">On this page</p>
+        <nav id="method-toc-nav">
+          <a href="#method-env" class="toc-link active" data-toc="method-env">Test environment &amp; freshness</a>
+          <a href="#method-repro" class="toc-link" data-toc="method-repro">Reproduce measurements</a>
+          <a href="#method-protocol" class="toc-link" data-toc="method-protocol">Protocol &amp; isolation</a>
+          <a href="#method-metrics" class="toc-link" data-toc="method-metrics">Metrics &amp; frontier</a>
+          <a href="#method-limits" class="toc-link" data-toc="method-limits">Caveats &amp; limits</a>
+          <a href="#method-capabilities" class="toc-link" data-toc="method-capabilities">Capabilities verification</a>
+          <a href="#method-archived" class="toc-link" data-toc="method-archived">Archived policy</a>
+          <a href="#method-data" class="toc-link" data-toc="method-data">Data, API &amp; crawler files</a>
+        </nav>
+      </aside>
+
+      <article class="method-content essay">
+        <h2 class="essay-title">How we measure, and why we think this is the fair way to do it</h2>
+
+        <p class="essay-standfirst"><strong>Who runs this.</strong> Built and operated by the Busbar team; Busbar is one of the entrants. Same shared harness for every gateway, no per-gateway special-casing, every number from committed JSON, fully open source. <a href="https://github.com/GetBusbar/benchmarking" target="_blank" rel="noopener">Read the code and re-run it yourself</a>. Gateway creators are welcome to PR and maintain their gateway manifest and configuration.</p>
+
+        <section id="method-env" class="method-section">
+          <h3>Test environment &amp; freshness</h3>
+          <div class="spec-grid" id="method-env-cards">
+            <div class="spec-card">
+              <span class="spec-label">Instance &amp; pin</span>
+              <span class="spec-val" id="spec-hw">AWS m7g.4xlarge (Graviton3, 4 pinned gateway cores)</span>
+            </div>
+            <div class="spec-card">
+              <span class="spec-label">Latest measurement</span>
+              <span class="spec-val" id="spec-latest">Loading...</span>
+            </div>
+            <div class="spec-card">
+              <span class="spec-label">Active benchmark engine</span>
+              <span class="spec-val" id="spec-engine">Loading...</span>
+            </div>
+            <div class="spec-card">
+              <span class="spec-label">Rig instrument (mock)</span>
+              <span class="spec-val" id="spec-rig">Loading...</span>
+            </div>
+          </div>
+          <p id="hw-stamp" class="fineprint muted"></p>
+          <p id="method-stars-note" class="fineprint muted"></p>
+          <div id="method-recorded-slot"></div>
+        </section>
+
+        <section id="method-repro" class="method-section">
+          <h3>Reproduce these measurements</h3>
+          <p>Each published number links to its committed evidence. To measure one gateway yourself you need AWS credentials and an unpacked copy of the measuring programs from <code>rig/frozen/</code>; the <a href="https://github.com/GetBusbar/benchmarking#running-benchmarks" target="_blank" rel="noopener">README</a> explains both.</p>
+          <div class="code-card">
+            <div class="code-card-head">
+              <span>AWS EC2 reproduction command</span>
+              <button type="button" class="btn-mini" id="copy-repro-btn">Copy</button>
+            </div>
+            <pre><code id="repro-cmd">git clone https://github.com/GetBusbar/benchmarking
+cd benchmarking
+BENCH_RIG_DIR=/path/to/verified-rig ./run-on-ec2.sh busbar</code></pre>
+          </div>
+          <p>The script launches one fresh Graviton box in your AWS account for the gateway you name, runs the suite, retrieves the results, and terminates the box. Without a name it launches one box per gateway. Gateway configurations are best-effort OOTB setups; <a href="https://github.com/GetBusbar/benchmarking/issues/new?template=config-correction.yml" target="_blank" rel="noopener">corrections are welcome</a>.</p>
+        </section>
+
+        <section id="method-protocol" class="method-section">
+          <h3>Protocol &amp; isolation</h3>
+          <p class="essay-lede">Every gateway gets its own fresh machine, its own dedicated CPU cores, the same local mock upstream, byte-identical measuring binaries, and an untuned default configuration.</p>
+
+          <h4>One gateway, one machine</h4>
+          <p>Each gateway is measured alone on a fresh AWS <code>m7g.4xlarge</code> (16 Graviton3 cores, 64 GB RAM, Ubuntu 24.04), launched for that gateway and terminated when its run finishes. Nothing another gateway built, cached, or left in page cache is ever on the box.</p>
+
+          <h4>Three disjoint groups of cores</h4>
+          <p>The 16 cores are pinned into three disjoint sets: <strong>4 cores</strong> for the gateway under test, <strong>6 cores</strong> for the load generator, and <strong>6 cores</strong> for the mock upstream. Neither load generation nor mock response handling can steal CPU cycles from the gateway. All published figures describe a 4-core deployment.</p>
+
+          <h4>Local mock upstream, on purpose</h4>
+          <p>Nothing talks to a real model provider over the public internet. A local mock running on its own pinned cores answers in microseconds and records the exact upstream dialect received, so passthrough masquerading as translation fails the correctness probe. Throughput numbers near the mock's own ceiling state the fraction of mock headroom reached.</p>
+
+          <h4>Real defaults, not benchmark configs</h4>
+          <p>Every gateway starts from its pinned official image (or pinned source commit when no image exists). A build-time lint enforces that every config line exists strictly to boot, point upstreams at the mock, expose matrix ingress paths, or bind the rig port/cores. Features are neither enabled nor disabled to flatter throughput. Every gateway's rendered OOTB config is published verbatim in its detail drawer.</p>
+
+          <h4>Byte-identical instruments</h4>
+          <p>The engine and mock binaries are built once and verified by checksum on every EC2 box before a run starts. The orchestrator is <a id="lnk-matrix" target="_blank" rel="noopener">run-on-ec2.sh</a> and measurement logic lives in <a id="lnk-memory" target="_blank" rel="noopener">the engine</a>.</p>
+        </section>
+
+        <section id="method-metrics" class="method-section">
+          <h3>Metrics &amp; frontier</h3>
+          <p>One program drives the entire <strong>8x6 matrix</strong> (48 combinations: 8 client ingress dialects including AG-UI and Vercel AI SDK UI Message Stream against 6 upstream provider dialects). Every declared cell receives a correctness probe first; refused routes record their exact response and are never timed.</p>
+          <div class="spec-grid">
+            <div class="spec-card">
+              <span class="spec-label">Added latency</span>
+              <span class="spec-val">Concurrency-1 gateway leg minus direct-to-mock leg (p50 &amp; p99, in &mu;s).</span>
+            </div>
+            <div class="spec-card">
+              <span class="spec-label">Throughput frontier</span>
+              <span class="spec-val">Sustained req/s across six explicit p99 tail bounds (1, 5, 10, 50, 100 ms, and no bound) at 0% request error.</span>
+            </div>
+            <div class="spec-card">
+              <span class="spec-label">SSE streaming</span>
+              <span class="spec-val">Added time to first event (TTFT), added inter-frame gap, and sustained concurrent streams under delivery gate.</span>
+            </div>
+            <div class="spec-card">
+              <span class="spec-label">Per-cell memory</span>
+              <span class="spec-val">Fresh gateway restart per cell capturing idle, steady-state loaded, peak, and post-load recovery RSS windows.</span>
+            </div>
+          </div>
+          <p>All views (tables, protocol matrix, charts, and drawers) read the exact same sealed per-cell JSON envelopes, enforced by build-time consistency invariants (<code>site/check-consistency.mjs</code>).</p>
+        </section>
+
+        <section id="method-limits" class="method-section">
+          <h3>Caveats &amp; where this can still be wrong</h3>
+          <p>Cloud VMs share physical hosts. Before installing any gateway, each box calibrates its direct loadgen-to-mock median throughput against a reference rate for that machine type; boxes more than 8% slower, more than 30% faster, or with >15% run-to-run variance are rejected before measurement.</p>
+          <p>Honest scope limits: this benchmark does not measure behavior against slow or failing remote providers, scaling beyond 4 cores, or expert production tuning. Missing and below-resolution readings are never printed as zero, and authentication rejections caused by harness limitations (such as unsigned Bedrock SigV4) are marked untestable rather than failed.</p>
+        </section>
+
+        <section id="method-capabilities" class="method-section">
+          <h3>Capabilities verification</h3>
+          <p>The <a data-nav href="/features">Features</a> matrix separates capabilities into two verification tiers, pinned to the exact OSS image digest or source commit shown on this board:</p>
+          <ul class="method-list">
+            <li><strong>Tier 1A (Harness-verified):</strong> Automatically derived by <code>site/gen-data.mjs</code> from committed benchmark snapshot matrices (SSE Streaming, OpenAI Responses API, Cross-Provider Translation, Multi-Provider Egress).</li>
+            <li><strong>Tier 2 (Source-audited):</strong> Audited against each gateway's pinned OSS build config surface and documentation in <code>gateways/&lt;name&gt;/features.json</code>.</li>
+          </ul>
+          <p>Color legend: <strong>Green</strong> = verified in the tested OSS image/binary; <strong>Amber (EE)</strong> = absent from the OSS image, available in a paid or Enterprise edition; <strong>Grey (-)</strong> = absent in tested build; <strong>Grey (?)</strong> = unverified. We never mark a cell green without evidence. Click any cell to inspect its pinned digest, evidence tier, and source link, or propose updates to <code>features.json</code> on GitHub.</p>
+        </section>
+
+        <section id="method-archived" class="method-section">
+          <h3>Archived gateways policy</h3>
+          <p id="method-archived-policy">A gateway is moved to archived status when its upstream repository is archived on GitHub or has had no upstream commits for 365+ days.</p>
+          <p>Archived gateways are not re-benchmarked on newer engine revisions. Their final measurements remain preserved and can be revealed inline on <strong>Gateways</strong>, <strong>Features</strong>, and all <strong>LLM</strong> tabs using the <code>Show archived</code> toggle, pinned strictly below active entrants with an amber engine badge so historical runs never mix into active rankings.</p>
+          <div id="method-archived-list"></div>
+        </section>
+
+        <section id="method-data" class="method-section">
+          <h3>Data, API &amp; crawler files</h3>
+          <p>Every number on the site regenerates from committed JSON under a <a href="/gateways/license">CC BY 4.0 dataset license</a>. Machine-readable endpoints and crawler discovery files live here:</p>
+          <div class="data-card-grid">
+            <div class="spec-card">
+              <span class="spec-label">Structured data &amp; API</span>
+              <ul class="link-list">
+                <li><a href="/gateways/data">Data and API documentation</a></li>
+                <li><a href="/api/v1">API discovery index (<code>/api/v1</code>)</a></li>
+                <li><a href="/api/v1/summary">Compact results summary (JSON)</a></li>
+                <li><a href="/api/v1/features">Capability matrix &amp; orgs (JSON)</a></li>
+                <li><a href="/data.json">Full dashboard bundle (<code>/data.json</code>)</a></li>
+                <li><a href="/gateways/data.csv">Compact CSV export</a></li>
+                <li><a href="/openapi.json">OpenAPI specification</a></li>
+                <li><a href="/gateways/runs">Historical runs &amp; archive ledger</a></li>
+              </ul>
+            </div>
+            <div class="spec-card">
+              <span class="spec-label">Agents &amp; crawlers (Markdown / LLM-ready)</span>
+              <ul class="link-list">
+                <li><a href="/llms.txt">Agent guide (<code>/llms.txt</code>)</a></li>
+                <li><a href="/features.md">Capability matrix &amp; orgs (<code>/features.md</code>)</a></li>
+                <li><a href="/llms-full.txt">Full semantic guide (<code>/llms-full.txt</code>)</a></li>
+                <li><a href="/robots.txt">robots.txt</a></li>
+                <li><a href="/sitemap.xml">sitemap.xml</a></li>
+                <li><a href="/gateways/license">Dataset license (CC BY 4.0)</a></li>
+                <li><a href="https://github.com/GetBusbar/benchmarking" target="_blank" rel="noopener">GitHub source repository</a></li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      </article>
+    </div>
+  </section>
 </main>
 
-<footer class="site-footer"><div class="wrap footer-content">
-<p class="footer-credit">On the Bench · Built and operated by the Busbar team, also a benchmark entrant.</p>
-<nav aria-label="Project resources"><a id="repo-link" href="https://github.com/GetBusbar/benchmarking">Source &amp; reproduction</a> · <a href="/gateways/method">Methodology</a> · <a href="/gateways/license">Dataset license</a> · <a href="https://github.com/GetBusbar/benchmarking/issues/new?template=config-correction.yml">Feedback &amp; corrections</a></nav>
-<details><summary>Test environment &amp; freshness</summary><p id="hw-stamp" class="muted"></p></details>
-<details><summary>Reproduce these measurements</summary><p>Each published number links to its committed evidence. To measure one gateway yourself you need AWS credentials and an unpacked copy of the measuring programs from <code>rig/frozen/</code>; the <a href="https://github.com/GetBusbar/benchmarking#running-benchmarks">README</a> explains both.</p><pre><code>git clone https://github.com/GetBusbar/benchmarking
-cd benchmarking
-BENCH_RIG_DIR=/path/to/verified-rig ./run-on-ec2.sh busbar</code></pre><p>The script launches one fresh Graviton box in your AWS account for the gateway you name, runs the suite, retrieves the results and terminates the box. Without a name it launches one box per gateway, for every gateway. Gateway configurations are best-effort attempts; corrections are welcome.</p></details>
-</div></footer>
+<footer class="site-footer">
+  <div class="wrap footer-bar">
+    <p class="footer-line-1">On the Bench · Operated by Busbar, Inc. (a benchmark entrant) · <span id="footer-lastrun">Last run pending</span></p>
+    <nav class="footer-line-2" aria-label="Footer navigation"><a data-nav href="/method">Method</a> · <a id="repo-link" href="/gateways/data">Source &amp; API</a> · <a href="/gateways/license">Dataset license</a> · <a href="https://github.com/GetBusbar/benchmarking/issues/new?template=config-correction.yml" target="_blank" rel="noopener">Corrections</a></nav>
+  </div>
+</footer>
 
 <div id="compare-bar" class="compare-bar hidden"></div>
 

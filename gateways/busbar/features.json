@@ -1,0 +1,386 @@
+{
+  "schema_version": "1.0",
+  "gateway": "busbar",
+  "verified_version": "1.5.5",
+  "verified_pin": "getbusbar/busbar:1.5.5@sha256:b4cfbc7431946204aef5b1f627616e33c654a4b1e12a13758b62a9e6f71501d3",
+  "source_ref": "https://github.com/GetBusbar/busbar/tree/v1.5.5",
+  "audited_at": "2026-12-28",
+  "features": {
+    "mcp": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No MCP gateway or proxy plane in pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/operation.rs",
+      "evidence_label": "Busbar v1.5.5 operation.rs"
+    },
+    "a2a": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A protocol routing or Agent Card discovery in pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/config/named_map.rs",
+      "evidence_label": "Busbar v1.5.5 named_map.rs"
+    },
+    "ag_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AG-UI protocol handler in pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/tree/v1.5.5/crates/busbar/src/handlers",
+      "evidence_label": "Busbar v1.5.5 handlers/"
+    },
+    "vercel_ui_stream": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream codec in pinned v1.5.5 (serves OpenAI, Anthropic, Gemini, Bedrock, and Cohere endpoints).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/tree/v1.5.5/crates/busbar/src/handlers",
+      "evidence_label": "Busbar v1.5.5 handlers/"
+    },
+    "ap2_x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AP2 or x402 agent payment mediation in pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/tree/v1.5.5/crates/busbar/src/handlers",
+      "evidence_label": "Busbar v1.5.5 handlers/"
+    },
+    "realtime_ws": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No WebSocket or /v1/realtime API endpoint in pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/main.rs",
+      "evidence_label": "Busbar v1.5.5 main.rs"
+    },
+    "webrtc_realtime": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No WebRTC realtime transport or signaling in pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/Cargo.toml",
+      "evidence_label": "Busbar v1.5.5 Cargo.toml"
+    },
+    "embeddings": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native cross-protocol embeddings IR and codecs (/v1/embeddings, Cohere /v2/embed, Gemini, Bedrock).",
+      "config_surface": "/v1/embeddings, /v2/embed",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/ir/embeddings.rs",
+      "evidence_label": "Busbar v1.5.5 ir/embeddings.rs"
+    },
+    "audio_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native audio transcription, translation, and TTS speech codecs (/v1/audio/transcriptions, /v1/audio/translations, /v1/audio/speech).",
+      "config_surface": "/v1/audio/transcriptions, /v1/audio/speech",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/ir/audio.rs",
+      "evidence_label": "Busbar v1.5.5 ir/audio.rs"
+    },
+    "images_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native image generation/edit IR and codecs (/v1/images/*, Bedrock InvokeModel).",
+      "config_surface": "/v1/images/*",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/ir/image.rs",
+      "evidence_label": "Busbar v1.5.5 ir/image.rs"
+    },
+    "batch_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/batches or /v1/files asynchronous batch endpoints in pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/operation.rs",
+      "evidence_label": "Busbar v1.5.5 operation.rs"
+    },
+    "rerank_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native document reranking IR and codecs (Cohere /v2/rerank, Bedrock rerank).",
+      "config_surface": "/v2/rerank",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/ir/rerank.rs",
+      "evidence_label": "Busbar v1.5.5 ir/rerank.rs"
+    },
+    "prompt_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Cross-protocol prompt cache breakpoint translation (Anthropic cache_control / Bedrock cachePoint) plus cache_read_utok and cache_write_utok cost accounting.",
+      "config_surface": "models.<name>.prompt_caching, rate_card.cache_read_utok",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/config/mod.rs",
+      "evidence_label": "Busbar v1.5.5 config/mod.rs"
+    },
+    "fallbacks_retries": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Bounded in-flight pool failover with max_hops, timeout_secs, per-attempt hang timeouts, exclusions, and on_exhausted fallback_pool chains.",
+      "config_surface": "pools.<name>.failover, on_exhausted.fallback_pool",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/proxy/engine/walk.rs",
+      "evidence_label": "Busbar v1.5.5 proxy/engine/walk.rs"
+    },
+    "load_balancing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Smooth weighted round-robin (SWRR) plus built-in hooks-ranking policies (cheapest, fastest, least_busy, usage) and context-length filtering.",
+      "config_surface": "pools.<name>.members[].weight, hooks-ranking policies",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/proxy/select.rs",
+      "evidence_label": "Busbar v1.5.5 proxy/select.rs"
+    },
+    "response_caching": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No exact-match LLM response cache in pinned v1.5.5 (only credential auth caching and provider-side prompt cache control).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/config.yaml",
+      "evidence_label": "Busbar v1.5.5 config.yaml"
+    },
+    "semantic_caching": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No vector or embedding-based semantic response caching in pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/config.yaml",
+      "evidence_label": "Busbar v1.5.5 config.yaml"
+    },
+    "circuit_breakers": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Per-(pool, lane) FSM circuit breakers with fault attribution, half-open recovery probes, and optional active/dead health checks.",
+      "config_surface": "providers.<name>.health, breaker FSM",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/breaker.rs",
+      "evidence_label": "Busbar v1.5.5 breaker.rs"
+    },
+    "data_residency": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No built-in geographic routing constraint or tenant data-residency enforcement policy in pinned v1.5.5; regional provider endpoints are configured manually per pool.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/config/mod.rs",
+      "evidence_label": "Busbar v1.5.5 config/mod.rs"
+    },
+    "semantic_routing": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Built-in ranking hooks in v1.5.5 route by cost, latency, concurrency, and budget rather than prompt semantics.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/tree/v1.5.5/crates/hooks-ranking",
+      "evidence_label": "Busbar v1.5.5 hooks-ranking"
+    },
+    "canary_shadow": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Percentage canary traffic splitting across models via pool member weights (no asynchronous request mirroring/shadowing in v1.5.5).",
+      "config_surface": "pools.<name>.members[].weight",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/config.yaml",
+      "evidence_label": "Busbar v1.5.5 config.yaml"
+    },
+    "prompt_templates": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No server-side prompt template registry or prompt decoration engine in pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/config.yaml",
+      "evidence_label": "Busbar v1.5.5 config.yaml"
+    },
+    "rate_limits": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Hierarchical group limit tree enforcing RPM/RPH/RPD request limits, TPM/TPH/TPD token limits, and instantaneous concurrency caps.",
+      "config_surface": "groups.<name>.limits (requests / tokens / concurrent)",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/governance/mod.rs",
+      "evidence_label": "Busbar v1.5.5 governance/mod.rs"
+    },
+    "cost_budget_caps": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Per-model micro-unit rate_card billing (tokens, audio duration/chars, images) with hard group budget caps across minute/hour/day/month/total windows.",
+      "config_surface": "rate_card, groups.<name>.limits (budget)",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/billing.rs",
+      "evidence_label": "Busbar v1.5.5 billing.rs"
+    },
+    "guardrails_hooks": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Signed kind:hook plugin pipeline with content-seeing ro/rw gates (reject/rewrite) plus first-party OSS webrequest HTTP-forwarder hook plugin.",
+      "config_surface": "hooks.<name> (config.yaml), busbar-hook-webrequest",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/hooks/mod.rs",
+      "evidence_label": "Busbar v1.5.5 hooks/mod.rs"
+    },
+    "pii_redaction": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No built-in PII detector or redactor in pinned v1.5.5 (external screening is possible via webrequest hook).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/hooks/mod.rs",
+      "evidence_label": "Busbar v1.5.5 hooks/mod.rs"
+    },
+    "virtual_keys_rbac": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Ed25519-signed virtual keys with pool/group scoping, key rotation/revocation, and provider-scoped auth.role_bindings for data and admin RBAC.",
+      "config_surface": "auth.chain: [keys], auth.role_bindings, /api/v1/admin/keys",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/governance/signing.rs",
+      "evidence_label": "Busbar v1.5.5 governance/signing.rs"
+    },
+    "sso_oidc_jwt": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Hosted IdP login and /auth/token exchange with first-party Apache-2.0 OIDC, GitHub OAuth, and LDAP auth plugins (busbar-auth-oidc, busbar-auth-github, busbar-auth-ldap).",
+      "config_surface": "identity-providers, auth.chain, busbar-auth-oidc",
+      "evidence_url": "https://github.com/GetBusbar/busbar-auth-oidc/tree/v1.0.5",
+      "evidence_label": "Busbar auth-oidc v1.0.5"
+    },
+    "fapi_oauth21": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Uses OAuth 2.0 + S256 PKCE for browser login in v1.5.5; does not implement FAPI 2.0 (DPoP/PAR) or RFC 9728 protected resource metadata.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/api/src/auth.rs",
+      "evidence_label": "Busbar v1.5.5 api/src/auth.rs"
+    },
+    "scim_provisioning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No SCIM 2.0 user or group lifecycle provisioning endpoints in pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/admin/v1/json/openapi.json",
+      "evidence_label": "Busbar v1.5.5 Admin API OpenAPI spec"
+    },
+    "mtls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native rustls inbound TLS and client-certificate mTLS on both data and admin listeners (mandatory by default on non-loopback admin_listen).",
+      "config_surface": "tls.client_ca, admin_tls.client_ca, admin_require_mtls",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/tls.rs",
+      "evidence_label": "Busbar v1.5.5 tls.rs"
+    },
+    "secrets_vault": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in env/file secret resolvers plus first-party Apache-2.0 HashiCorp Vault KV v2 plugin (busbar-secret-vault).",
+      "config_surface": "secrets.<name>, busbar-secret-vault",
+      "evidence_url": "https://github.com/GetBusbar/busbar-secret-vault/tree/v1.0.5",
+      "evidence_label": "Busbar secret-vault v1.0.5"
+    },
+    "audit_siem": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "SHA-256 hash-chained tamper-evident admin audit log (/api/v1/admin/audit) plus built-in JSONL file and HTTP webhook request-log exporters.",
+      "config_surface": "/api/v1/admin/audit, export.file, export.webhook",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/admin/audit.rs",
+      "evidence_label": "Busbar v1.5.5 admin/audit.rs"
+    },
+    "fips_140_3": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Pinned v1.5.5 compiles rustls strictly with the ring crypto provider (no aws-lc-rs) and publishes no FIPS 140-3 release binary or container image.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/Cargo.toml",
+      "evidence_label": "Busbar v1.5.5 Cargo.toml"
+    },
+    "otlp_tracing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in OpenTelemetry OTLP HTTP/protobuf trace exporter sharing the hyper/rustls transport stack.",
+      "config_surface": "observability.otlp (config.yaml)",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/observability.rs",
+      "evidence_label": "Busbar v1.5.5 observability.rs"
+    },
+    "prometheus_metrics": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Prometheus metrics exporter serving /metrics and isolated hook scrape endpoint /metrics/hooks.",
+      "config_surface": "export.prometheus (/metrics)",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/export/prometheus.rs",
+      "evidence_label": "Busbar v1.5.5 export/prometheus.rs"
+    },
+    "web_admin_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Pinned v1.5.5 ships as a headless engine configured via YAML and the JSON Admin API (aside from the /auth/token browser login page) with no bundled Web Admin UI.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/main.rs",
+      "evidence_label": "Busbar v1.5.5 main.rs"
+    },
+    "zero_db": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Ships as a single static musl Rust binary (FROM scratch container) with built-in in-memory store and zero external database required.",
+      "config_surface": "config.yaml (built-in store-memory)",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/Dockerfile",
+      "evidence_label": "Busbar v1.5.5 Dockerfile"
+    },
+    "signed_sbom": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Publishes CycloneDX SBOM (busbar-v1.5.5.cdx.json), GitHub Sigstore build-provenance attestations (binaries + Docker Hub + GHCR), and keyless Cosign signatures on GHCR.",
+      "config_surface": "CycloneDX SBOM + Cosign + GitHub Attestations",
+      "evidence_url": "https://github.com/GetBusbar/busbar/releases/tag/v1.5.5",
+      "evidence_label": "Busbar v1.5.5 release"
+    },
+    "hot_reload": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Atomic zero-downtime live config apply, reload, version diff, rollback, and plugin reload via the Admin API with ETag concurrency control.",
+      "config_surface": "POST /api/v1/admin/config/reload, /config/apply, /config/rollback",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/admin/v1/json/mod.rs",
+      "evidence_label": "Busbar v1.5.5 admin/v1/json/mod.rs"
+    },
+    "admin_config_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native REST Admin API (/api/v1/admin/*) with published OpenAPI spec (openapi.json), ETag-guarded atomic config apply/reload/rollback, virtual key/pool/hook management, and mTLS/token auth.",
+      "config_surface": "/api/v1/admin/* (OpenAPI spec, mTLS/token auth)",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/admin/v1/json/openapi.json",
+      "evidence_label": "Busbar v1.5.5 Admin API OpenAPI spec"
+    },
+    "grpc_transport": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No gRPC ingress or proxy transport in pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/admin/transport.rs",
+      "evidence_label": "Busbar v1.5.5 admin/transport.rs"
+    },
+    "air_gapped": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Single static musl Rust binary (FROM scratch) with built-in store, governance, and JSON Admin API making zero outbound network connections on boot and requiring no vendor cloud control plane or license server.",
+      "config_surface": "FROM scratch binary + config.yaml (zero outbound boot)",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/Dockerfile",
+      "evidence_label": "Busbar v1.5.5 Dockerfile"
+    },
+    "linux_binary": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official Linux x86_64 and ARM64 release binaries (busbar-x86_64-unknown-linux-gnu.tar.gz, busbar-aarch64-unknown-linux-gnu.tar.gz) plus multi-arch static musl FROM scratch container image getbusbar/busbar:1.5.5.",
+      "config_surface": "busbar-{x86_64,aarch64}-unknown-linux-gnu.tar.gz, getbusbar/busbar:1.5.5",
+      "evidence_url": "https://github.com/GetBusbar/busbar/releases/tag/v1.5.5",
+      "evidence_label": "Busbar v1.5.5 release"
+    },
+    "macos_native": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official signed and notarized native macOS binaries (busbar-aarch64-apple-darwin.tar.gz, busbar-x86_64-apple-darwin.tar.gz) published on GitHub Releases v1.5.5 plus Homebrew.",
+      "config_surface": "busbar-{aarch64,x86_64}-apple-darwin.tar.gz, Homebrew",
+      "evidence_url": "https://github.com/GetBusbar/busbar/releases/tag/v1.5.5",
+      "evidence_label": "Busbar v1.5.5 release"
+    },
+    "windows_native": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official prebuilt native Windows x64 binary (busbar-x86_64-pc-windows-msvc.zip) published on GitHub Releases v1.5.5 plus Scoop.",
+      "config_surface": "busbar-x86_64-pc-windows-msvc.zip, Scoop",
+      "evidence_url": "https://github.com/GetBusbar/busbar/releases/tag/v1.5.5",
+      "evidence_label": "Busbar v1.5.5 release"
+    },
+    "kubernetes_helm": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official Kubernetes Helm chart (GetBusbar/busbar-deploy-helm) and Kubernetes deployment guide.",
+      "config_surface": "GetBusbar/busbar-deploy-helm (busbar-0.2.10)",
+      "evidence_url": "https://getbusbar.com/docs/deploy/kubernetes/",
+      "evidence_label": "Busbar Kubernetes Helm docs"
+    }
+  }
+}

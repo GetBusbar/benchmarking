@@ -1,0 +1,386 @@
+{
+  "schema_version": "1.0",
+  "gateway": "litellm-python",
+  "verified_version": "v1.115.1",
+  "verified_pin": "ghcr.io/berriai/litellm:v1.115.1@sha256:3b1cc78f5ddb949f25690ee0144ce07edf17505e285604890f288139c9e722e3",
+  "source_ref": "https://github.com/BerriAI/litellm/tree/v1.115.1",
+  "audited_at": "2026-12-28",
+  "features": {
+    "mcp": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in OSS MCP gateway for connecting, governing, and exposing Streamable HTTP, SSE, and stdio MCP tool servers.",
+      "config_surface": "mcp_servers (config.yaml), /mcp",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/mcp_server/server.py",
+      "evidence_label": "LiteLLM v1.115.1 mcp_server/server.py"
+    },
+    "a2a": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in OSS Agent-to-Agent (A2A) protocol proxy, agent card discovery, and registry endpoints.",
+      "config_surface": "/a2a/* routes, agents",
+      "evidence_url": "https://github.com/BerriAI/litellm/tree/v1.115.1/litellm/proxy/a2a",
+      "evidence_label": "LiteLLM v1.115.1 proxy/a2a"
+    },
+    "ag_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AG-UI event stream protocol mediation in BerriAI/litellm v1.115.1.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/proxy_server.py",
+      "evidence_label": "LiteLLM v1.115.1 proxy_server.py"
+    },
+    "vercel_ui_stream": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream endpoint in LiteLLM v1.115.1.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/proxy_server.py",
+      "evidence_label": "LiteLLM v1.115.1 proxy_server.py"
+    },
+    "ap2_x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AP2 or HTTP 402 (x402) autonomous agent payment mediation in BerriAI/litellm v1.115.1.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/proxy_server.py",
+      "evidence_label": "LiteLLM v1.115.1 proxy_server.py"
+    },
+    "realtime_ws": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in WebSocket proxying for OpenAI Realtime (/v1/realtime, /openai/v1/realtime), Gemini Live (/vertex_ai/live), and /v1/live/sessions.",
+      "config_surface": "/v1/realtime, /vertex_ai/live WebSocket",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/proxy_server.py",
+      "evidence_label": "LiteLLM v1.115.1 proxy_server.py"
+    },
+    "webrtc_realtime": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in WebRTC Realtime signaling and ephemeral client secret endpoints (/v1/realtime/client_secrets and /v1/realtime/calls).",
+      "config_surface": "/v1/realtime/client_secrets, /v1/realtime/calls",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/realtime_endpoints/endpoints.py",
+      "evidence_label": "LiteLLM v1.115.1 realtime_endpoints/endpoints.py"
+    },
+    "embeddings": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in /v1/embeddings endpoint translating across configured embedding providers.",
+      "config_surface": "POST /v1/embeddings",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/proxy_server.py",
+      "evidence_label": "LiteLLM v1.115.1 proxy_server.py"
+    },
+    "audio_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in /v1/audio/speech (TTS) and /v1/audio/transcriptions (STT) endpoints.",
+      "config_surface": "/v1/audio/speech, /v1/audio/transcriptions",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/proxy_server.py",
+      "evidence_label": "LiteLLM v1.115.1 proxy_server.py"
+    },
+    "images_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in /v1/images/generations and image editing endpoints.",
+      "config_surface": "/v1/images/generations, /v1/images/edits",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/image_endpoints/endpoints.py",
+      "evidence_label": "LiteLLM v1.115.1 image_endpoints/endpoints.py"
+    },
+    "batch_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in asynchronous /v1/batches and /v1/files management endpoints.",
+      "config_surface": "/v1/batches, /v1/files",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/batches_endpoints/endpoints.py",
+      "evidence_label": "LiteLLM v1.115.1 batches_endpoints/endpoints.py"
+    },
+    "rerank_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in /v1/rerank and /rerank document reranking endpoints.",
+      "config_surface": "POST /v1/rerank, /rerank",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/rerank_endpoints/endpoints.py",
+      "evidence_label": "LiteLLM v1.115.1 rerank_endpoints/endpoints.py"
+    },
+    "prompt_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in automatic cache_control breakpoint injection (cache_control_injection_points), breakpoint passthrough, and cache-read/write token pricing.",
+      "config_surface": "litellm_params.cache_control_injection_points",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/integrations/anthropic_cache_control_hook.py",
+      "evidence_label": "LiteLLM v1.115.1 anthropic_cache_control_hook.py"
+    },
+    "fallbacks_retries": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Configurable retries with backoff (num_retries, retry_policy, retry_after) and cross-model/cross-provider fallback chains (fallbacks, context_window_fallbacks, content_policy_fallbacks).",
+      "config_surface": "router_settings.{fallbacks,num_retries,retry_policy}",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/router.py",
+      "evidence_label": "LiteLLM v1.115.1 router.py"
+    },
+    "load_balancing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Multi-deployment routing strategies: weighted simple-shuffle, least-busy, latency-based-routing, usage-based-routing-v2, and cost-based-routing.",
+      "config_surface": "router_settings.routing_strategy",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/router_strategy/simple_shuffle.py",
+      "evidence_label": "LiteLLM v1.115.1 simple_shuffle.py"
+    },
+    "response_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in deterministic exact-match response caching supporting in-memory, Redis, Redis Cluster, S3, GCS, and Azure Blob backends.",
+      "config_surface": "litellm_settings.{cache,cache_params}",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/caching/caching.py",
+      "evidence_label": "LiteLLM v1.115.1 caching/caching.py"
+    },
+    "semantic_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in OSS embedding/vector-similarity semantic caching via Redis (redis-semantic), Valkey (valkey-semantic), and Qdrant (qdrant-semantic) with no enterprise license gate.",
+      "config_surface": "cache_params.type: redis-semantic | qdrant-semantic",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/caching/redis_semantic_cache.py",
+      "evidence_label": "LiteLLM v1.115.1 redis_semantic_cache.py"
+    },
+    "circuit_breakers": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Automatic unhealthy-deployment cooldown ejection and recovery via allowed_fails, allowed_fails_policy, and cooldown_time.",
+      "config_surface": "router_settings.{allowed_fails,cooldown_time}",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/router_utils/cooldown_handlers.py",
+      "evidence_label": "LiteLLM v1.115.1 cooldown_handlers.py"
+    },
+    "data_residency": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Tag-based routing (enable_tag_filtering, tag_routing_prefix) and sensitive-data sticky routing pin tenant/key/request traffic to region-tagged provider deployments.",
+      "config_surface": "router_settings.enable_tag_filtering, tags",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/router_strategy/tag_based_routing.py",
+      "evidence_label": "LiteLLM v1.115.1 tag_based_routing.py"
+    },
+    "semantic_routing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in OSS auto_router dynamically selects models based on prompt intent and semantic utterance similarity.",
+      "config_surface": "litellm_params.auto_router_config",
+      "evidence_url": "https://github.com/BerriAI/litellm/tree/v1.115.1/litellm/router_strategy/auto_router",
+      "evidence_label": "LiteLLM v1.115.1 router_strategy/auto_router"
+    },
+    "canary_shadow": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Supports weighted percentage traffic splitting (litellm_params.weight), asynchronous traffic mirroring to silent_model targets, and shadow evaluation jobs.",
+      "config_surface": "litellm_params.{weight,silent_model}, /auto_router/shadow_eval/*",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/integrations/shadow_eval_logger.py",
+      "evidence_label": "LiteLLM v1.115.1 shadow_eval_logger.py"
+    },
+    "prompt_templates": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in OSS server-side prompt management endpoints (/prompts/*) and Dotprompt/external prompt registry integrations.",
+      "config_surface": "prompts (config.yaml), /prompts/*",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/prompts/prompt_endpoints.py",
+      "evidence_label": "LiteLLM v1.115.1 prompts/prompt_endpoints.py"
+    },
+    "rate_limits": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Per-key, per-team, per-user, per-tag, and per-model RPM/TPM rate limiting backed by in-memory or Redis counters.",
+      "config_surface": "rpm_limit, tpm_limit, dynamic_rate_limiter_v3",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/hooks/parallel_request_limiter_v3.py",
+      "evidence_label": "LiteLLM v1.115.1 parallel_request_limiter_v3.py"
+    },
+    "cost_budget_caps": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Real-time token cost calculation and hard dollar budget caps with reset windows across keys, teams, users, orgs, models, and sessions.",
+      "config_surface": "max_budget, budget_duration, model_max_budget",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/hooks/model_max_budget_limiter.py",
+      "evidence_label": "LiteLLM v1.115.1 model_max_budget_limiter.py"
+    },
+    "guardrails_hooks": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OSS pre/post-call guardrail hooks (Presidio, Bedrock Guardrails, Lakera v2, Lasso, PANW Prisma AIRS, custom guardrails); per-key/team guardrail scoping and enterprise hooks (llama_guard, llm_guard, secret_detection) require Enterprise.",
+      "config_surface": "guardrails[] (config.yaml)",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/guardrails/guardrail_initializers.py",
+      "evidence_label": "LiteLLM v1.115.1 guardrail_initializers.py"
+    },
+    "pii_redaction": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in OSS Microsoft Presidio PII detection and masking/redaction guardrail (no premium_user gate on Presidio; secret_detection hide_secrets requires Enterprise).",
+      "config_surface": "guardrails[].litellm_params.guardrail: presidio",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/guardrails/guardrail_hooks/presidio.py",
+      "evidence_label": "LiteLLM v1.115.1 guardrail_hooks/presidio.py"
+    },
+    "virtual_keys_rbac": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Postgres-backed virtual API keys, multi-tenant teams, and built-in proxy user roles (/key/generate, /team/new, /user/new); organizations (/organization/*), team admin roles, and custom RBAC require LiteLLM Enterprise.",
+      "config_surface": "/key/generate, /team/new, /user/new",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/management_endpoints/key_management_endpoints.py",
+      "evidence_label": "LiteLLM v1.115.1 key_management_endpoints.py"
+    },
+    "sso_oidc_jwt": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "API caller JWT/JWKS auth (enable_jwt_auth) and OAuth2 token validation are strictly gated to Enterprise (PremiumRequired::Jwt), and Admin UI SSO is capped to 5 free users without an Enterprise license.",
+      "config_surface": "enable_jwt_auth, UI OIDC/SAML SSO (Enterprise)",
+      "evidence_url": "https://docs.litellm.ai/docs/proxy/jwt_auth_reference",
+      "evidence_label": "LiteLLM JWT Auth docs"
+    },
+    "fapi_oauth21": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in OSS MCP OAuth 2.1 support implementing S256 PKCE (byok_oauth_endpoints.py) and RFC 9728 /.well-known/oauth-protected-resource metadata (oauth_utils.py); no FAPI 2.0 DPoP/PAR.",
+      "config_surface": "/.well-known/oauth-protected-resource, MCP PKCE",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/mcp_server/oauth_utils.py",
+      "evidence_label": "LiteLLM v1.115.1 mcp_server/oauth_utils.py"
+    },
+    "scim_provisioning": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "SCIM 2.0 user and group provisioning endpoints in scim_v2.py are strictly gated behind Depends(premium_user_check) (Enterprise license required).",
+      "config_surface": "/scim/v2/* (LiteLLM Enterprise)",
+      "evidence_url": "https://docs.litellm.ai/docs/tutorials/scim_litellm",
+      "evidence_label": "LiteLLM SCIM v2 docs"
+    },
+    "mtls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native upstream mTLS client certificates via SSL_CERTIFICATE / litellm.ssl_certificate in custom_httpx/http_handler.py; ingress TLS supports server cert/key while client-cert ingress mTLS uses an external proxy.",
+      "config_surface": "SSL_CERTIFICATE, litellm_settings.ssl_certificate",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/llms/custom_httpx/http_handler.py",
+      "evidence_label": "LiteLLM v1.115.1 custom_httpx/http_handler.py"
+    },
+    "secrets_vault": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OSS supports AWS Secrets Manager V2, Azure Key Vault, AWS KMS, and Google KMS without a license check; HashiCorp Vault, Google Secret Manager, CyberArk, and AWS KMS V2 require an Enterprise license.",
+      "config_surface": "general_settings.key_management_system",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/secret_managers/aws_secret_manager_v2.py",
+      "evidence_label": "LiteLLM v1.115.1 aws_secret_manager_v2.py"
+    },
+    "audit_siem": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in OSS streaming log export callbacks to Amazon S3 (s3_v2), Datadog, and Azure Sentinel; DB admin audit logs (store_audit_logs) and hash-chained OCSF control-plane audit sinks require LiteLLM Enterprise.",
+      "config_surface": "litellm_settings.callbacks: [s3_v2, datadog, azure_sentinel]",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/integrations/s3_v2.py",
+      "evidence_label": "LiteLLM v1.115.1 integrations/s3_v2.py"
+    },
+    "fips_140_3": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Pinned standard OSS image ghcr.io/berriai/litellm:v1.115.1 is non-FIPS; the validated FIPS 140-3 OpenSSL/AWS-LC container image (litellm-enterprise/litellm-fips, built on cgr.dev/berri.ai/chainguard-base-fips) is an Enterprise offering.",
+      "config_surface": "litellm-enterprise/litellm-fips (Enterprise)",
+      "evidence_url": "https://docs.litellm.ai/docs/proxy/fips_image",
+      "evidence_label": "LiteLLM FIPS Image docs"
+    },
+    "otlp_tracing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native OpenTelemetry OTLP trace and metric callback.",
+      "config_surface": "litellm_settings.callbacks: [otel]",
+      "evidence_url": "https://github.com/BerriAI/litellm/tree/v1.115.1/litellm/integrations/otel",
+      "evidence_label": "LiteLLM v1.115.1 integrations/otel"
+    },
+    "prometheus_metrics": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Prometheus /metrics scrape endpoint via the prometheus callback.",
+      "config_surface": "litellm_settings.callbacks: [prometheus]",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/integrations/prometheus.py",
+      "evidence_label": "LiteLLM v1.115.1 integrations/prometheus.py"
+    },
+    "web_admin_ui": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Bundled Admin UI built into the container image and served at /ui when backed by Postgres.",
+      "config_surface": "http://<host>:4000/ui",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/deploy/docker/build_admin_ui.sh",
+      "evidence_label": "LiteLLM v1.115.1 build_admin_ui.sh"
+    },
+    "zero_db": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Core stateless YAML proxy runs without Postgres or Redis; virtual keys, budgets, spend logs, and Admin UI require Postgres.",
+      "config_surface": "config.yaml (DB optional for core proxy)",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/proxy_server.py",
+      "evidence_label": "LiteLLM v1.115.1 proxy_server.py"
+    },
+    "signed_sbom": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Pinned ghcr.io/berriai/litellm:v1.115.1 multi-arch index is cryptographically signed with keyless Cosign/Sigstore (verified against Rekor transparency log for BerriAI/project-releaser) and ships embedded SPDX SBOM and SLSA v1 provenance attestations.",
+      "config_surface": "cosign verify ghcr.io/berriai/litellm:v1.115.1",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/deploy/docker/Dockerfile",
+      "evidence_label": "LiteLLM v1.115.1 Dockerfile & Cosign/SPDX"
+    },
+    "hot_reload": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Zero-downtime live config reload via periodic DB polling (proxy_config_reload_interval_seconds), Redis pub/sub config sync (config_sync_pubsub.py), and dev file reload.",
+      "config_surface": "general_settings.proxy_config_reload_interval_seconds, Redis config sync",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/common_utils/config_sync_pubsub.py",
+      "evidence_label": "LiteLLM v1.115.1 config_sync_pubsub.py"
+    },
+    "admin_config_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in FastAPI management REST API (/key/*, /model/*, /team/*, /organization/*, /config/*) managing keys, models, budgets, and guardrails live against Postgres and Redis without restarts.",
+      "config_surface": "REST Management API (/key/*, /model/*, /team/*, /config/*)",
+      "evidence_url": "https://github.com/BerriAI/litellm/tree/v1.115.1/litellm/proxy/management_endpoints",
+      "evidence_label": "LiteLLM v1.115.1 management_endpoints/"
+    },
+    "grpc_transport": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Proxy serves HTTP and WebSocket via FastAPI/Uvicorn; gRPC is used only for outbound OTLP/audit telemetry export, not as a gateway proxy or ingress listener.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/proxy_cli.py",
+      "evidence_label": "LiteLLM v1.115.1 proxy_cli.py"
+    },
+    "air_gapped": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OSS proxy, Postgres-backed Admin UI, virtual keys, teams, and budgets run completely on-prem/air-gapped (LITELLM_LOCAL_MODEL_COST_MAP=True, TELEMETRY=False); optional Enterprise keys also support offline public-key verification.",
+      "config_surface": "LITELLM_LOCAL_MODEL_COST_MAP=True, TELEMETRY=False, offline public_key.pem",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/auth/litellm_license.py",
+      "evidence_label": "LiteLLM v1.115.1 litellm_license.py"
+    },
+    "linux_binary": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official multi-arch Linux x86_64 and ARM64 OCI container image ghcr.io/berriai/litellm:v1.115.1.",
+      "config_surface": "ghcr.io/berriai/litellm:v1.115.1 (linux/amd64, linux/arm64)",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/deploy/docker/Dockerfile",
+      "evidence_label": "LiteLLM v1.115.1 Dockerfile"
+    },
+    "macos_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Distributed as a Python package (pip install 'litellm[proxy]') and Linux OCI container image rather than a prebuilt native macOS binary.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/releases/tag/v1.115.1",
+      "evidence_label": "LiteLLM v1.115.1 release"
+    },
+    "windows_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Distributed as a Python package and Linux OCI container image rather than a prebuilt native Windows .exe binary.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/releases/tag/v1.115.1",
+      "evidence_label": "LiteLLM v1.115.1 release"
+    },
+    "kubernetes_helm": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official Kubernetes Helm chart bundled in litellm/deploy/helm/litellm/.",
+      "config_surface": "litellm/deploy/helm/litellm",
+      "evidence_url": "https://github.com/BerriAI/litellm/tree/v1.115.1/litellm/deploy/helm/litellm",
+      "evidence_label": "LiteLLM v1.115.1 Helm chart"
+    }
+  }
+}

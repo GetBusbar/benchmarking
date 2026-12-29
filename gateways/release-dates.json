@@ -1,0 +1,87 @@
+{
+  "agentgateway": {
+    "version": "v1.8.1",
+    "date": "2026-12-01",
+    "url": "https://github.com/agentgateway/agentgateway/releases/tag/v1.8.1"
+  },
+  "aisix": {
+    "version": "1.15.0",
+    "date": "2026-12-25",
+    "url": "https://github.com/api7/aisix/releases/tag/v1.15.0"
+  },
+  "apisix": {
+    "version": "3.21.0-debian",
+    "date": "2026-11-19",
+    "url": "https://github.com/apache/apisix/releases/tag/3.21.0"
+  },
+  "bifrost": {
+    "version": "v2.9.2",
+    "date": "2026-12-18",
+    "url": "https://github.com/maximhq/bifrost/releases/tag/transports/v2.9.2"
+  },
+  "busbar": {
+    "version": "1.5.5",
+    "date": "2026-08-20",
+    "url": "https://github.com/GetBusbar/busbar/releases/tag/v1.5.5"
+  },
+  "choreolabs": {
+    "version": "2026.09.24",
+    "date": "2026-09-24",
+    "url": "https://github.com/wso2/api-platform/commit/ae2a5addc986a465390c9c406138dbafb475a881"
+  },
+  "gomodel": {
+    "version": "0.2.15",
+    "date": "2026-12-23",
+    "url": "https://github.com/ENTERPILOT/GoModel/releases/tag/v0.2.15"
+  },
+  "higress": {
+    "version": "2.2.8",
+    "date": "2026-11-30",
+    "url": "https://github.com/higress-group/higress/releases/tag/v2.2.8"
+  },
+  "kaeso": {
+    "version": "0.11.9",
+    "date": "2026-12-27",
+    "url": "https://github.com/logicplanes/kaeso/releases/tag/v0.11.9"
+  },
+  "kong": {
+    "version": "3.9.5",
+    "date": "2026-11-19",
+    "url": "https://github.com/Kong/kong/releases/tag/3.9.5"
+  },
+  "litellm-python": {
+    "version": "v1.115.1",
+    "date": "2026-12-25",
+    "url": "https://github.com/BerriAI/litellm/releases/tag/v1.115.1"
+  },
+  "litellm-rust": {
+    "version": "v1.115.1",
+    "date": "2026-12-25",
+    "url": "https://github.com/BerriAI/litellm/releases/tag/v1.115.1"
+  },
+  "plano": {
+    "version": "0.4.40",
+    "date": "2026-11-30",
+    "url": "https://github.com/katanemo/plano/releases/tag/0.4.40"
+  },
+  "portkey": {
+    "version": "1.15.2",
+    "date": "2026-01-12",
+    "url": "https://github.com/Portkey-AI/gateway/releases/tag/v1.15.2"
+  },
+  "helicone": {
+    "version": "v0.2.0-beta.30",
+    "date": "2025-07-21",
+    "url": "https://github.com/Helicone/ai-gateway/releases/tag/v0.2.0-beta.30"
+  },
+  "one-api": {
+    "version": "v0.6.10",
+    "date": "2025-02-02",
+    "url": "https://github.com/songquanpeng/one-api/releases/tag/v0.6.10"
+  },
+  "tensorzero": {
+    "version": "2026.6.0",
+    "date": "2026-06-04",
+    "url": "https://github.com/tensorzero/tensorzero/releases/tag/2026.6.0"
+  }
+}
