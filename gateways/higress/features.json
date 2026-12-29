@@ -38,12 +38,36 @@
       "evidence_url": "https://github.com/higress-group/higress/tree/v2.2.8/plugins/wasm-go/extensions",
       "evidence_label": "plugins/wasm-go/extensions (v2.2.8)"
     },
-    "ap2_x402": {
+    "acp_commerce": {
       "status": "no",
       "tier": "2",
-      "summary": "No AP2 or HTTP 402 (x402) agent payment mediation in Higress v2.2.8.",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout or delegated payment plugin in plugins/wasm-go/extensions at Higress v2.2.8.",
       "config_surface": null,
-      "evidence_url": "https://github.com/higress-group/higress/tree/v2.2.8/plugins/wasm-go/extensions",
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions",
+      "evidence_label": "plugins/wasm-go/extensions (v2.2.8)"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC plugin in plugins/wasm-go/extensions at Higress v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions",
+      "evidence_label": "plugins/wasm-go/extensions (v2.2.8)"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate verification plugin in plugins/wasm-go/extensions at Higress v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions",
+      "evidence_label": "plugins/wasm-go/extensions (v2.2.8)"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification plugin in plugins/wasm-go/extensions at Higress v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions",
       "evidence_label": "plugins/wasm-go/extensions (v2.2.8)"
     },
     "realtime_ws": {
@@ -214,6 +238,14 @@
       "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-rust/extensions/ai-data-masking/README.md",
       "evidence_label": "wasm-rust/ai-data-masking/README.md"
     },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No cryptographic SHA-256 MCP tool pinning or verify-on-call schema drift quarantine in plugins/wasm-go/extensions/mcp-server at Higress v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions/mcp-server",
+      "evidence_label": "plugins/wasm-go/extensions/mcp-server"
+    },
     "virtual_keys_rbac": {
       "status": "no",
       "tier": "2",
@@ -253,6 +285,14 @@
       "config_surface": "annotations: auth-tls-secret / proxy-ssl-secret",
       "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/pkg/ingress/kube/annotations/downstreamtls.go",
       "evidence_label": "annotations/downstreamtls.go"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound caller AWS SigV4 auth plugin in plugins/wasm-go/extensions at Higress v2.2.8 (SigV4 in ai-proxy is outbound Bedrock signing only).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions",
+      "evidence_label": "plugins/wasm-go/extensions (v2.2.8)"
     },
     "secrets_vault": {
       "status": "ee",

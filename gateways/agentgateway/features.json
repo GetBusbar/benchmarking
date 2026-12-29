@@ -38,10 +38,34 @@
       "evidence_url": "https://github.com/agentgateway/agentgateway/tree/v1.8.1/crates/agentgateway/src",
       "evidence_label": "agentgateway v1.8.1 src/"
     },
-    "ap2_x402": {
+    "acp_commerce": {
       "status": "no",
       "tier": "2",
-      "summary": "No AP2 or HTTP 402 (x402) autonomous agent payment protocol mediation in v1.8.1.",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout session or delegated payment handlers in crates/agentgateway/src at v1.8.1 (or Solo Enterprise docs).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/agentgateway/agentgateway/tree/v1.8.1/crates/agentgateway/src",
+      "evidence_label": "agentgateway v1.8.1 src"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC session mediation in crates/agentgateway/src at v1.8.1 (or Solo Enterprise docs).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/agentgateway/agentgateway/tree/v1.8.1/crates/agentgateway/src",
+      "evidence_label": "agentgateway v1.8.1 src"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate verification mediation in crates/agentgateway/src at v1.8.1 (or Solo Enterprise docs).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/agentgateway/agentgateway/tree/v1.8.1/crates/agentgateway/src",
+      "evidence_label": "agentgateway v1.8.1 src"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification middleware in crates/agentgateway/src at v1.8.1 (or Solo Enterprise docs).",
       "config_surface": null,
       "evidence_url": "https://github.com/agentgateway/agentgateway/tree/v1.8.1/crates/agentgateway/src",
       "evidence_label": "agentgateway v1.8.1 src"
@@ -214,6 +238,14 @@
       "evidence_url": "https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/llm/policy/pii/mod.rs",
       "evidence_label": "agentgateway v1.8.1 llm/policy/pii/mod.rs"
     },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No cryptographic SHA-256 MCP tool pinning or verify-on-call schema drift quarantine in crates/agentgateway/src/mcp at v1.8.1 (supports RBAC and CEL guardrails).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/mod.rs",
+      "evidence_label": "agentgateway v1.8.1 mcp/mod.rs"
+    },
     "virtual_keys_rbac": {
       "status": "yes",
       "tier": "2",
@@ -253,6 +285,14 @@
       "config_surface": "listeners[].tls / policies.backendTLS",
       "evidence_url": "https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/transport/tls.rs",
       "evidence_label": "agentgateway v1.8.1 transport/tls.rs"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound caller AWS SigV4 verification in crates/agentgateway/src/http/auth at v1.8.1 (AWS SigV4 is outbound-only via BackendPolicy awsauth).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/agentgateway/agentgateway/tree/v1.8.1/crates/agentgateway/src/http",
+      "evidence_label": "agentgateway v1.8.1 http/"
     },
     "secrets_vault": {
       "status": "ee",

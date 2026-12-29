@@ -4,7 +4,7 @@
   "verified_version": "1.5.5",
   "verified_pin": "getbusbar/busbar:1.5.5@sha256:b4cfbc7431946204aef5b1f627616e33c654a4b1e12a13758b62a9e6f71501d3",
   "source_ref": "https://github.com/GetBusbar/busbar/tree/v1.5.5",
-  "audited_at": "2026-12-28",
+  "audited_at": "2026-12-29",
   "features": {
     "mcp": {
       "status": "no",
@@ -38,10 +38,34 @@
       "evidence_url": "https://github.com/GetBusbar/busbar/tree/v1.5.5/crates/busbar/src/handlers",
       "evidence_label": "Busbar v1.5.5 handlers/"
     },
-    "ap2_x402": {
+    "acp_commerce": {
       "status": "no",
       "tier": "2",
-      "summary": "No AP2 or x402 agent payment mediation in pinned v1.5.5.",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout session or delegated payment plane in crates/busbar/src/handlers at pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/tree/v1.5.5/crates/busbar/src/handlers",
+      "evidence_label": "Busbar v1.5.5 handlers/"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC session plane in crates/busbar/src/handlers at pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/tree/v1.5.5/crates/busbar/src/handlers",
+      "evidence_label": "Busbar v1.5.5 handlers/"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation plane in crates/busbar/src/handlers at pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/tree/v1.5.5/crates/busbar/src/handlers",
+      "evidence_label": "Busbar v1.5.5 handlers/"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification plane in crates/busbar/src/handlers at pinned v1.5.5.",
       "config_surface": null,
       "evidence_url": "https://github.com/GetBusbar/busbar/tree/v1.5.5/crates/busbar/src/handlers",
       "evidence_label": "Busbar v1.5.5 handlers/"
@@ -214,6 +238,14 @@
       "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/hooks/mod.rs",
       "evidence_label": "Busbar v1.5.5 hooks/mod.rs"
     },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No MCP gateway plane or verify-on-call SHA-256 tool pinning in pinned v1.5.5 (crates/busbar/src/operation.rs).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/operation.rs",
+      "evidence_label": "Busbar v1.5.5 operation.rs"
+    },
     "virtual_keys_rbac": {
       "status": "yes",
       "tier": "2",
@@ -253,6 +285,14 @@
       "config_surface": "tls.client_ca, admin_tls.client_ca, admin_require_mtls",
       "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/tls.rs",
       "evidence_label": "Busbar v1.5.5 tls.rs"
+    },
+    "inbound_sigv4": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native inbound AWS SigV4 caller verification on Bedrock ingress (verify_bedrock_sigv4 in crates/busbar/src/auth/mod.rs) with x-amz-content-sha256 body integrity check, constant-time dummy-secret rejection, and native 403 AccessDenied.",
+      "config_surface": "auth.chain: [keys] (Bedrock ingress AWS4-HMAC-SHA256)",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/auth/mod.rs",
+      "evidence_label": "Busbar v1.5.5 auth/mod.rs"
     },
     "secrets_vault": {
       "status": "yes",

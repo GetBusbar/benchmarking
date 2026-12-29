@@ -38,10 +38,34 @@
       "evidence_url": "https://github.com/maximhq/bifrost/tree/transports/v2.9.2/transports/bifrost-http/handlers",
       "evidence_label": "Bifrost v2.9.2 handlers/"
     },
-    "ap2_x402": {
+    "acp_commerce": {
       "status": "no",
       "tier": "2",
-      "summary": "No AP2 or HTTP 402 (x402) autonomous agent payment protocol mediation in Bifrost transports/v2.9.2.",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout session or delegated payment handler in transports/bifrost-http/handlers at transports/v2.9.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/tree/transports/v2.9.2/transports/bifrost-http/handlers",
+      "evidence_label": "Bifrost v2.9.2 handlers"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC handler in transports/bifrost-http/handlers at transports/v2.9.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/tree/transports/v2.9.2/transports/bifrost-http/handlers",
+      "evidence_label": "Bifrost v2.9.2 handlers"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in transports/bifrost-http/handlers at transports/v2.9.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/tree/transports/v2.9.2/transports/bifrost-http/handlers",
+      "evidence_label": "Bifrost v2.9.2 handlers"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification middleware in transports/bifrost-http/handlers at transports/v2.9.2.",
       "config_surface": null,
       "evidence_url": "https://github.com/maximhq/bifrost/tree/transports/v2.9.2/transports/bifrost-http/handlers",
       "evidence_label": "Bifrost v2.9.2 handlers"
@@ -214,6 +238,14 @@
       "evidence_url": "https://docs.getbifrost.ai/enterprise/guardrails",
       "evidence_label": "Bifrost Enterprise guardrails docs"
     },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No MCP tool pinning or drift quarantine in Bifrost transports/v2.9.2 (computeDiscoveryHash in core/mcp/clientmanager.go only gates redundant discovery-change callbacks).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/core/mcp/clientmanager.go",
+      "evidence_label": "Bifrost v2.9.2 core/mcp/clientmanager.go"
+    },
     "virtual_keys_rbac": {
       "status": "yes",
       "tier": "2",
@@ -253,6 +285,14 @@
       "config_surface": "UpstreamTLSConfig (client_cert_pem, client_key_pem, ca_cert_pem)",
       "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/core/schemas/agent.go",
       "evidence_label": "Bifrost v2.9.2 core/schemas/agent.go"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound caller AWS SigV4 verification in Bifrost transports/v2.9.2 (core/mcp/utils/awssigv4.go and core/providers/utils/awsauth sign outbound requests only).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/docs/mcp/auth/aws-sigv4.mdx",
+      "evidence_label": "Bifrost v2.9.2 docs/mcp/auth/aws-sigv4.mdx"
     },
     "secrets_vault": {
       "status": "ee",

@@ -38,10 +38,34 @@
       "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
       "evidence_label": "APISIX 3.21.0 plugins/"
     },
-    "ap2_x402": {
+    "acp_commerce": {
       "status": "no",
       "tier": "2",
-      "summary": "No AP2 or HTTP 402 (x402) autonomous agent payment plugin in Apache APISIX 3.21.0.",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout or delegated payment plugin in apisix/plugins at 3.21.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
+      "evidence_label": "APISIX 3.21.0 plugins"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC plugin in apisix/plugins at 3.21.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
+      "evidence_label": "APISIX 3.21.0 plugins"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate verification plugin in apisix/plugins at 3.21.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
+      "evidence_label": "APISIX 3.21.0 plugins"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) payment challenge or facilitator verification plugin in apisix/plugins at 3.21.0.",
       "config_surface": null,
       "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
       "evidence_label": "APISIX 3.21.0 plugins"
@@ -214,6 +238,14 @@
       "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/data-mask.lua",
       "evidence_label": "APISIX 3.21.0 data-mask.lua"
     },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No MCP tool SHA-256 pinning or verify-on-call schema drift quarantine in apisix/plugins/openapi-to-mcp.lua at APISIX 3.21.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/plugins/openapi-to-mcp.lua",
+      "evidence_label": "APISIX 3.21.0 openapi-to-mcp.lua"
+    },
     "virtual_keys_rbac": {
       "status": "yes",
       "tier": "2",
@@ -253,6 +285,14 @@
       "config_surface": "ssl.client / upstream.tls (apisix/ssl.lua)",
       "evidence_url": "https://github.com/apache/apisix/blob/3.21.0/apisix/ssl.lua",
       "evidence_label": "APISIX 3.21.0 ssl.lua"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound AWS SigV4 (AWS4-HMAC-SHA256) caller auth plugin in Apache APISIX 3.21.0 (hmac-auth uses custom X-HMAC-SIGNATURE headers, not AWS SigV4).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
+      "evidence_label": "APISIX 3.21.0 plugins"
     },
     "secrets_vault": {
       "status": "yes",
