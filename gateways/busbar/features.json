@@ -126,6 +126,14 @@
       "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/ir/rerank.rs",
       "evidence_label": "Busbar v1.5.5 ir/rerank.rs"
     },
+    "decisions_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/decisions or structured decision plane in pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/operation.rs",
+      "evidence_label": "Busbar v1.5.5 operation.rs"
+    },
     "prompt_caching": {
       "status": "yes",
       "tier": "2",
@@ -133,6 +141,14 @@
       "config_surface": "models.<name>.prompt_caching, rate_card.cache_read_utok",
       "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/config/mod.rs",
       "evidence_label": "Busbar v1.5.5 config/mod.rs"
+    },
+    "raw_passthrough": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Pinned v1.5.5 serves typed protocol handlers only (crates/busbar/src/handlers/) with no arbitrary raw provider REST passthrough plane.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/tree/v1.5.5/crates/busbar/src/handlers",
+      "evidence_label": "Busbar v1.5.5 handlers/"
     },
     "fallbacks_retries": {
       "status": "yes",
@@ -246,6 +262,14 @@
       "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/operation.rs",
       "evidence_label": "Busbar v1.5.5 operation.rs"
     },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A protocol plane or Agent Card verification in pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/operation.rs",
+      "evidence_label": "Busbar v1.5.5 operation.rs"
+    },
     "virtual_keys_rbac": {
       "status": "yes",
       "tier": "2",
@@ -286,6 +310,14 @@
       "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/tls.rs",
       "evidence_label": "Busbar v1.5.5 tls.rs"
     },
+    "pqc_tls": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Pinned v1.5.5 compiles rustls strictly with the ring crypto provider (no aws-lc-rs and no ML-KEM hybrid key exchange).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/Cargo.toml",
+      "evidence_label": "Busbar v1.5.5 Cargo.toml"
+    },
     "inbound_sigv4": {
       "status": "yes",
       "tier": "2",
@@ -309,6 +341,22 @@
       "config_surface": "/api/v1/admin/audit, export.file, export.webhook",
       "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/admin/audit.rs",
       "evidence_label": "Busbar v1.5.5 admin/audit.rs"
+    },
+    "tamper_evident_audit": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Admin mutations append SHA-256 hash-chained AuditEntry records (hash = sha256(prev_hash | seq | ts | action | resource | outcome | principal)) in crates/busbar/src/admin/audit.rs.",
+      "config_surface": "/api/v1/admin/audit (SHA-256 hash chain)",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/busbar/src/admin/audit.rs",
+      "evidence_label": "Busbar v1.5.5 admin/audit.rs"
+    },
+    "signed_plugins": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Verifies Ed25519 signatures over plugin manifests and tarballs against pinned publisher keys in crates/plugin-sign and loads directly from verified bytes without TOCTOU.",
+      "config_surface": "plugins.publishers, plugins.allow_untrusted: false",
+      "evidence_url": "https://github.com/GetBusbar/busbar/blob/v1.5.5/crates/plugin-sign/src/lib.rs",
+      "evidence_label": "Busbar v1.5.5 plugin-sign/src/lib.rs"
     },
     "fips_140_3": {
       "status": "no",

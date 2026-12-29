@@ -126,6 +126,14 @@
       "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
       "evidence_label": "router/relay.go"
     },
+    "decisions_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router/relay.go exposes no /v1/decisions or /v1/systemone structured decision endpoint in One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "One-API v0.6.10 router/relay.go"
+    },
     "prompt_caching": {
       "status": "no",
       "tier": "2",
@@ -133,6 +141,14 @@
       "config_surface": null,
       "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/relay/controller/text.go",
       "evidence_label": "relay/controller/text.go"
+    },
+    "raw_passthrough": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "router/relay.go mounts Any('/v1/oneapi/proxy/:channelid/*target') behind TokenAuth to forward arbitrary provider-native paths to a configured channel.",
+      "config_surface": "/v1/oneapi/proxy/:channelid/*target",
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "One-API v0.6.10 router/relay.go"
     },
     "fallbacks_retries": {
       "status": "yes",
@@ -246,6 +262,14 @@
       "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
       "evidence_label": "router/relay.go"
     },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A protocol routing or Agent Card verification in One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "One-API v0.6.10 router/relay.go"
+    },
     "virtual_keys_rbac": {
       "status": "yes",
       "tier": "2",
@@ -286,6 +310,14 @@
       "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/main.go",
       "evidence_label": "main.go"
     },
+    "pqc_tls": {
+      "status": "no",
+      "tier": "2",
+      "summary": "go.mod targets go 1.20 and the 2024 v0.6.10 release image was compiled prior to Go 1.24's X25519MLKEM768 hybrid TLS support.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/go.mod",
+      "evidence_label": "One-API v0.6.10 go.mod"
+    },
     "inbound_sigv4": {
       "status": "no",
       "tier": "2",
@@ -309,6 +341,22 @@
       "config_surface": null,
       "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/model/log.go",
       "evidence_label": "model/log.go"
+    },
+    "tamper_evident_audit": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Stores usage and admin records in a plain SQL logs table with no cryptographic hash-chaining or per-record signatures.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/model/log.go",
+      "evidence_label": "One-API v0.6.10 model/log.go"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Ships as a monolithic Go binary with no dynamic plugin loader or cryptographic plugin signature verification.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/main.go",
+      "evidence_label": "One-API v0.6.10 main.go"
     },
     "fips_140_3": {
       "status": "no",

@@ -126,11 +126,27 @@
       "evidence_url": "https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/llm/src/types/rerank.rs",
       "evidence_label": "agentgateway v1.8.1 types/rerank.rs"
     },
+    "decisions_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native OpenAI /v1/decisions route type (RouteType::Decisions / Op::Decisions) with Azure /openai/v1/decisions support in crates/agentgateway/src/llm/model_router.rs.",
+      "config_surface": "/v1/decisions, RouteType::Decisions",
+      "evidence_url": "https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/llm/model_router.rs",
+      "evidence_label": "agentgateway v1.8.1 model_router.rs"
+    },
     "prompt_caching": {
       "status": "yes",
       "tier": "2",
       "summary": "Built-in PromptCachingConfig for provider cache markers plus cached token usage accounting (cache_read_input_tokens, cache_creation_input_tokens, cached_tokens).",
       "config_surface": "policies.ai.promptCaching",
+      "evidence_url": "https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/llm/policy/mod.rs",
+      "evidence_label": "agentgateway v1.8.1 llm/policy/mod.rs"
+    },
+    "raw_passthrough": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native RouteType::Passthrough wildcard route forwarding arbitrary provider-native HTTP paths under gateway auth, telemetry, and policy enforcement.",
+      "config_surface": "policies.ai.routes ('*': Passthrough)",
       "evidence_url": "https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/llm/policy/mod.rs",
       "evidence_label": "agentgateway v1.8.1 llm/policy/mod.rs"
     },
@@ -246,6 +262,14 @@
       "evidence_url": "https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/mod.rs",
       "evidence_label": "agentgateway v1.8.1 mcp/mod.rs"
     },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Proxies /.well-known/agent-card.json and /.well-known/agent.json in crates/agentgateway/src/a2a/mod.rs with no AgentCardSignature JWS verification or card digest pinning.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/a2a/mod.rs",
+      "evidence_label": "agentgateway v1.8.1 a2a/mod.rs"
+    },
     "virtual_keys_rbac": {
       "status": "yes",
       "tier": "2",
@@ -286,6 +310,14 @@
       "evidence_url": "https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/transport/tls.rs",
       "evidence_label": "agentgateway v1.8.1 transport/tls.rs"
     },
+    "pqc_tls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Includes KeyExchangeGroup::X25519_MLKEM768 in DEFAULT_KEY_EXCHANGE_GROUPS (both standard and FIPS aws-lc-rs builds) and supports explicit keyExchangeGroups tuning.",
+      "config_surface": "tls.keyExchangeGroups (X25519_MLKEM768)",
+      "evidence_url": "https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/transport/tls.rs",
+      "evidence_label": "agentgateway v1.8.1 transport/tls.rs"
+    },
     "inbound_sigv4": {
       "status": "no",
       "tier": "2",
@@ -309,6 +341,22 @@
       "config_surface": "frontendPolicies.logging.{otlp,database}",
       "evidence_url": "https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/telemetry/log.rs",
       "evidence_label": "agentgateway v1.8.1 telemetry/log.rs"
+    },
+    "tamper_evident_audit": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Emits structured JSON access logs and OTLP logs in v1.8.1 with no cryptographically hash-chained or signed tamper-evident audit trail.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/agentgateway/agentgateway/tree/v1.8.1/crates/agentgateway/src/telemetry",
+      "evidence_label": "agentgateway v1.8.1 telemetry/"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Uses external gRPC extProc/extAuthz services rather than dynamically loaded signed plugins or cryptographically verified Wasm modules in v1.8.1.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/agentgateway/agentgateway/blob/v1.8.1/Cargo.toml",
+      "evidence_label": "agentgateway v1.8.1 Cargo.toml"
     },
     "fips_140_3": {
       "status": "ee",

@@ -126,6 +126,14 @@
       "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/index.ts",
       "evidence_label": "Portkey v1.15.2 src/index.ts"
     },
+    "decisions_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/decisions or /v1/systemone structured decision handler in Portkey OSS v1.15.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/index.ts",
+      "evidence_label": "Portkey v1.15.2 src/index.ts"
+    },
     "prompt_caching": {
       "status": "yes",
       "tier": "2",
@@ -133,6 +141,14 @@
       "config_surface": "cache_control: { type: 'ephemeral' }",
       "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/providers/anthropic/chatComplete.ts",
       "evidence_label": "src/providers/anthropic/chatComplete.ts"
+    },
+    "raw_passthrough": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "src/index.ts mounts proxyHandler on /v1/proxy/* and wildcard /v1/* routes to forward arbitrary provider-native REST endpoints with Portkey headers, retries, and fallbacks.",
+      "config_surface": "/v1/proxy/*, x-portkey-custom-host",
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/handlers/proxyHandler.ts",
+      "evidence_label": "Portkey v1.15.2 proxyHandler.ts"
     },
     "fallbacks_retries": {
       "status": "yes",
@@ -246,6 +262,14 @@
       "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/index.ts",
       "evidence_label": "Portkey v1.15.2 src/index.ts"
     },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A protocol routing or Agent Card verification in Portkey OSS v1.15.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/index.ts",
+      "evidence_label": "Portkey v1.15.2 src/index.ts"
+    },
     "virtual_keys_rbac": {
       "status": "ee",
       "tier": "2",
@@ -286,6 +310,14 @@
       "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/start-server.ts",
       "evidence_label": "src/start-server.ts"
     },
+    "pqc_tls": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Dockerfile builds on node:20-alpine bundling OpenSSL 3.0/3.1 (prior to OpenSSL 3.5's ML-KEM hybrid post-quantum TLS support).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/Dockerfile",
+      "evidence_label": "Portkey v1.15.2 Dockerfile"
+    },
     "inbound_sigv4": {
       "status": "no",
       "tier": "2",
@@ -309,6 +341,22 @@
       "config_surface": "Portkey Enterprise Audit Logs",
       "evidence_url": "https://docs.portkey.ai/docs/product/enterprise-offering/audit-logs",
       "evidence_label": "Portkey Docs: Audit Logs"
+    },
+    "tamper_evident_audit": {
+      "status": "no",
+      "tier": "2",
+      "summary": "OSS v1.15.2 streams transient request logs over SSE to /public/logs only with no cryptographically hash-chained or signed tamper-evident audit chain.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/index.ts",
+      "evidence_label": "Portkey v1.15.2 src/index.ts"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Bundles TypeScript guardrail plugins at build time in plugins/ without runtime cryptographic signature verification.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/tree/v1.15.2/plugins",
+      "evidence_label": "Portkey v1.15.2 plugins/"
     },
     "fips_140_3": {
       "status": "no",

@@ -126,6 +126,14 @@
       "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-proxy/provider/provider.go",
       "evidence_label": "ai-proxy/provider/provider.go"
     },
+    "decisions_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/decisions or /v1/systemone structured decision endpoint in Higress v2.2.8 ai-proxy.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions/ai-proxy",
+      "evidence_label": "Higress v2.2.8 ai-proxy"
+    },
     "prompt_caching": {
       "status": "yes",
       "tier": "2",
@@ -133,6 +141,14 @@
       "config_surface": "ai-proxy (cache_control / cached_tokens)",
       "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-proxy/provider/claude.go",
       "evidence_label": "ai-proxy/provider/claude.go"
+    },
+    "raw_passthrough": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native Envoy Ingress and HTTPRoute reverse proxying forwards arbitrary upstream REST endpoints through Higress auth, rate-limit, and Wasm plugins.",
+      "config_surface": "Ingress / HTTPRoute (Envoy proxy)",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/pkg/ingress/kube/ingress/controller.go",
+      "evidence_label": "Higress v2.2.8 ingress controller.go"
     },
     "fallbacks_retries": {
       "status": "yes",
@@ -246,6 +262,14 @@
       "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions/mcp-server",
       "evidence_label": "plugins/wasm-go/extensions/mcp-server"
     },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A protocol routing or Agent Card cryptographic signature verification in OSS Higress v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions",
+      "evidence_label": "Higress v2.2.8 wasm extensions"
+    },
     "virtual_keys_rbac": {
       "status": "no",
       "tier": "2",
@@ -286,6 +310,14 @@
       "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/pkg/ingress/kube/annotations/downstreamtls.go",
       "evidence_label": "annotations/downstreamtls.go"
     },
+    "pqc_tls": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Higress v2.2.8 data plane runs Envoy 1.36 (prior to Envoy 1.39's default X25519MLKEM768) and exposes no ecdh_curves configuration for ML-KEM hybrid groups.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ext-auth/README_EN.md",
+      "evidence_label": "Higress v2.2.8 Envoy 1.36 docs"
+    },
     "inbound_sigv4": {
       "status": "no",
       "tier": "2",
@@ -309,6 +341,22 @@
       "config_surface": null,
       "evidence_url": "https://github.com/higress-group/higress/blob/v2.2.8/helm/core/templates/configmap.yaml",
       "evidence_label": "helm/core/templates/configmap.yaml"
+    },
+    "tamper_evident_audit": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Writes local Envoy JSON access logs without cryptographically hash-chained or signed tamper-evident audit records in v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/pkg/ingress",
+      "evidence_label": "Higress v2.2.8 pkg/ingress"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "WasmPlugin CRD enforces sha256 checksums only; spec.verificationKey is forwarded from the upstream Istio schema placeholder without runtime Cosign/signature verification in the proxy fetcher.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/api/extensions/v1alpha1/wasmplugin.proto",
+      "evidence_label": "Higress v2.2.8 wasmplugin.proto"
     },
     "fips_140_3": {
       "status": "no",

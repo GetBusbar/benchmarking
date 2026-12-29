@@ -126,6 +126,14 @@
       "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/default-llm-provider-templates",
       "evidence_label": "default-llm-provider-templates"
     },
+    "decisions_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/decisions or /v1/systemone structured decision endpoint in the pinned 2026.09.24 gateway commit.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/xds",
+      "evidence_label": "Choreo Labs xds translator"
+    },
     "prompt_caching": {
       "status": "yes",
       "tier": "2",
@@ -133,6 +141,14 @@
       "config_surface": "LlmProviderTemplate (cachedTokens / cacheWriteTokens)",
       "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/default-llm-provider-templates/anthropic-template.yaml",
       "evidence_label": "anthropic-template.yaml"
+    },
+    "raw_passthrough": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native RestAPI gateway resources translate arbitrary HTTP REST paths directly into Envoy routes with full auth, rate-limit, and policy-engine governance.",
+      "config_surface": "kind: RestApi (Envoy route translation)",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/xds/translator.go",
+      "evidence_label": "Choreo Labs xds/translator.go"
     },
     "fallbacks_retries": {
       "status": "no",
@@ -246,6 +262,14 @@
       "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/utils/mcp_transformer.go",
       "evidence_label": "mcp_transformer.go (2026.09.24)"
     },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "A2A system policy serves and rewrites /.well-known/agent-card.json without cryptographic AgentCardSignature JWS verification or card digest pinning.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/examples/a2a-trip-planner-agent.yaml",
+      "evidence_label": "Choreo Labs A2A example"
+    },
     "virtual_keys_rbac": {
       "status": "yes",
       "tier": "2",
@@ -286,6 +310,14 @@
       "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/config/config.go",
       "evidence_label": "gateway-controller/pkg/config/config.go"
     },
+    "pqc_tls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "gateway/gateway-runtime/Dockerfile pins envoyproxy/envoy:v1.39.0, which enables BoringSSL hybrid X25519MLKEM768 by default in downstream and upstream TLS 1.3 handshakes (controller compiled with Go 1.26.5).",
+      "config_surface": "Envoy v1.39.0 default BoringSSL X25519MLKEM768",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-runtime/Dockerfile",
+      "evidence_label": "Choreo Labs gateway-runtime Dockerfile"
+    },
     "inbound_sigv4": {
       "status": "no",
       "tier": "2",
@@ -309,6 +341,22 @@
       "config_surface": "traffic_logging (stdout / file / http) + analytics",
       "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-runtime/policy-engine/internal/analytics/publishers/sink_factory.go",
       "evidence_label": "analytics/publishers/sink_factory.go"
+    },
+    "tamper_evident_audit": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Exports structured JSON traffic logs to stdout, files, and HTTP webhooks with no cryptographically hash-chained or signed tamper-evident audit log.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-runtime",
+      "evidence_label": "Choreo Labs gateway-runtime"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Compiles policies statically into the policy-engine container via gateway-builder with no runtime cryptographic plugin signature verification.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-builder/Dockerfile",
+      "evidence_label": "Choreo Labs gateway-builder Dockerfile"
     },
     "fips_140_3": {
       "status": "no",
