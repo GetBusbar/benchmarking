@@ -38,10 +38,34 @@
       "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
       "evidence_label": "APISIX 3.21.0 plugins/"
     },
-    "ap2_x402": {
+    "acp_commerce": {
       "status": "no",
       "tier": "2",
-      "summary": "No AP2 or HTTP 402 (x402) autonomous agent payment plugin in Apache APISIX 3.21.0.",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout or delegated payment plugin in apisix/plugins at 3.21.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
+      "evidence_label": "APISIX 3.21.0 plugins"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC plugin in apisix/plugins at 3.21.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
+      "evidence_label": "APISIX 3.21.0 plugins"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) payment challenge or facilitator verification plugin in apisix/plugins at 3.21.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
+      "evidence_label": "APISIX 3.21.0 plugins"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate verification plugin in apisix/plugins at 3.21.0.",
       "config_surface": null,
       "evidence_url": "https://github.com/apache/apisix/tree/3.21.0/apisix/plugins",
       "evidence_label": "APISIX 3.21.0 plugins"

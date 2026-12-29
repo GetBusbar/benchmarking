@@ -4,7 +4,7 @@
   "verified_version": "1.5.5",
   "verified_pin": "getbusbar/busbar:1.5.5@sha256:b4cfbc7431946204aef5b1f627616e33c654a4b1e12a13758b62a9e6f71501d3",
   "source_ref": "https://github.com/GetBusbar/busbar/tree/v1.5.5",
-  "audited_at": "2026-12-28",
+  "audited_at": "2026-12-29",
   "features": {
     "mcp": {
       "status": "no",
@@ -38,10 +38,34 @@
       "evidence_url": "https://github.com/GetBusbar/busbar/tree/v1.5.5/crates/busbar/src/handlers",
       "evidence_label": "Busbar v1.5.5 handlers/"
     },
-    "ap2_x402": {
+    "acp_commerce": {
       "status": "no",
       "tier": "2",
-      "summary": "No AP2 or x402 agent payment mediation in pinned v1.5.5.",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout session or delegated payment plane in crates/busbar/src/handlers at pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/tree/v1.5.5/crates/busbar/src/handlers",
+      "evidence_label": "Busbar v1.5.5 handlers/"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC session plane in crates/busbar/src/handlers at pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/tree/v1.5.5/crates/busbar/src/handlers",
+      "evidence_label": "Busbar v1.5.5 handlers/"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification plane in crates/busbar/src/handlers at pinned v1.5.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/GetBusbar/busbar/tree/v1.5.5/crates/busbar/src/handlers",
+      "evidence_label": "Busbar v1.5.5 handlers/"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation plane in crates/busbar/src/handlers at pinned v1.5.5.",
       "config_surface": null,
       "evidence_url": "https://github.com/GetBusbar/busbar/tree/v1.5.5/crates/busbar/src/handlers",
       "evidence_label": "Busbar v1.5.5 handlers/"

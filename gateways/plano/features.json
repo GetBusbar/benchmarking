@@ -4,7 +4,7 @@
   "verified_version": "0.4.40",
   "verified_pin": "katanemo/plano:0.4.40@sha256:9eb6643b281771703083715c747b591beb71838e2cbad3e31a033d11dcb9479c",
   "source_ref": "https://github.com/katanemo/plano/tree/0.4.40",
-  "audited_at": "2026-12-28",
+  "audited_at": "2026-12-29",
   "features": {
     "mcp": {
       "status": "no",
@@ -38,10 +38,34 @@
       "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/main.rs",
       "evidence_label": "Plano 0.4.40 brightstaff/src/main.rs"
     },
-    "ap2_x402": {
+    "acp_commerce": {
       "status": "no",
       "tier": "2",
-      "summary": "No AP2 or HTTP 402 (x402) agent payment protocol mediation in Plano 0.4.40.",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout session or delegated payment mediation in crates/brightstaff/src/main.rs at Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/main.rs",
+      "evidence_label": "Plano 0.4.40 brightstaff/src/main.rs"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC mediation in crates/brightstaff/src/main.rs at Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/main.rs",
+      "evidence_label": "Plano 0.4.40 brightstaff/src/main.rs"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification in crates/brightstaff/src/main.rs at Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/main.rs",
+      "evidence_label": "Plano 0.4.40 brightstaff/src/main.rs"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in crates/brightstaff/src/main.rs at Plano 0.4.40.",
       "config_surface": null,
       "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/main.rs",
       "evidence_label": "Plano 0.4.40 brightstaff/src/main.rs"

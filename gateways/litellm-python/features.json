@@ -4,7 +4,7 @@
   "verified_version": "v1.115.1",
   "verified_pin": "ghcr.io/berriai/litellm:v1.115.1@sha256:3b1cc78f5ddb949f25690ee0144ce07edf17505e285604890f288139c9e722e3",
   "source_ref": "https://github.com/BerriAI/litellm/tree/v1.115.1",
-  "audited_at": "2026-12-28",
+  "audited_at": "2026-12-29",
   "features": {
     "mcp": {
       "status": "yes",
@@ -38,10 +38,34 @@
       "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/proxy_server.py",
       "evidence_label": "LiteLLM v1.115.1 proxy_server.py"
     },
-    "ap2_x402": {
+    "acp_commerce": {
       "status": "no",
       "tier": "2",
-      "summary": "No AP2 or HTTP 402 (x402) autonomous agent payment mediation in BerriAI/litellm v1.115.1.",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout session or delegated payment routes in litellm/proxy/proxy_server.py at v1.115.1.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/proxy_server.py",
+      "evidence_label": "LiteLLM v1.115.1 proxy_server.py"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC routes in litellm/proxy/proxy_server.py at v1.115.1.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/proxy_server.py",
+      "evidence_label": "LiteLLM v1.115.1 proxy_server.py"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification middleware in litellm/proxy/proxy_server.py at v1.115.1.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/proxy_server.py",
+      "evidence_label": "LiteLLM v1.115.1 proxy_server.py"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in litellm/proxy/proxy_server.py (or proxy/a2a) at v1.115.1.",
       "config_surface": null,
       "evidence_url": "https://github.com/BerriAI/litellm/blob/v1.115.1/litellm/proxy/proxy_server.py",
       "evidence_label": "LiteLLM v1.115.1 proxy_server.py"

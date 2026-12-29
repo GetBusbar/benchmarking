@@ -38,13 +38,37 @@
       "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
       "evidence_label": "wso2/api-platform 2026.09.24 gateway/"
     },
-    "ap2_x402": {
+    "acp_commerce": {
       "status": "no",
       "tier": "2",
-      "summary": "No AP2 or HTTP 402 (x402) agent payment mediation in the pinned 2026.09.24 commit.",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout session or delegated payment mediation in gateway/ at commit ae2a5add.",
       "config_surface": null,
       "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
-      "evidence_label": "wso2/api-platform (2026.09.24)"
+      "evidence_label": "wso2/api-platform gateway (ae2a5add)"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC mediation in gateway/ at commit ae2a5add.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
+      "evidence_label": "wso2/api-platform gateway (ae2a5add)"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification in gateway/ at commit ae2a5add.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
+      "evidence_label": "wso2/api-platform gateway (ae2a5add)"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in gateway/ at commit ae2a5add.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
+      "evidence_label": "wso2/api-platform gateway (ae2a5add)"
     },
     "realtime_ws": {
       "status": "no",

@@ -38,12 +38,36 @@
       "evidence_url": "https://github.com/higress-group/higress/tree/v2.2.8/plugins/wasm-go/extensions",
       "evidence_label": "plugins/wasm-go/extensions (v2.2.8)"
     },
-    "ap2_x402": {
+    "acp_commerce": {
       "status": "no",
       "tier": "2",
-      "summary": "No AP2 or HTTP 402 (x402) agent payment mediation in Higress v2.2.8.",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout or delegated payment plugin in plugins/wasm-go/extensions at Higress v2.2.8.",
       "config_surface": null,
-      "evidence_url": "https://github.com/higress-group/higress/tree/v2.2.8/plugins/wasm-go/extensions",
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions",
+      "evidence_label": "plugins/wasm-go/extensions (v2.2.8)"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC plugin in plugins/wasm-go/extensions at Higress v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions",
+      "evidence_label": "plugins/wasm-go/extensions (v2.2.8)"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification plugin in plugins/wasm-go/extensions at Higress v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions",
+      "evidence_label": "plugins/wasm-go/extensions (v2.2.8)"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate verification plugin in plugins/wasm-go/extensions at Higress v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions",
       "evidence_label": "plugins/wasm-go/extensions (v2.2.8)"
     },
     "realtime_ws": {

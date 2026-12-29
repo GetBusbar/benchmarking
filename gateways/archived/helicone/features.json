@@ -38,10 +38,34 @@
       "evidence_url": "https://github.com/Helicone/ai-gateway/tree/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src",
       "evidence_label": "Helicone v0.2.0-beta.30 src/"
     },
-    "ap2_x402": {
+    "acp_commerce": {
       "status": "no",
       "tier": "2",
-      "summary": "router_details.rs registers no AP2 or HTTP 402 (x402) agent payment mediation in v0.2.0-beta.30.",
+      "summary": "router_details.rs registers no Agentic Commerce Protocol (ACP) checkout or delegated payment routes in Helicone v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/router/router_details.rs",
+      "evidence_label": "ai-gateway/src/router/router_details.rs"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router_details.rs registers no Agent Client Protocol (ACP) IDE-to-agent JSON-RPC routes in Helicone v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/router/router_details.rs",
+      "evidence_label": "ai-gateway/src/router/router_details.rs"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router_details.rs registers no HTTP 402 (x402) pay-per-request challenge or facilitator verification in Helicone v0.2.0-beta.30.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/router/router_details.rs",
+      "evidence_label": "ai-gateway/src/router/router_details.rs"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router_details.rs registers no Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in Helicone v0.2.0-beta.30.",
       "config_surface": null,
       "evidence_url": "https://github.com/Helicone/ai-gateway/blob/081f310be779f27122e6038e81e2359c44db4ecb/ai-gateway/src/router/router_details.rs",
       "evidence_label": "ai-gateway/src/router/router_details.rs"

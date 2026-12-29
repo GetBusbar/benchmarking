@@ -38,10 +38,34 @@
       "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
       "evidence_label": "One-API v0.6.10 router/relay.go"
     },
-    "ap2_x402": {
+    "acp_commerce": {
       "status": "no",
       "tier": "2",
-      "summary": "router/relay.go exposes no AP2 or HTTP 402 (x402) agent payment mediation in One-API v0.6.10.",
+      "summary": "router/relay.go exposes no Agentic Commerce Protocol (ACP) checkout or delegated payment routes in One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router/relay.go exposes no Agent Client Protocol (ACP) IDE-to-agent JSON-RPC routes in One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router/relay.go exposes no HTTP 402 (x402) pay-per-request challenge or facilitator verification in One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router/relay.go exposes no Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in One-API v0.6.10.",
       "config_surface": null,
       "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
       "evidence_label": "router/relay.go"

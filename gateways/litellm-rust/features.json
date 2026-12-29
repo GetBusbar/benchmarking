@@ -4,7 +4,7 @@
   "verified_version": "v1.115.1",
   "verified_pin": "https://github.com/BerriAI/litellm@e52bd401869cea105660e70d5232ea2a9219e33a",
   "source_ref": "https://github.com/BerriAI/litellm/tree/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust",
-  "audited_at": "2026-12-28",
+  "audited_at": "2026-12-29",
   "features": {
     "mcp": {
       "status": "no",
@@ -38,10 +38,34 @@
       "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
       "evidence_label": "litellm/rust gateway-inference/src/lib.rs"
     },
-    "ap2_x402": {
+    "acp_commerce": {
       "status": "no",
       "tier": "2",
-      "summary": "No AP2 or HTTP 402 (x402) agent payment protocol support in standalone litellm-gateway.",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout session or delegated payment routes in litellm-gateway-inference/src/lib.rs (mounts only /v1/messages and /ocr).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "litellm-gateway-inference lib.rs"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC routes in litellm-gateway-inference/src/lib.rs at commit e52bd401.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "litellm-gateway-inference lib.rs"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification in litellm-gateway-inference/src/lib.rs at commit e52bd401.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "litellm-gateway-inference lib.rs"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in litellm-gateway-inference/src/lib.rs at commit e52bd401.",
       "config_surface": null,
       "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
       "evidence_label": "litellm-gateway-inference lib.rs"

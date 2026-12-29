@@ -58,11 +58,32 @@
           "description": "Native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream protocol emission in the tested build."
         },
         {
-          "id": "ap2_x402",
-          "label": "AP2 / x402 Payments",
-          "short": "AP2/x402",
+          "id": "acp_commerce",
+          "label": "ACP (Agentic Commerce Protocol)",
+          "short": "ACP Commerce",
           "tier": "2",
-          "description": "Agent Payment Protocol (AP2) or HTTP 402 (x402) autonomous agent payment mediation in the tested build."
+          "description": "OpenAI / Stripe Agentic Commerce Protocol (ACP) checkout sessions and delegated payment mediation in the tested build."
+        },
+        {
+          "id": "acp_client",
+          "label": "ACP (Agent Client Protocol)",
+          "short": "ACP Client",
+          "tier": "2",
+          "description": "Zed / IBM Agent Client Protocol (ACP) IDE-to-agent JSON-RPC session mediation in the tested build."
+        },
+        {
+          "id": "x402",
+          "label": "x402 (HTTP 402 Payments)",
+          "short": "x402",
+          "tier": "2",
+          "description": "HTTP 402 (x402) pay-per-request payment challenge and facilitator verification protocol in the tested build."
+        },
+        {
+          "id": "ap2",
+          "label": "AP2 (Agent Payments Protocol)",
+          "short": "AP2",
+          "tier": "2",
+          "description": "Google Agent Payments Protocol (AP2) SD-JWT / mandate-based agent payment mediation over A2A in the tested build."
         },
         {
           "id": "realtime_ws",
@@ -101,10 +122,10 @@
         },
         {
           "id": "batch_api",
-          "label": "Batch API",
+          "label": "Batch API (/v1/batches & /v1/files)",
           "short": "Batch API",
           "tier": "2",
-          "description": "Asynchronous batch inference endpoints (/v1/batches and /v1/files) in the tested build."
+          "description": "Asynchronous bulk inference batching and file staging endpoints (/v1/batches and /v1/files) in the tested build."
         },
         {
           "id": "rerank_api",

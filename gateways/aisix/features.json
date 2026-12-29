@@ -38,10 +38,34 @@
       "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/lib.rs",
       "evidence_label": "aisix v1.15.0 aisix-proxy/src/lib.rs"
     },
-    "ap2_x402": {
+    "acp_commerce": {
       "status": "no",
       "tier": "2",
-      "summary": "No AP2 or HTTP 402 (x402) autonomous agent payment mediation in AISIX v1.15.0.",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout session or delegated payment endpoints in aisix-proxy/src/lib.rs at v1.15.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/lib.rs"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC mediation in aisix-proxy/src/lib.rs at v1.15.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/lib.rs"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification in aisix-proxy/src/lib.rs at v1.15.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/lib.rs"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in aisix-proxy/src/lib.rs (or aisix-a2a) at v1.15.0.",
       "config_surface": null,
       "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/lib.rs",
       "evidence_label": "aisix v1.15.0 aisix-proxy/lib.rs"
