@@ -6215,22 +6215,23 @@ function renderFeatures() {
     });
   });
 
-  // Vertical column crosshair hover (highlights full column + angled gateway header)
-  if (!table.dataset.colHoverBound) {
-    table.dataset.colHoverBound = "1";
-    let activeCol = null;
+  // Vertical column crosshair hover (highlights full column + angled gateway header).
+  // Use an expando property (never dataset) so SSR pre-rendering does not serialize a bound flag into HTML.
+  table._activeCol = null;
+  if (!table._colHoverBound) {
+    table._colHoverBound = true;
     const setCol = (idx) => {
-      if (activeCol === idx) return;
-      if (activeCol !== null) {
-        table.querySelectorAll(`[data-col-idx="${activeCol}"]`).forEach((el) => el.classList.remove("col-hover"));
+      if (table._activeCol === idx) return;
+      if (table._activeCol !== null) {
+        table.querySelectorAll(`[data-col-idx="${table._activeCol}"]`).forEach((el) => el.classList.remove("col-hover"));
       }
-      activeCol = idx;
-      if (activeCol !== null) {
-        table.querySelectorAll(`[data-col-idx="${activeCol}"]`).forEach((el) => el.classList.add("col-hover"));
+      table._activeCol = idx;
+      if (table._activeCol !== null) {
+        table.querySelectorAll(`[data-col-idx="${table._activeCol}"]`).forEach((el) => el.classList.add("col-hover"));
       }
     };
     table.addEventListener("mouseover", (ev) => {
-      const cell = ev.target.closest("[data-col-idx]");
+      const cell = ev.target && ev.target.closest ? ev.target.closest("[data-col-idx]") : null;
       setCol(cell ? cell.dataset.colIdx : null);
     });
     table.addEventListener("mouseleave", () => setCol(null));
