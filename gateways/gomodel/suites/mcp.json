@@ -1,0 +1,26 @@
+{
+  "port": 8080,
+  "path": "/mcp",
+  "auth": "dummy",
+  "config_files": [
+    {
+      "template": "mcp/config.gen.yaml.tmpl",
+      "output": "mcp/config.gen.yaml"
+    }
+  ],
+  "ingress": [
+    "mcp-2025-11",
+    "mcp-2025-03"
+  ],
+  "egress": [
+    "mcp-http-1up",
+    "mcp-http-fanout"
+  ],
+  "matrix": [
+    "1100",
+    "1100",
+    "0000",
+    "0000"
+  ],
+  "matrix_note": "GoModel 0.2.15 exposes /mcp and /mcp/:server over Streamable HTTP when MCP_ENABLED=true."
+}

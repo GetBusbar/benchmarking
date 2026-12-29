@@ -105,8 +105,11 @@ function sealStreamRecord(s, absences = null, cpuSource = null) {
   Object.assign(rec, sampleCounts(s, STREAM_SAMPLE_FIELDS));
   return rec;
 }
-function sealStreaming(s, dialect, source, absences = null, cpuSource = null) {
-  return { path: { dialect }, source, stream_served: true, ...sealStreamRecord(s, absences, cpuSource) };
+function sealStreaming(s, dialectOrPath, source, absences = null, cpuSource = null) {
+  const path = (dialectOrPath && typeof dialectOrPath === "object")
+    ? { ...dialectOrPath }
+    : { dialect: dialectOrPath };
+  return { path, source, stream_served: true, ...sealStreamRecord(s, absences, cpuSource) };
 }
 // cpuFpsSourceFor(g): the provenance stamp cpu_fps needs OF ITS OWN on the legacy stream-suite fallback
 // row, or null when the record's own stamp already describes it. cpu_fps is measured by the streamcpu

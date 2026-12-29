@@ -1,0 +1,50 @@
+binds:
+  - port: 8080
+    listeners:
+      - routes:
+          - matches:
+              - path:
+                  pathPrefix: /mcp
+            backends:
+              - mcp:
+                  targets:
+                    - name: bench-1up
+                      mcp:
+                        host: "http://127.0.0.1:{MOCK_PORT}/mcp"
+          - matches:
+              - path:
+                  pathPrefix: /mcp-fanout
+            backends:
+              - mcp:
+                  targets:
+                    - name: up1
+                      mcp:
+                        host: "http://127.0.0.1:{MOCK_PORT}/mcp/up1"
+                    - name: up2
+                      mcp:
+                        host: "http://127.0.0.1:{MOCK_PORT}/mcp/up2"
+                    - name: up3
+                      mcp:
+                        host: "http://127.0.0.1:{MOCK_PORT}/mcp/up3"
+                    - name: up4
+                      mcp:
+                        host: "http://127.0.0.1:{MOCK_PORT}/mcp/up4"
+          - matches:
+              - path:
+                  pathPrefix: /mcp-sse
+            backends:
+              - mcp:
+                  targets:
+                    - name: bench-sse
+                      sse:
+                        host: "http://127.0.0.1:{MOCK_PORT}/sse"
+          - matches:
+              - path:
+                  pathPrefix: /mcp-openapi
+            backends:
+              - mcp:
+                  targets:
+                    - name: bench-openapi
+                      openapi:
+                        schema:
+                          url: "http://127.0.0.1:{MOCK_PORT}/openapi.json"

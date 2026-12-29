@@ -14,6 +14,7 @@ import { measurementTable, gatewayArticle, comparisonArticle, dataArticle, schem
 import { expandHistorical, historicalMeasurements, historyPoints, currentTrends, historyArticle, historySummary, fieldRankings, rankChanges, metricDirection, PROJECTOR } from "./history.mjs";
 import { semanticGuide, retrievalGuide, compactCsv, DATA_LICENSE, gatewayFamily } from "./retrieval.mjs";
 import { isCandidateCheck } from "./snapshots.mjs";
+import { listSuites } from "./suites.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -312,7 +313,9 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
   json('/api/v1/releases.json', { schema_version: '1.0', releases: fields });
   json("/api/v1/summary.json", compactSummary(publication));
   json("/api/v1/gateways.json", { schema_version: "1.0", gateways: publication.gateways, disclosure: DISCLOSURE });
-  json("/api/v1/index.json", { schema_version: "1.0", retrieval: retrievalGuide(Buffer.byteLength(JSON.stringify(publication) + "\n")), links: { history: `${ORIGIN}/api/v1/history?family=busbar`, fields: `${ORIGIN}/api/v1/fields`, releases: `${ORIGIN}/api/v1/releases`, runs: `${ORIGIN}/api/v1/runs`, definitions: `${ORIGIN}/api/v1/definitions`, summary: `${ORIGIN}/api/v1/summary`, gateways: `${ORIGIN}/api/v1/gateways`, latest: publication.source_url.replace("/gateways", "/api/v1/benchmarks/latest"), measurements: `${ORIGIN}/api/v1/measurements`, comparisons: `${ORIGIN}/api/v1/compare`, methodology: `${ORIGIN}/api/v1/methodology`, schema: `${ORIGIN}/api/v1/schema`, openapi: `${ORIGIN}/openapi.json` }, comparison_policy: POLICY, disclosure: DISCLOSURE });
+  const registeredSuites = listSuites(root);
+  const suiteDiscovery = Object.fromEntries(registeredSuites.map(s => [s.id, `${ORIGIN}${s.api_prefix || (s.id === "llm" ? "/api/v1" : `/api/v1/${s.id}`)}`]));
+  json("/api/v1/index.json", { schema_version: "1.0", retrieval: retrievalGuide(Buffer.byteLength(JSON.stringify(publication) + "\n")), links: { history: `${ORIGIN}/api/v1/history?family=busbar`, fields: `${ORIGIN}/api/v1/fields`, releases: `${ORIGIN}/api/v1/releases`, runs: `${ORIGIN}/api/v1/runs`, definitions: `${ORIGIN}/api/v1/definitions`, summary: `${ORIGIN}/api/v1/summary`, gateways: `${ORIGIN}/api/v1/gateways`, latest: publication.source_url.replace("/gateways", "/api/v1/benchmarks/latest"), measurements: `${ORIGIN}/api/v1/measurements`, comparisons: `${ORIGIN}/api/v1/compare`, methodology: `${ORIGIN}/api/v1/methodology`, schema: `${ORIGIN}/api/v1/schema`, openapi: `${ORIGIN}/openapi.json` }, suites: suiteDiscovery, comparison_policy: POLICY, disclosure: DISCLOSURE });
   json("/api/v1/schema/index.json", schemaIndex());
   json("/api/v1/schema/measurement.json", measurementSchema());
   json("/openapi.json", openapi({ field: fields[0]?.field_id, run: archives.find(r => r.gateway_id === "busbar")?.id || archives[0]?.id, dataset: datasetId, review: reviewNames[0]?.replace(/\.json$/, "") }));
@@ -354,7 +357,104 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
   }).join("");
   page("/gateways/runs", renderArticle(template, { path: "/gateways/runs", title: "Gateway history", body: `<h1>Gateway history</h1><p>Each gateway's published runs: the August 2026 field and the current field. Open a gateway for its readings side by side, changes and original evidence. All tested versions of a gateway are grouped together.</p><div class="table-scroll"><table class="history-runs"><thead><tr><th>Gateway</th><th>Runs</th><th>First run</th><th>Latest run</th><th>Engines</th><th>History</th></tr></thead><tbody>${historyDirectory}</tbody></table></div><p><a href="/api/v1/runs">Machine-readable run catalog</a></p>` }));
   write("/gateways/data.csv", compactCsv(measurements, measurements, datasetId));
-  const index = `# On the Bench\n\n> Reproducible AI gateway measurements. Operated by the Busbar team, also an entrant.\n\nPublication generated ${data.generated_at}; newest measurement ${dates.at(-1) || "not recorded"}. Independent runs, not one simultaneous field experiment.\n\n## Resources\n\n- [Gateway benchmarks](${ORIGIN}/gateways)\n- [Markdown results](${ORIGIN}/gateways/performance.md)\n- [Data and API documentation](${ORIGIN}/gateways/data)\n- [Dataset reuse license](${ORIGIN}/gateways/license)\n- [Compact summary — start here](${ORIGIN}/api/v1/summary)\n- [Gateway catalog](${ORIGIN}/api/v1/gateways)\n- [API discovery](${ORIGIN}/api/v1)\n- [Latest dataset — large; prefer summary or paginated measurements](${ORIGIN}/api/v1/benchmarks/latest)\n- [Methodology](${ORIGIN}/gateways/method.md)\n- [Archived gateways](${ORIGIN}/gateways/archived.md)\n- [Historical runs](${ORIGIN}/gateways/runs)\n- [OpenAPI](${ORIGIN}/openapi.json)\n\n## Gateways\n\n${publication.gateways.map(g => `- [${g.name}](${g.url}.md)`).join("\n")}\n\n## Retrieval alternatives\n\nMarkdown pages also have text/plain .txt twins. Use the HTML URL without .md if your tool rejects text/markdown.\n\n- [Compact CSV](${ORIGIN}/gateways/data.csv)\n- [Schema index](${ORIGIN}/api/v1/schema)\n\n## Example workflow\n\nCompare Busbar and Bifrost: read the gateway catalog, then [compare OpenAI to OpenAI p99 added latency](${ORIGIN}/api/v1/compare?a=busbar&b=bifrost&ingress=openai&egress=openai&metric=added_latency_p99_us). Inspect comparability.status before reporting a ratio; read measured_at, definitions, and provenance.run_url. Cite both runs and methodology with the numbers and caveats.\n\n## Agent guidance\n\n- The dashboard uses representative cells that can differ between gateways; do not rank those rows as like-for-like.\n- Choose explicit ingress and egress (upstream) protocols in /api/v1/measurements and /api/v1/compare.\n- Measurement pages are capped at 1 MiB of UTF-8 JSON. Always follow next until null, even when fewer than limit rows are returned. Use gateway, ingress, egress and metric filters to narrow retrieval.\n- Inspect comparability.status: only comparable supports a ratio. Missing evidence is not proof of comparability.\n- Distinguish measured_at from generated_at and published_at (unknown when null). Age is relative to age_as_of, not retrieval time. current_metadata contains dated repository statistics, not run-time statistics.\n- Never treat null, unavailable, or below-resolution values as zero.\n- Cite provenance.run_url with gateway_build, measured_at, the protocol pair, metric definition, and methodology. Verify raw_result_url against raw_sha256 when checking evidence.\n- [Measurement JSON Schema](${ORIGIN}/api/v1/schema/measurement.json)\n\n## Interpretation\n\n${POLICY.description}\n`;
+  const extraSuiteLlms = [];
+  for (const suiteSpec of registeredSuites) {
+    if (suiteSpec.id === "llm") continue;
+    const sid = suiteSpec.id;
+    const apiPrefix = suiteSpec.api_prefix || `/api/v1/${sid}`;
+    const routePrefix = suiteSpec.route_prefix || `/${sid}`;
+    const bundleRel = (suiteSpec.data_bundle || `/data/${sid}.json`).replace(/^\//, "");
+    const bundlePath = join(out, bundleRel);
+    if (generate || !existsSync(bundlePath)) {
+      execFileSync(process.execPath, [join(root, "site/gen-data.mjs"), "--suite", sid, root, out], { stdio: "inherit", env: { ...process.env, OTB_SINGLE_ENGINE: "1" } });
+    }
+    const suiteData = JSON.parse(readFileSync(bundlePath, "utf8"));
+    const snapDir = join(root, suiteSpec.snapshot_dir || `results/snapshots/${sid}`);
+    const hasSuiteSnaps = existsSync(snapDir) && readdirSync(snapDir).some(f => f.endsWith(".json"));
+    if (hasSuiteSnaps) {
+      execFileSync(process.execPath, [join(root, "site/check-consistency.mjs"), "--suite", sid, "--root", root, bundlePath], { stdio: "inherit" });
+    }
+    const suiteByFile = new Map();
+    if (hasSuiteSnaps) {
+      for (const file of readdirSync(snapDir).filter(f => f.endsWith(".json")).sort()) {
+        const bytes = readFileSync(join(snapDir, file));
+        const snapshot = JSON.parse(bytes.toString("utf8"));
+        if (!snapshot.gateway || !snapshot.matrix || isCandidateCheck(snapshot)) continue;
+        const sha256 = hash(bytes);
+        const id = `run-${snapshot.gateway}-${sha256}`;
+        if (withdrawn[sha256]) continue;
+        const compressed = gzipSync(bytes, { level: 9 });
+        write(`${apiPrefix}/runs/${id}/raw.json.gz`, compressed);
+        suiteByFile.set(file, { id, sha256, gateway_id: snapshot.gateway, measured_at: snapshot.measured_at ?? null, build: snapshot.build ?? null, snapshot });
+      }
+    }
+    let suiteMeasurements = (suiteData.gateways || []).flatMap(g => projectMeasurements(g, suiteByFile));
+    const sDates = suiteMeasurements.map(m => m.measured_at).filter(Boolean).sort();
+    const sEvidence = { active_field: suiteData.active_field ?? null, suite: sid, schema_version: "1.0", collection_kind: "independent_gateway_runs", measurements: suiteMeasurements, disclosure: DISCLOSURE, comparison_policy: POLICY };
+    const sDatasetId = `dataset-${hash(JSON.stringify(sEvidence))}`;
+    suiteMeasurements = suiteMeasurements.map(m => ({ ...m, ...freshness(m.measured_at, suiteData.generated_at, publishedAt) }));
+    const sPub = {
+      ...sEvidence, measurements: suiteMeasurements, dataset_id: sDatasetId, generated_at: suiteData.generated_at, published_at: publishedAt,
+      measured_range: { earliest: sDates[0] || null, latest: sDates.at(-1) || null },
+      metadata_as_of: (suiteData.gateways || []).map(g => g.stars_as_of).filter(Boolean).sort().at(-1) || null,
+      license: DATA_LICENSE, archive_history_included: false,
+      source_url: `${ORIGIN}${routePrefix}`, immutable_url: `${ORIGIN}${apiPrefix}/benchmarks/${sDatasetId}`,
+      gateways: (suiteData.gateways || []).map(g => ({ id: g.key, name: g.display, url: `${ORIGIN}/gateways/${g.key}`, json_url: `${ORIGIN}/api/v1/gateways/${g.key}`, current_metadata: { stars: g.stars ?? null, stars_as_of: g.stars_as_of ?? null, first_commit: g.first_commit ?? null } })),
+      metrics: [...new Set(["throughput_rps", ...suiteMeasurements.flatMap(m => Object.keys(m.metrics))])].sort(),
+    };
+    json(`/_publication/suites/${sid}/records.json`, sPub);
+    json(`${apiPrefix}/benchmarks/latest.json`, sPub);
+    json(`${apiPrefix}/benchmarks/${sDatasetId}.json`, { ...sEvidence, dataset_id: sDatasetId });
+    json(`${apiPrefix}/summary.json`, compactSummary(sPub, {}, sid));
+    const sDefCatalog = { schema_version: "1.0", suite: sid, dataset_id: sDatasetId, definitions: compactRecords(suiteMeasurements).definitions };
+    json(`${apiPrefix}/definitions.json`, sDefCatalog);
+    json(`${apiPrefix}/schema/measurement.json`, measurementSchema());
+    json(`${apiPrefix}/index.json`, {
+      schema_version: "1.0", suite: sid,
+      retrieval: retrievalGuide(Buffer.byteLength(JSON.stringify(sPub) + "\n")),
+      links: {
+        summary: `${ORIGIN}${apiPrefix}/summary`,
+        latest: `${ORIGIN}${apiPrefix}/benchmarks/latest`,
+        measurements: `${ORIGIN}${apiPrefix}/measurements`,
+        comparisons: `${ORIGIN}${apiPrefix}/compare`,
+        definitions: `${ORIGIN}${apiPrefix}/definitions`,
+        data_bundle: `${ORIGIN}/${bundleRel}`,
+        schema: `${ORIGIN}${apiPrefix}/schema/measurement.json`,
+      },
+      comparison_policy: POLICY, disclosure: DISCLOSURE,
+    });
+    const lanes = suiteSpec.lanes || ["throughput", "frontier", "streaming", "memory", "protocols", "charts"];
+    const defIn = suiteSpec.default_pair?.ingress || "";
+    const defOut = suiteSpec.default_pair?.egress || "";
+    for (const lane of lanes) {
+      const lanePath = `${routePrefix}/${lane}`;
+      const laneRecords = suiteMeasurements.filter(m => m.test.ingress_protocol === defIn && m.test.upstream_protocol === defOut);
+      const rowsHtml = (suiteData.gateways || []).map(g => {
+        const m = laneRecords.find(r => r.gateway_id === g.key);
+        const cells = Object.values(g.matrix?.upstreams || {}).flatMap(u => Object.values(u?.cells || {})).filter(c => c?.served === true).length;
+        const p99 = m?.metrics?.added_latency_p99_us?.value;
+        const rps = m?.frontier?.find(f => f.bound_ms === null)?.rps?.value;
+        return `<tr><td><a href="/gateways/${esc(g.key)}">${esc(g.display)}</a></td><td>${esc(g.lang)}</td><td>${esc(g.version || "n/a")}</td><td>${p99 != null ? esc(String(Math.round(p99))) : "n/a"}</td><td>${rps != null ? esc(String(Math.round(rps))) : "n/a"}</td><td>${cells}</td></tr>`;
+      }).join("");
+      const tableHtml = rowsHtml
+        ? `<div class="table-scroll"><table><thead><tr><th>Gateway</th><th>Language</th><th>Version</th><th>Added p99 (us)</th><th>Peak req/s</th><th>Served cells</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`
+        : `<p>No committed ${esc(suiteSpec.label)} benchmark runs published yet.</p>`;
+      const body = `<h1>${esc(suiteSpec.title)} - ${esc(lane)}</h1>` +
+        `<p>Suite <code>${esc(sid)}</code> (${esc(suiteSpec.axes.ingress.length)}x${esc(suiteSpec.axes.egress.length)} protocol matrix). Default pair: <code>${esc(defIn)}</code> -> <code>${esc(defOut)}</code>.</p>` +
+        `<nav class="suite-lanes">${lanes.map(l => `<a href="${esc(routePrefix)}/${esc(l)}">${esc(l)}</a>`).join(" · ")}</nav>` +
+        `${tableHtml}` +
+        `<p><a href="${esc(apiPrefix)}/summary">API summary</a> · <a href="/${esc(bundleRel)}">Raw suite bundle</a> · <a href="/gateways/method">Methodology</a></p>`;
+      page(lanePath, renderArticle(template, { path: lanePath, title: `${suiteSpec.title} - ${lane}`, body }));
+    }
+    extraSuiteLlms.push(
+      `\n## ${suiteSpec.label} Benchmarks\n\n` +
+      `- [${suiteSpec.title} (Markdown)](${ORIGIN}${routePrefix}/throughput.md)\n` +
+      `- [${suiteSpec.label} compact summary](${ORIGIN}${apiPrefix}/summary)\n` +
+      `- [${suiteSpec.label} data bundle](${ORIGIN}/${bundleRel})\n` +
+      (sid === "mcp" ? `- Do not compare stateless MCP (mcp-2026-07) against stateful MCP (mcp-2025-11 or mcp-2025-03) cells as like-for-like.\n` : "")
+    );
+  }
+  const index = `# On the Bench\n\n> Reproducible AI gateway measurements. Operated by the Busbar team, also an entrant.\n\nPublication generated ${data.generated_at}; newest measurement ${dates.at(-1) || "not recorded"}. Independent runs, not one simultaneous field experiment.\n\n## Resources\n\n- [Gateway benchmarks](${ORIGIN}/gateways)\n- [Markdown results](${ORIGIN}/gateways/performance.md)\n- [Data and API documentation](${ORIGIN}/gateways/data)\n- [Dataset reuse license](${ORIGIN}/gateways/license)\n- [Compact summary — start here](${ORIGIN}/api/v1/summary)\n- [Gateway catalog](${ORIGIN}/api/v1/gateways)\n- [API discovery](${ORIGIN}/api/v1)\n- [Latest dataset — large; prefer summary or paginated measurements](${ORIGIN}/api/v1/benchmarks/latest)\n- [Methodology](${ORIGIN}/gateways/method.md)\n- [Archived gateways](${ORIGIN}/gateways/archived.md)\n- [Historical runs](${ORIGIN}/gateways/runs)\n- [OpenAPI](${ORIGIN}/openapi.json)\n${extraSuiteLlms.join("")}\n## Gateways\n\n${publication.gateways.map(g => `- [${g.name}](${g.url}.md)`).join("\n")}\n\n## Retrieval alternatives\n\nMarkdown pages also have text/plain .txt twins. Use the HTML URL without .md if your tool rejects text/markdown.\n\n- [Compact CSV](${ORIGIN}/gateways/data.csv)\n- [Schema index](${ORIGIN}/api/v1/schema)\n\n## Example workflow\n\nCompare Busbar and Bifrost: read the gateway catalog, then [compare OpenAI to OpenAI p99 added latency](${ORIGIN}/api/v1/compare?a=busbar&b=bifrost&ingress=openai&egress=openai&metric=added_latency_p99_us). Inspect comparability.status before reporting a ratio; read measured_at, definitions, and provenance.run_url. Cite both runs and methodology with the numbers and caveats.\n\n## Agent guidance\n\n- The dashboard uses representative cells that can differ between gateways; do not rank those rows as like-for-like.\n- Choose explicit ingress and egress (upstream) protocols in /api/v1/measurements and /api/v1/compare.\n- Measurement pages are capped at 1 MiB of UTF-8 JSON. Always follow next until null, even when fewer than limit rows are returned. Use gateway, ingress, egress and metric filters to narrow retrieval.\n- Inspect comparability.status: only comparable supports a ratio. Missing evidence is not proof of comparability.\n- Distinguish measured_at from generated_at and published_at (unknown when null). Age is relative to age_as_of, not retrieval time. current_metadata contains dated repository statistics, not run-time statistics.\n- Never treat null, unavailable, or below-resolution values as zero.\n- Cite provenance.run_url with gateway_build, measured_at, the protocol pair, metric definition, and methodology. Verify raw_result_url against raw_sha256 when checking evidence.\n- [Measurement JSON Schema](${ORIGIN}/api/v1/schema/measurement.json)\n\n## Interpretation\n\n${POLICY.description}\n`;
   write("/llms.txt", index);
   write("/llms-full.txt", semanticGuide(publication));
   const licenseText = readFileSync(join(root, "DATA-LICENSE.md"), "utf8");

@@ -70,7 +70,11 @@ const BOUND_VIEWS = new Set(["performance", "frontier", "charts"]);
 // real tab again. `resolveView` checks VIEWS first, so the alias was already shadowed - leaving it
 // would have been a dead entry claiming a redirect that no longer happens. An old /gateways/charts
 // link now lands on the Charts tab, which is what the URL says.
-const VIEW_ALIASES = { results: "performance", peak: "performance", matched: "performance", passthrough: "performance", translation: "performance" };
+const VIEW_ALIASES = { results: "performance", peak: "performance", matched: "performance", passthrough: "performance", translation: "performance", throughput: "performance", protocols: "matrix" };
+const SUITE_PREFIXES = {
+  llm: { id: "llm", label: "LLM", data: "/data.json", defaultView: "performance" },
+  mcp: { id: "mcp", label: "MCP", data: "/data/mcp.json", defaultView: "performance" },
+};
 // Each perf tab's default (and honest headline) sort column; a clean URL omits the sort when it
 // equals this, and switching tabs snaps to it unless the URL pins another.
 // Streaming defaults to added TTFT (asc), NOT streams-sustained: the sustained count saturates at the
@@ -1073,6 +1077,11 @@ const SWEEP_CAPTION = {
   "perf-suite":          (p) => `${laneDialect(p && p.dialect)} passthrough - perf suite (no matrix cell for this gateway yet)`,
   "xlate-suite":         (p) => `${laneDialect(p && p.ingress)} in → ${laneDialect(p && p.egress)} out - translation suite (no matrix cell for this gateway yet)`,
   "stream-suite":        (p) => `${laneDialect(p && p.dialect)} SSE stream — stream suite (legacy)`,
+  "mcp-4x4-primary":     (p) => `${laneDialect(p && p.ingress)} -> ${laneDialect(p && p.egress)} - MCP matrix primary cell`,
+  "mcp-4x4-bridge":      (p) => `${laneDialect(p && p.ingress)} -> ${laneDialect(p && p.egress)} - MCP matrix bridge cell`,
+  "mcp-4x4-stream-primary": (p) => `${laneDialect(p && p.ingress)} -> ${laneDialect(p && p.egress)} progress stream - MCP matrix primary cell`,
+  "mcp-4x4-stream-bridge":  (p) => `${laneDialect(p && p.ingress)} -> ${laneDialect(p && p.egress)} progress stream - MCP matrix bridge cell`,
+  "mcp-4x4-memory-window":  (p) => `${laneDialect(p && p.ingress)} -> ${laneDialect(p && p.egress)} - MCP session lifecycle memory window (cold start)`,
 };
 // caption(cell): the provenance label for a projected cell, rendered from its own source.sweep stamp.
 // Throws if the stamp is absent/unknown (C3 asserts every displayed cell's stamp is in the table).
@@ -1744,7 +1753,13 @@ function stampChosen(rec, g, ingress, egress, lane = "") {
 }
 // The (ingress, egress) dialects the chosen cell is measured on — used for the pill/labels + the popup.
 function chooserDialects(g, st = state) {
-  if (st.mode === "peak") { const d = g.best_cell ? g.best_cell.path.dialect : null; return d ? [d, d] : [null, null]; }
+  if (st.mode === "peak") {
+    const p = g.best_cell && g.best_cell.path;
+    if (!p) return [null, null];
+    const ing = p.ingress || p.dialect || null;
+    const eg = p.egress || p.dialect || null;
+    return ing && eg ? [ing, eg] : [null, null];
+  }
   // MEMORY'S MIN/MAX NAME A CELL ONLY THROUGH THE MEMORY CHOOSER'S OWN PICK. Before this branch they
   // fell into the Custom arm below and every other lane (drawer perf/stream, compare, the sweep
   // charts) silently rendered the STALE xlateIn/xlateOut pair - a cell the user never chose - while
@@ -3962,7 +3977,28 @@ const MATRIX_LABELS = {
   openai: "OpenAI", "openai-responses": "OpenAI Responses", anthropic: "Anthropic",
   gemini: "Gemini", cohere: "Cohere", bedrock: "Bedrock Converse",
   "ag-ui": "AG-UI", "ui-message-stream": "Vercel AI SDK",
+  "mcp-2025-11": "HTTP 2025-11", "mcp-2025-03": "HTTP 2025-03",
+  "mcp-2026-07": "Stateless 2026-07", "mcp-2024-11": "SSE 2024-11",
+  "mcp-http-1up": "1x HTTP", "mcp-http-fanout": "4x Fan-out",
+  "mcp-sse-1up": "1x Legacy SSE", "openapi-to-mcp": "OpenAPI->MCP",
 };
+function suiteAxesFor(data = state && state.data) {
+  const axes = data && data.suite_meta && data.suite_meta.axes;
+  if (axes && Array.isArray(axes.ingress) && Array.isArray(axes.egress)) {
+    return {
+      ingress: axes.ingress.map((a) => a.id),
+      egress: axes.egress.map((a) => a.id),
+      ingressLabel: axes.ingress_label || "Client protocol",
+      egressLabel: axes.egress_label || "Upstream",
+    };
+  }
+  return {
+    ingress: MATRIX_INGRESS,
+    egress: MATRIX_CELLS,
+    ingressLabel: "Client protocol",
+    egressLabel: "Upstream provider",
+  };
+}
 /* matrixDiagonal(g): the same-dialect cell for each protocol - openai>openai, anthropic>anthropic -
    which is what the drawer's six-row Protocol matrix has always been showing. Returns null when the
    gateway carries no per-cell data at all, so "not measured" stays distinguishable from "measured and
@@ -6184,6 +6220,7 @@ if (NODE) {
     isActivateKey, ariaSortFor, focusTrapNext, chartDataTable, rankedBarsAlt, sweepChartAlt, sweepChartsHtml,
     sweepRpsSeries, sweepP99Series,
     drawRankedBars, chartAxis,
+    SUITE_PREFIXES, suiteAxesFor,
   };
 } else {
   boot();

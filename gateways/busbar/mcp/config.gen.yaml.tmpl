@@ -1,0 +1,49 @@
+# Minimal OOTB Busbar 1.6.0 MCP benchmark config (rendered per run).
+# TLS pinning uses the run mock's CA (GET /__mock/ca) and leaf SPKI digest (GET /__mock/spki).
+server:
+  listen: "0.0.0.0:8080"
+
+auth:
+  static_tokens:
+    - "bench-token"
+
+tools:
+  allow_private: true
+  servers:
+    bench_1up:
+      transport: streamable_http
+      url: "https://mcp-mock.otb.local/mcp"
+      tls:
+        trust: "/etc/busbar/mock-ca.pem"
+        pin_spki: "{MOCK_SPKI_PIN}"
+      verify_ttl_secs: 0
+    bench_up1:
+      transport: streamable_http
+      url: "https://mcp-mock.otb.local/mcp/up1"
+      tls:
+        trust: "/etc/busbar/mock-ca.pem"
+        pin_spki: "{MOCK_SPKI_PIN}"
+    bench_up2:
+      transport: streamable_http
+      url: "https://mcp-mock.otb.local/mcp/up2"
+      tls:
+        trust: "/etc/busbar/mock-ca.pem"
+        pin_spki: "{MOCK_SPKI_PIN}"
+    bench_up3:
+      transport: streamable_http
+      url: "https://mcp-mock.otb.local/mcp/up3"
+      tls:
+        trust: "/etc/busbar/mock-ca.pem"
+        pin_spki: "{MOCK_SPKI_PIN}"
+    bench_up4:
+      transport: streamable_http
+      url: "https://mcp-mock.otb.local/mcp/up4"
+      tls:
+        trust: "/etc/busbar/mock-ca.pem"
+        pin_spki: "{MOCK_SPKI_PIN}"
+    bench_sse:
+      transport: sse
+      url: "https://mcp-mock.otb.local/sse"
+      tls:
+        trust: "/etc/busbar/mock-ca.pem"
+        pin_spki: "{MOCK_SPKI_PIN}"

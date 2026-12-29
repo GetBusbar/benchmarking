@@ -1,0 +1,32 @@
+{
+  "port": 8080,
+  "path": "/mcp",
+  "auth": "sk-dummy",
+  "headers": [
+    "x-bf-vk: sk-bf-benchmark-dummy"
+  ],
+  "config_files": [
+    {
+      "template": "mcp/config.gen.json.tmpl",
+      "output": "mcp/config.gen.json"
+    }
+  ],
+  "ingress": [
+    "mcp-2025-11",
+    "mcp-2025-03",
+    "mcp-2024-11"
+  ],
+  "egress": [
+    "mcp-http-1up",
+    "mcp-http-fanout",
+    "mcp-sse-1up",
+    "openapi-to-mcp"
+  ],
+  "matrix": [
+    "1111",
+    "1111",
+    "0000",
+    "1111"
+  ],
+  "matrix_note": "Bifrost v2.9.2 mcp_config supports Streamable HTTP, legacy SSE, multi-server fan-out, and OpenAPI-to-MCP."
+}

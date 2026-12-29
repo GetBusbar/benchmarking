@@ -450,6 +450,7 @@ mod tests {
             memory: None,
             timings_s: None,
             upstream_transport: None,
+            mcp_rugpull_blocked: None,
         }
     }
 
@@ -487,6 +488,7 @@ mod tests {
         );
         Matrix {
             gateway: gateway.to_string(),
+            suite: None,
             build: String::new(),
             matrix_version: Some(2),
             served: true,
@@ -533,6 +535,7 @@ mod tests {
     ) -> ResultSnapshot {
         ResultSnapshot {
             schema_version: 1,
+            suite: None,
             gateway_provenance: None,
             definitions: Default::default(),
             gateway: gateway.to_string(),

@@ -77,6 +77,7 @@
 
 mod dns;
 mod eventstream;
+mod mcp;
 mod tls;
 
 use std::convert::Infallible;
@@ -362,7 +363,9 @@ fn json_escape(s: &str) -> String {
 #[derive(Default)]
 struct Egress {
     ca_pem: Option<String>,
+    spki_json: Option<String>,
     tls_requests: [std::sync::atomic::AtomicU64; DIALECTS.len()],
+    mcp: mcp::McpState,
 }
 
 impl Egress {
@@ -863,17 +866,40 @@ async fn handle(
                 .unwrap(),
         });
     }
+    if path == "/__mock/spki" {
+        return Ok(match &egress.spki_json {
+            Some(spki) => Response::builder()
+                .header("content-type", "application/json")
+                .body(Full::new(Bytes::from(spki.clone())).boxed())
+                .unwrap(),
+            None => Response::builder()
+                .status(hyper::StatusCode::NOT_FOUND)
+                .body(Full::new(Bytes::from_static(b"no tls listener")).boxed())
+                .unwrap(),
+        });
+    }
     // Matrix-runner control endpoints - served whether or not recording is on, so the runner can tell
     // recording apart from "no requests arrived" (state carries a `recording` flag).
     if path == "/__mock/state" {
         let on = recording.load(std::sync::atomic::Ordering::Relaxed);
+        let is_mcp_query = query
+            .as_deref()
+            .is_some_and(|q| q.split('&').any(|p| p == "suite=mcp"));
+        let doc = if is_mcp_query {
+            let base = state_json(&recorder, on, &egress);
+            let trimmed = base.strip_suffix('}').unwrap_or(&base);
+            format!("{trimmed},\"mcp\":{}}}", egress.mcp.state_fragment_json())
+        } else {
+            state_json(&recorder, on, &egress)
+        };
         return Ok(Response::builder()
             .header("content-type", "application/json")
-            .body(Full::new(Bytes::from(state_json(&recorder, on, &egress))).boxed())
+            .body(Full::new(Bytes::from(doc)).boxed())
             .unwrap());
     }
     if path == "/__mock/reset" {
         recorder.lock().unwrap().clear();
+        egress.mcp.reset();
         return Ok(Response::builder()
             .header("content-type", "application/json")
             .body(Full::new(Bytes::from_static(b"{\"ok\":true}")).boxed())
@@ -913,6 +939,37 @@ async fn handle(
                 )
                 .unwrap(),
         });
+    }
+    if mcp::is_mcp_path(&path) {
+        let method = req.method().clone();
+        let headers = req.headers().clone();
+        let reqbody = match Limited::new(req.into_body(), MAX_BODY_BYTES)
+            .collect()
+            .await
+        {
+            Ok(c) => c.to_bytes(),
+            Err(_) => {
+                return Ok(Response::builder()
+                    .status(hyper::StatusCode::PAYLOAD_TOO_LARGE)
+                    .header("content-type", "application/json")
+                    .body(Full::new(Bytes::from_static(b"{\"error\":\"payload too large\"}")).boxed())
+                    .unwrap());
+            }
+        };
+        return Ok(mcp::handle_mcp(
+            &method,
+            &path,
+            query.as_deref(),
+            &headers,
+            &reqbody,
+            &egress.mcp,
+            mcp::McpConfig {
+                ttft_ms,
+                stream_chunks: frames.chunks,
+                stream_interval: frames.interval,
+            },
+        )
+        .await);
     }
     let body = if path.ends_with("/v1/models") && req.headers().contains_key("anthropic-version") {
         MODELS_ANTHROPIC
@@ -1109,6 +1166,7 @@ async fn main() {
     };
     let egress = Arc::new(Egress {
         ca_pem: run_ca.as_ref().map(|ca| ca.ca_pem().to_string()),
+        spki_json: run_ca.as_ref().map(|ca| ca.spki_json()),
         ..Egress::default()
     });
 

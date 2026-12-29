@@ -52,6 +52,10 @@ where
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResultSnapshot {
     pub schema_version: u32,
+    /// Protocol suite identifier (`"llm"`, `"mcp"`, ...). Omitted on legacy and default LLM
+    /// snapshots; absent reads as `"llm"` via `ResultSnapshot::suite_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suite: Option<String>,
     /// IDENTITY OF A SOURCE-BUILT GATEWAY BINARY, copied verbatim from the receipt its successful
     /// build wrote (`<gateway dir>/.build-provenance.json`, e.g. source commit, dirty flag, binary
     /// sha256). Absent for image gateways and for every older snapshot: nothing is inferred or
@@ -108,6 +112,17 @@ pub struct ResultSnapshot {
     /// Absent whenever no served diagonal cell actually streamed.
     #[serde(default)]
     pub streaming: Option<StreamingProjection>,
+}
+
+impl ResultSnapshot {
+    /// Effective suite identifier, defaulting to `"llm"` when absent (backward compatibility with
+    /// all pre-multi-suite immutable snapshots).
+    pub fn suite_id(&self) -> &str {
+        self.suite
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("llm")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -190,6 +205,9 @@ pub struct BinaryProvenance {
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Matrix {
     pub gateway: String,
+    /// Protocol suite identifier (`"llm"`, `"mcp"`, ...); defaults to `"llm"` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suite: Option<String>,
     #[serde(default)]
     pub build: String,
     #[serde(default)]
@@ -350,6 +368,11 @@ pub struct Cell {
     /// hop to the mock; nothing is subtracted for it. See `egress::transport_for`.
     #[serde(default)]
     pub upstream_transport: Option<String>,
+    /// MCP Rug-Pull / Tool-Drift Supply-Chain Pinning conformance verdict: `Some(true)` only when
+    /// the gateway detected mid-session tool description/schema drift and blocked execution
+    /// fail-closed with zero poisoned calls reaching the mock. Absent on LLM cells.
+    #[serde(default)]
+    pub mcp_rugpull_blocked: Option<bool>,
 }
 
 /// ONE READING OF THE SWEEP, at one declared tail-latency bound: the highest rate at a concurrency
@@ -990,7 +1013,12 @@ impl Serialize for Cell {
             );
         }
 
-        let mut st = s.serialize_struct("Cell", 14)?;
+        let field_count = if self.mcp_rugpull_blocked.is_some() {
+            15
+        } else {
+            14
+        };
+        let mut st = s.serialize_struct("Cell", field_count)?;
         st.serialize_field("served", &self.served)?;
         st.serialize_field("reason", &self.reason)?;
         st.serialize_field("status", &self.status)?;
@@ -1006,6 +1034,9 @@ impl Serialize for Cell {
         // list silently dropped it: the one field the derive would have carried for free.
         st.serialize_field("timings_s", &self.timings_s)?;
         st.serialize_field("upstream_transport", &self.upstream_transport)?;
+        if let Some(blocked) = self.mcp_rugpull_blocked {
+            st.serialize_field("mcp_rugpull_blocked", &blocked)?;
+        }
         st.serialize_field("absences", &absences)?;
         st.end()
     }
@@ -1531,6 +1562,7 @@ mod tests {
             memory: None,
             timings_s: None,
             upstream_transport: Some("tls".to_string()),
+            mcp_rugpull_blocked: None,
         }
     }
 
@@ -1553,6 +1585,7 @@ mod tests {
         cells.insert("openai".to_string(), sample_cell());
         Matrix {
             gateway: "gw".to_string(),
+            suite: None,
             build: "gw:1.0.0".to_string(),
             matrix_version: Some(2),
             served: true,
@@ -1590,6 +1623,7 @@ mod tests {
     fn sample_record() -> ResultSnapshot {
         ResultSnapshot {
             schema_version: 1,
+            suite: None,
             gateway_provenance: None,
             definitions: Default::default(),
             gateway: "gw".to_string(),
@@ -1636,9 +1670,30 @@ mod tests {
     #[test]
     fn record_round_trips_through_json() {
         let rec = sample_record();
+        assert_eq!(rec.suite_id(), "llm");
         let js = serde_json::to_string(&rec).unwrap();
+        assert!(!js.contains("\"suite\""));
         let back: ResultSnapshot = serde_json::from_str(&js).unwrap();
         assert_eq!(rec, back);
+        assert_eq!(back.suite_id(), "llm");
+    }
+
+    #[test]
+    fn mcp_suite_and_rugpull_flag_round_trip() {
+        let mut rec = sample_record();
+        rec.suite = Some("mcp".to_string());
+        rec.matrix.suite = Some("mcp".to_string());
+        let mut cell = sample_cell();
+        cell.mcp_rugpull_blocked = Some(true);
+        let cell_v = serde_json::to_value(&cell).unwrap();
+        assert_eq!(cell_v["mcp_rugpull_blocked"], true);
+        let cell_back: Cell = serde_json::from_value(cell_v).unwrap();
+        assert_eq!(cell_back.mcp_rugpull_blocked, Some(true));
+
+        let js = serde_json::to_string(&rec).unwrap();
+        assert!(js.contains(r#""suite":"mcp""#));
+        let back: ResultSnapshot = serde_json::from_str(&js).unwrap();
+        assert_eq!(back.suite_id(), "mcp");
     }
 
     #[test]
