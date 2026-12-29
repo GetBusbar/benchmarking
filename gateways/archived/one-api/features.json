@@ -1,0 +1,386 @@
+{
+  "schema_version": "1.0",
+  "gateway": "one-api",
+  "verified_version": "v0.6.10",
+  "verified_pin": "justsong/one-api:v0.6.10@sha256:af6b361630bdf408b86fce7aa8fc131b37ea5177ae866d121ba7c002e773e477",
+  "source_ref": "https://github.com/songquanpeng/one-api/tree/v0.6.10",
+  "audited_at": "2026-12-29",
+  "features": {
+    "mcp": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router/relay.go exposes OpenAI-compatible /v1/* relay routes only with no MCP server proxy or gateway in One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
+    "a2a": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router/relay.go exposes no A2A agent card discovery or task mediation routes in One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
+    "ag_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router/relay.go exposes no AG-UI event stream protocol mediation in One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
+    "vercel_ui_stream": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream codec in One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "One-API v0.6.10 router/relay.go"
+    },
+    "ap2_x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router/relay.go exposes no AP2 or HTTP 402 (x402) agent payment mediation in One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
+    "realtime_ws": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No OpenAI /v1/realtime WebSocket proxy in router/relay.go (gorilla/websocket is only an outbound client for iFlytek Spark).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
+    "webrtc_realtime": {
+      "status": "no",
+      "tier": "2",
+      "summary": "router/relay.go serves HTTP REST relay endpoints only with no WebRTC realtime transport or signaling in One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
+    "embeddings": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Supports POST /v1/embeddings and /v1/engines/:model/embeddings across multi-provider adaptors.",
+      "config_surface": "POST /v1/embeddings",
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
+    "audio_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Supports POST /v1/audio/speech, /v1/audio/transcriptions, and /v1/audio/translations.",
+      "config_surface": "POST /v1/audio/speech, /transcriptions, /translations",
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/relay/controller/audio.go",
+      "evidence_label": "relay/controller/audio.go"
+    },
+    "images_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Supports POST /v1/images/generations (/v1/images/edits and /variations return RelayNotImplemented).",
+      "config_surface": "POST /v1/images/generations",
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/relay/controller/image.go",
+      "evidence_label": "relay/controller/image.go"
+    },
+    "batch_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/batches route and all /v1/files* endpoints explicitly return controller.RelayNotImplemented in v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
+    "rerank_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/rerank endpoint in router/relay.go or relay/relaymode/define.go at v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
+    "prompt_caching": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No provider prompt cache_control passthrough or cached-token usage accounting in relay/ at v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/relay/controller/text.go",
+      "evidence_label": "relay/controller/text.go"
+    },
+    "fallbacks_retries": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Automatic upstream retry loop (RETRY_TIMES) across alternative channels and lower-priority fallback tiers on 429/5xx failures.",
+      "config_surface": "RETRY_TIMES + channel priority",
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/controller/relay.go",
+      "evidence_label": "controller/relay.go"
+    },
+    "load_balancing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Priority-tiered random load balancing across enabled channels matching user group and model (Channel.Weight is persisted in DB but unused in v0.6.10 selection).",
+      "config_surface": "channel priority + random selection",
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/model/cache.go",
+      "evidence_label": "model/cache.go"
+    },
+    "response_caching": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No LLM response caching in v0.6.10 (middleware/cache.go only sets static asset Cache-Control headers; Redis caches metadata).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/middleware/cache.go",
+      "evidence_label": "middleware/cache.go"
+    },
+    "semantic_caching": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No embedding or vector-similarity semantic response caching in the relay/distributor pipeline at One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/middleware/distributor.go",
+      "evidence_label": "middleware/distributor.go"
+    },
+    "circuit_breakers": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Automatic unhealthy-channel disabling on auth/quota errors, latency thresholds, or rolling success-rate drops (ENABLE_METRIC) plus auto-recovery on channel health checks.",
+      "config_surface": "ENABLE_METRIC, AutomaticDisableChannelEnabled, AutomaticEnableChannelEnabled",
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/monitor/metric.go",
+      "evidence_label": "monitor/metric.go"
+    },
+    "data_residency": {
+      "status": "no",
+      "tier": "2",
+      "summary": "middleware/distributor.go routes channels by user group, model, and priority with no tenant data-residency policy enforcement or geographic constraints in v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/middleware/distributor.go",
+      "evidence_label": "middleware/distributor.go"
+    },
+    "semantic_routing": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Routes strictly by user group, model name, and channel priority with no prompt-content or classifier-based smart routing.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/middleware/distributor.go",
+      "evidence_label": "middleware/distributor.go"
+    },
+    "canary_shadow": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No weighted percentage traffic splitting (Channel.Weight is unused), A/B experimentation, or request shadowing in v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/model/cache.go",
+      "evidence_label": "model/cache.go"
+    },
+    "prompt_templates": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Per-channel server-side SystemPrompt decoration prepends or replaces the system message on chat completions (no variable templating or versioning).",
+      "config_surface": "Channel.SystemPrompt",
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/relay/controller/helper.go",
+      "evidence_label": "relay/controller/helper.go"
+    },
+    "rate_limits": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Built-in IP rate limiters (GLOBAL_API_RATE_LIMIT, GLOBAL_WEB_RATE_LIMIT) only guard /api, /dashboard, and web routes and explicitly exclude /v1/* LLM relay requests; no RPM/TPM inference rate limits in v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
+    "cost_budget_caps": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Real-time token quota calculation (preConsumeQuota/postConsumeQuota) with hard per-token (RemainQuota) and per-user (Quota) budget limits.",
+      "config_surface": "Token.RemainQuota, User.Quota, ModelRatio",
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/model/token.go",
+      "evidence_label": "model/token.go"
+    },
+    "guardrails_hooks": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No pre/post-request content safety guardrail engine or policy hooks in v0.6.10 (/v1/moderations is a plain endpoint proxy).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
+    "pii_redaction": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No PII detection, masking, or redaction middleware on the router/relay.go inference path in One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/relay.go",
+      "evidence_label": "router/relay.go"
+    },
+    "virtual_keys_rbac": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Scoped virtual API tokens (model allowlists, subnet allowlists, expiration, quota caps), user groups, and 4-tier RBAC (Guest, Common, Admin, Root).",
+      "config_surface": "Token + User.Role + middleware/auth.go",
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/middleware/auth.go",
+      "evidence_label": "middleware/auth.go"
+    },
+    "sso_oidc_jwt": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in custom OIDC and OAuth2 (GitHub, Lark, WeChat) single sign-on login for the web console.",
+      "config_surface": "OIDC_*, GitHub/Lark/WeChat OAuth",
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/controller/auth/oidc.go",
+      "evidence_label": "controller/auth/oidc.go"
+    },
+    "fapi_oauth21": {
+      "status": "no",
+      "tier": "2",
+      "summary": "OIDC/OAuth2 login uses standard authorization-code flow with no PKCE, DPoP, PAR, or FAPI 2.0 / RFC 9728 support.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/controller/auth/oidc.go",
+      "evidence_label": "controller/auth/oidc.go"
+    },
+    "scim_provisioning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Supports OIDC/OAuth2 login only with no SCIM 2.0 user or group lifecycle provisioning in One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/controller/auth/oidc.go",
+      "evidence_label": "controller/auth/oidc.go"
+    },
+    "mtls": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Gin HTTP server has no mTLS client-certificate listener or upstream mTLS configuration in v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/main.go",
+      "evidence_label": "main.go"
+    },
+    "secrets_vault": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Stores provider channel API keys in SQLite/MySQL/Postgres with no HashiCorp Vault or cloud KMS backend.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/model/channel.go",
+      "evidence_label": "model/channel.go"
+    },
+    "audit_siem": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Persists usage and management logs to the SQL logs table with no immutable SIEM streaming export (S3/Splunk/Datadog/Kafka) in v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/model/log.go",
+      "evidence_label": "model/log.go"
+    },
+    "fips_140_3": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Builds standard Go binary on Alpine with no published FIPS 140-3 validated crypto release artifact in One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/Dockerfile",
+      "evidence_label": "One-API v0.6.10 Dockerfile"
+    },
+    "otlp_tracing": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No OpenTelemetry OTLP instrumentation or trace export in v0.6.10 (go.opentelemetry.io modules in go.mod are indirect transitive deps only).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/go.mod",
+      "evidence_label": "go.mod"
+    },
+    "prometheus_metrics": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Prometheus client dependency in go.mod and no /metrics scrape endpoint registered in One-API v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/go.mod",
+      "evidence_label": "go.mod"
+    },
+    "web_admin_ui": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Full React web management console embedded into the Go binary via embed.FS for channels, tokens, users, quotas, and logs.",
+      "config_surface": "http://<host>:3000/ (embedded web/)",
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/web.go",
+      "evidence_label": "router/web.go"
+    },
+    "zero_db": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Ships as a single Go binary with embedded SQLite by default (external MySQL, PostgreSQL, and Redis are optional).",
+      "config_surface": "embedded SQLite default (SQL_DSN optional)",
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/model/main.go",
+      "evidence_label": "model/main.go"
+    },
+    "signed_sbom": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Release workflows publish unsigned binaries and Docker images with no Cosign/Sigstore/GPG signatures, SBOM, or SLSA provenance on v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/.github/workflows/docker-image.yml",
+      "evidence_label": ".github/workflows/docker-image.yml"
+    },
+    "hot_reload": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Options and channels are mutated via web UI/DB and refreshed on SYNC_FREQUENCY timers, with no declarative config file or CRD supporting SIGHUP/file-watch hot reload.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/model/option.go",
+      "evidence_label": "model/option.go"
+    },
+    "admin_config_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in REST Admin API (/api/channel/*, /api/token/*, /api/user/*, /api/option/*) for live management of upstream channels, API tokens, users, and quotas without restarts.",
+      "config_surface": "/api/{channel,token,user,option}/* REST API",
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/router/api.go",
+      "evidence_label": "One-API v0.6.10 router/api.go"
+    },
+    "grpc_transport": {
+      "status": "no",
+      "tier": "2",
+      "summary": "HTTP/REST Gin server only (google.golang.org/grpc in go.mod is only an indirect transitive dependency).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/main.go",
+      "evidence_label": "main.go"
+    },
+    "air_gapped": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "MIT-licensed single Go binary with embedded SQLite and embedded React management console runs full proxy, virtual tokens, user RBAC, quotas, and channels completely air-gapped with zero vendor cloud control plane.",
+      "config_surface": "single binary + embedded SQLite (or local MySQL/Postgres)",
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/model/main.go",
+      "evidence_label": "One-API v0.6.10 model/main.go"
+    },
+    "linux_binary": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official Linux x86_64 and ARM64 GitHub release binaries (one-api, one-api-arm64) plus multi-arch container image justsong/one-api:v0.6.10.",
+      "config_surface": "one-api, one-api-arm64, justsong/one-api:v0.6.10",
+      "evidence_url": "https://github.com/songquanpeng/one-api/releases/tag/v0.6.10",
+      "evidence_label": "One-API v0.6.10 release"
+    },
+    "macos_native": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official prebuilt native macOS binary (one-api-macos) published on GitHub Releases v0.6.10.",
+      "config_surface": "one-api-macos",
+      "evidence_url": "https://github.com/songquanpeng/one-api/releases/tag/v0.6.10",
+      "evidence_label": "One-API v0.6.10 release"
+    },
+    "windows_native": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official prebuilt native Windows binary (one-api.exe) published on GitHub Releases v0.6.10.",
+      "config_surface": "one-api.exe",
+      "evidence_url": "https://github.com/songquanpeng/one-api/releases/tag/v0.6.10",
+      "evidence_label": "One-API v0.6.10 release"
+    },
+    "kubernetes_helm": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Ships Dockerfile and docker-compose.yml only with no official Kubernetes Helm chart or maintained K8s deployment manifests in songquanpeng/one-api v0.6.10.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/songquanpeng/one-api/blob/v0.6.10/docker-compose.yml",
+      "evidence_label": "One-API v0.6.10 docker-compose.yml"
+    }
+  }
+}

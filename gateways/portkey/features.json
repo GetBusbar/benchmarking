@@ -1,0 +1,386 @@
+{
+  "schema_version": "1.0",
+  "gateway": "portkey",
+  "verified_version": "1.15.2",
+  "verified_pin": "portkeyai/gateway:1.15.2@sha256:9065e15701d5f90ae1728c57369f8cec137d8c7dffcd027a402a67e64f27b9d3",
+  "source_ref": "https://github.com/Portkey-AI/gateway/tree/v1.15.2",
+  "audited_at": "2026-12-29",
+  "features": {
+    "mcp": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "No MCP server gateway routes in OSS v1.15.2 (only an unused mcpServersCache stub); centralized MCP Gateway with auth and tool governance is Portkey Enterprise.",
+      "config_surface": "Portkey Enterprise MCP Gateway",
+      "evidence_url": "https://docs.portkey.ai/docs/product/mcp-gateway",
+      "evidence_label": "Portkey Docs: MCP Gateway"
+    },
+    "a2a": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A protocol routing, agent card discovery, or task mediation routes in OSS src/index.ts at v1.15.2 (2026-01-12), and Portkey Enterprise had not shipped an A2A Agent Gateway as of the v1.15.2 release date.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/index.ts",
+      "evidence_label": "Portkey v1.15.2 src/index.ts"
+    },
+    "ag_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AG-UI event stream protocol routes or handlers in OSS src/index.ts at v1.15.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/index.ts",
+      "evidence_label": "Portkey v1.15.2 src/index.ts"
+    },
+    "vercel_ui_stream": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream handler in Portkey Gateway v1.15.2 (cookbook/integrations/vercel only shows a Next.js client calling OpenAI-compatible endpoints).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/tree/v1.15.2/src/handlers",
+      "evidence_label": "Portkey v1.15.2 src/handlers/"
+    },
+    "ap2_x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AP2 or HTTP 402 (x402) agent payment routes or middleware in OSS src/index.ts at v1.15.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/index.ts",
+      "evidence_label": "Portkey v1.15.2 src/index.ts"
+    },
+    "realtime_ws": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OpenAI /v1/realtime bidirectional WebSocket proxying in Node and Cloudflare Workers runtimes.",
+      "config_surface": "GET /v1/realtime (WebSocket)",
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/handlers/realtimeHandlerNode.ts",
+      "evidence_label": "src/handlers/realtimeHandlerNode.ts"
+    },
+    "webrtc_realtime": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No WebRTC realtime media or data-channel signaling routes in OSS src/index.ts at v1.15.2 (only WebSocket /v1/realtime).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/index.ts",
+      "evidence_label": "Portkey v1.15.2 src/index.ts"
+    },
+    "embeddings": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Unified POST /v1/embeddings endpoint with multi-provider translation across OpenAI, Bedrock, Vertex AI, Cohere, and others.",
+      "config_surface": "POST /v1/embeddings",
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/handlers/embeddingsHandler.ts",
+      "evidence_label": "src/handlers/embeddingsHandler.ts"
+    },
+    "audio_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Dedicated audio TTS and STT endpoints for /v1/audio/speech, /v1/audio/transcriptions, and /v1/audio/translations.",
+      "config_surface": "POST /v1/audio/speech, /transcriptions, /translations",
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/handlers/createSpeechHandler.ts",
+      "evidence_label": "src/handlers/createSpeechHandler.ts"
+    },
+    "images_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Dedicated image generation and editing endpoints at /v1/images/generations and /v1/images/edits.",
+      "config_surface": "POST /v1/images/generations, /v1/images/edits",
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/handlers/imageGenerationsHandler.ts",
+      "evidence_label": "src/handlers/imageGenerationsHandler.ts"
+    },
+    "batch_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Full asynchronous /v1/batches* (create, retrieve, list, cancel, output) and /v1/files* endpoints.",
+      "config_surface": "/v1/batches*, /v1/files*",
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/handlers/batchesHandler.ts",
+      "evidence_label": "src/handlers/batchesHandler.ts"
+    },
+    "rerank_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/rerank route in OSS src/index.ts at v1.15.2 (2026-01-12), and Portkey Enterprise had not shipped a unified rerank API as of the v1.15.2 release date.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/index.ts",
+      "evidence_label": "Portkey v1.15.2 src/index.ts"
+    },
+    "prompt_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Passes through and translates cache_control ephemeral breakpoints across Anthropic Messages and AWS Bedrock cache points.",
+      "config_surface": "cache_control: { type: 'ephemeral' }",
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/providers/anthropic/chatComplete.ts",
+      "evidence_label": "src/providers/anthropic/chatComplete.ts"
+    },
+    "fallbacks_retries": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Config-driven automatic retries (attempts, status codes, Retry-After header) and ordered fallback target chains.",
+      "config_surface": "x-portkey-config (strategy.mode: fallback, retry)",
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/handlers/retryHandler.ts",
+      "evidence_label": "src/handlers/retryHandler.ts"
+    },
+    "load_balancing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Weighted multi-provider load balancing across targets via strategy.mode: loadbalance.",
+      "config_surface": "x-portkey-config (strategy.mode: loadbalance, weight)",
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/handlers/handlerUtils.ts",
+      "evidence_label": "src/handlers/handlerUtils.ts"
+    },
+    "response_caching": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Pinned OSS portkeyai/gateway:1.15.2 compiles conf.json (cache: false) inline via Rollup/Terser with no runtime toggle or mounted config to enable memoryCache(); exact-match simple caching requires Portkey Cloud/Enterprise (or editing conf.json and rebuilding from source).",
+      "config_surface": "cache.mode: simple (Portkey Cloud/Enterprise)",
+      "evidence_url": "https://portkey.ai/docs/product/ai-gateway/cache-simple-and-semantic",
+      "evidence_label": "Portkey Docs: Simple & Semantic Cache"
+    },
+    "semantic_caching": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Config schema accepts cache.mode: semantic, but OSS cache middleware only implements exact-match simple caching; vector semantic caching requires Portkey Cloud/Enterprise.",
+      "config_surface": "cache.mode: semantic (Portkey Cloud/Enterprise)",
+      "evidence_url": "https://docs.portkey.ai/docs/product/ai-gateway/cache-simple-and-semantic",
+      "evidence_label": "Portkey Docs: Semantic Cache"
+    },
+    "circuit_breakers": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS handlerUtils only filters targets flagged isOpen by external managed config IDs; automatic circuit-breaker tripping and recovery require Portkey Enterprise/Cloud.",
+      "config_surface": "Portkey Enterprise / Cloud",
+      "evidence_url": "https://docs.portkey.ai/docs/product/ai-gateway/circuit-breaker",
+      "evidence_label": "Portkey Docs: Circuit Breaker"
+    },
+    "data_residency": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS v1.15.2 supports provider region fields (aws_region, vertex_region) without tenant residency policy enforcement; Portkey Enterprise offers VPC hybrid data-plane residency.",
+      "config_surface": "Portkey Enterprise Hybrid / VPC",
+      "evidence_url": "https://docs.portkey.ai/docs/self-hosting/hybrid-deployments/architecture",
+      "evidence_label": "Portkey Docs: Hybrid Architecture"
+    },
+    "semantic_routing": {
+      "status": "no",
+      "tier": "2",
+      "summary": "OSS conditionalRouter evaluates deterministic metadata and parameter rules ($eq, $in, $regex), not classifier or prompt-intent semantic routing.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/services/conditionalRouter.ts",
+      "evidence_label": "src/services/conditionalRouter.ts"
+    },
+    "canary_shadow": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Percentage traffic splitting for canary rollouts via weighted loadbalance target configs (no asynchronous request shadowing/mirroring).",
+      "config_surface": "strategy.mode: loadbalance (target weights)",
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/handlers/handlerUtils.ts",
+      "evidence_label": "src/handlers/handlerUtils.ts"
+    },
+    "prompt_templates": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS src/index.ts only proxies /v1/prompts/* paths; versioned server-side Prompt Library and templates live in Portkey Cloud/Enterprise.",
+      "config_surface": "Portkey Prompt Library (Cloud/Enterprise)",
+      "evidence_url": "https://docs.portkey.ai/docs/product/prompt-engineering-studio/prompt-library",
+      "evidence_label": "Portkey Docs: Prompt Library"
+    },
+    "rate_limits": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS v1.15.2 contains an unwired RedisRateLimiter helper with no request middleware; RPM/TPM rate-limit policies require Portkey Enterprise/Cloud.",
+      "config_surface": "Portkey Enterprise / Cloud",
+      "evidence_url": "https://docs.portkey.ai/docs/product/enterprise-offering/budget-policies",
+      "evidence_label": "Portkey Docs: Usage & Rate Limit Policies"
+    },
+    "cost_budget_caps": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "No real-time spend calculation or hard budget enforcement in OSS v1.15.2; USD and token budget limits require Portkey Enterprise/Cloud.",
+      "config_surface": "Portkey Enterprise / Cloud",
+      "evidence_url": "https://docs.portkey.ai/docs/product/administration/enforce-budget-and-rate-limit",
+      "evidence_label": "Portkey Docs: Budget Limits"
+    },
+    "guardrails_hooks": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native before_request_hooks, after_request_hooks, input_guardrails, and output_guardrails middleware with 15+ bundled plugin providers.",
+      "config_surface": "before_request_hooks, after_request_hooks, plugins/*",
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/middlewares/hooks/index.ts",
+      "evidence_label": "src/middlewares/hooks/index.ts"
+    },
+    "pii_redaction": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Natively integrated PII detection and redaction plugins (Azure PII, Pangea Redact, Patronus, Promptfoo, Qualifire, Portkey PII, and default.regexReplace) bundled in plugins/index.ts.",
+      "config_surface": "plugins: azure.pii, pangea.pii, default.regexReplace, etc.",
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/plugins/index.ts",
+      "evidence_label": "plugins/index.ts"
+    },
+    "virtual_keys_rbac": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Managed Virtual Keys / Model Catalog, multi-tenant workspaces, and role-based access control require Portkey Enterprise/Cloud.",
+      "config_surface": "Portkey Enterprise / Cloud",
+      "evidence_url": "https://docs.portkey.ai/docs/product/enterprise-offering/access-control-management",
+      "evidence_label": "Portkey Docs: Access Control"
+    },
+    "sso_oidc_jwt": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in default.jwt guardrail plugin verifies caller JWT tokens against remote JWKS URIs via jose in before_request_hooks; org-level OIDC and SAML 2.0 SSO require Portkey Enterprise.",
+      "config_surface": "plugins: default.jwt (jwksUri)",
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/plugins/default/jwt.ts",
+      "evidence_label": "plugins/default/jwt.ts"
+    },
+    "fapi_oauth21": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No OAuth 2.1 or FAPI 2.0 security profile in OSS v1.15.2 (2026-01-12), and Portkey Enterprise Gateway had not shipped OAuth 2.1 MCP authentication as of the v1.15.2 release date.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/index.ts",
+      "evidence_label": "Portkey v1.15.2 src/index.ts"
+    },
+    "scim_provisioning": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "No SCIM 2.0 provisioning in OSS v1.15.2; SCIM 2.0 user and group provisioning (Okta, Azure AD) is offered in Portkey Enterprise.",
+      "config_surface": "Portkey Enterprise SCIM",
+      "evidence_url": "https://docs.portkey.ai/docs/product/enterprise-offering/org-management/scim/scim",
+      "evidence_label": "Portkey Docs: SCIM"
+    },
+    "mtls": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Standalone Hono/Node server serves plain HTTP with no client-certificate mTLS listener or upstream mTLS configuration in OSS v1.15.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/start-server.ts",
+      "evidence_label": "src/start-server.ts"
+    },
+    "secrets_vault": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS v1.15.2 reads raw provider keys from request headers/config JSON; external KMS and BYOK secret encryption require Portkey Enterprise.",
+      "config_surface": "Portkey Enterprise KMS / BYOK",
+      "evidence_url": "https://docs.portkey.ai/docs/product/enterprise-offering/kms",
+      "evidence_label": "Portkey Docs: KMS Integration"
+    },
+    "audit_siem": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS v1.15.2 only streams in-memory request logs over SSE to /public/logs; immutable admin audit logs and log exports require Portkey Enterprise.",
+      "config_surface": "Portkey Enterprise Audit Logs",
+      "evidence_url": "https://docs.portkey.ai/docs/product/enterprise-offering/audit-logs",
+      "evidence_label": "Portkey Docs: Audit Logs"
+    },
+    "fips_140_3": {
+      "status": "no",
+      "tier": "2",
+      "summary": "OSS v1.15.2 builds on standard node:20-alpine with no FIPS 140-3 crypto module, and Portkey Enterprise had not published FIPS-compliant container images as of the v1.15.2 release date (2026-01-12).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/Dockerfile",
+      "evidence_label": "Portkey v1.15.2 Dockerfile"
+    },
+    "otlp_tracing": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS v1.15.2 only defines an internal otlpSpanObject interface in logsService.ts with no OTLP exporter; native OpenTelemetry export requires Portkey Enterprise.",
+      "config_surface": "Portkey Enterprise OTel Export",
+      "evidence_url": "https://docs.portkey.ai/docs/product/enterprise-offering/otel/otel",
+      "evidence_label": "Portkey Docs: OpenTelemetry Export"
+    },
+    "prometheus_metrics": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "No /metrics scrape endpoint in OSS v1.15.2; native Prometheus /metrics monitoring is provided in Portkey Enterprise Gateway.",
+      "config_surface": "Portkey Enterprise /metrics",
+      "evidence_url": "https://docs.portkey.ai/docs/self-hosting/prometheus-metrics",
+      "evidence_label": "Portkey Docs: Prometheus Metrics"
+    },
+    "web_admin_ui": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS v1.15.2 bundles a minimal /public/ test-request and live SSE log console; full Admin UI control plane requires Portkey Cloud/Enterprise.",
+      "config_surface": "Portkey Enterprise / Cloud UI",
+      "evidence_url": "https://docs.portkey.ai/docs/product/enterprise-offering",
+      "evidence_label": "Portkey Docs: Enterprise Offering"
+    },
+    "zero_db": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Runs as a stateless Node or Cloudflare Workers service configured via request headers/JSON with no external database required.",
+      "config_surface": "stateless header/JSON config",
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/start-server.ts",
+      "evidence_label": "src/start-server.ts"
+    },
+    "signed_sbom": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Release workflows (docker_publish.yml, npm_publish.yml) publish unsigned images and packages with no Cosign/Sigstore/GPG signatures, SBOM, or SLSA provenance on v1.15.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/.github/workflows/docker_publish.yml",
+      "evidence_label": ".github/workflows/docker_publish.yml"
+    },
+    "hot_reload": {
+      "status": "no",
+      "tier": "2",
+      "summary": "conf.json is imported statically at build/startup with no SIGHUP, file-watch, or dynamic server-side config push in OSS v1.15.2 (routing configs are supplied per-request in headers).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/index.ts",
+      "evidence_label": "src/index.ts"
+    },
+    "admin_config_api": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS v1.15.2 is stateless with per-request x-portkey-config headers and static conf.json (no runtime Admin API); centralized Admin/Config API and virtual key management require Portkey Enterprise/Cloud.",
+      "config_surface": "Portkey Enterprise / Cloud Admin API",
+      "evidence_url": "https://portkey.ai/docs/api-reference/admin-api/introduction",
+      "evidence_label": "Portkey Docs: Admin API"
+    },
+    "grpc_transport": {
+      "status": "no",
+      "tier": "2",
+      "summary": "HTTP/REST Hono server only in OSS v1.15.2 (2026-01-12), and Portkey Enterprise Gateway had not shipped gRPC transport support as of the v1.15.2 release date.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/src/index.ts",
+      "evidence_label": "Portkey v1.15.2 src/index.ts"
+    },
+    "air_gapped": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Core OSS proxy runs locally as a stateless Node/Workers service, but managed virtual keys, governance, budgets, rate limits, dashboard UI, and control plane require Portkey Cloud or a paid Portkey Enterprise self-hosted deployment.",
+      "config_surface": "Portkey Enterprise Private Cloud / Self-Hosted",
+      "evidence_url": "https://docs.portkey.ai/docs/product/enterprise-offering",
+      "evidence_label": "Portkey Docs: Enterprise Offering"
+    },
+    "linux_binary": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official multi-arch Linux x86_64 and ARM64 container image portkeyai/gateway:1.15.2.",
+      "config_surface": "portkeyai/gateway:1.15.2 (linux/amd64, linux/arm64)",
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/.github/workflows/docker_publish.yml",
+      "evidence_label": "Portkey v1.15.2 docker_publish.yml"
+    },
+    "macos_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Distributed as a Node.js npm package (@portkey-ai/gateway) and Linux container image rather than a prebuilt native macOS binary.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/releases/tag/v1.15.2",
+      "evidence_label": "Portkey v1.15.2 release"
+    },
+    "windows_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Distributed as a Node.js npm package (@portkey-ai/gateway) and Linux container image rather than a prebuilt native Windows .exe binary.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Portkey-AI/gateway/releases/tag/v1.15.2",
+      "evidence_label": "Portkey v1.15.2 release"
+    },
+    "kubernetes_helm": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Ships an official root Kubernetes Deployment and Service manifest (deployment.yaml) in Portkey-AI/gateway v1.15.2.",
+      "config_surface": "deployment.yaml (Kubernetes Deployment + Service)",
+      "evidence_url": "https://github.com/Portkey-AI/gateway/blob/v1.15.2/deployment.yaml",
+      "evidence_label": "Portkey v1.15.2 deployment.yaml"
+    }
+  }
+}

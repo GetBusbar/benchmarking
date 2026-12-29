@@ -1403,6 +1403,61 @@ export function checkConsistency(data, app, opts = {}) {
   }
   if (/\bmetric\(|\bmval\(/.test(appSrc)) covered("C5.route");
 
+  // ---- C10: capability matrix pin-drift & evidence-URL discipline -----------
+  // When features_catalog is present, every active and archived gateway must match its
+  // canonical pin (features.pin_matches === true), and EVERY cell (yes, ee, AND no) must:
+  // - have status in ["yes", "ee", "no"] (zero "unknown")
+  // - carry a non-empty summary with zero em-dashes (—)
+  // - carry a valid evidence_url (https:// for Tier 2, zero floating GitHub branch refs;
+  //   https:// or /gateways/... (with optional #sec-...) for Tier 1A)
+  // - have config_surface === null (or omitted) when status === "no".
+  if (data.features_catalog) {
+    covered("C10.features");
+    const ALLOWED_STATUSES = new Set(["yes", "ee", "no"]);
+    const HTTPS_URL_RE = /^https:\/\/[^\s"'<>]+$/;
+    const TIER1A_URL_RE = /^(?:https:\/\/[^\s"'<>]+|\/gateways\/(?:runs\/[^\s"'<>#]+(?:#sec-[a-z0-9-]+)?|[^\s"'<>#]+(?:#sec-[a-z0-9-]+)?))$/;
+    const FLOATING_BRANCH_RE = /\/(?:blob|tree)\/(?:main|master)\//i;
+    const checkCells = (gwLabel, cells) => {
+      for (const [fid, cell] of Object.entries(cells || {})) {
+        const st = cell?.status;
+        if (!ALLOWED_STATUSES.has(st)) {
+          errors.push(`C10: ${gwLabel}.features.${fid} has invalid status=${JSON.stringify(st ?? null)} (must be yes, ee, or no)`);
+        }
+        const summary = typeof cell?.summary === "string" ? cell.summary : "";
+        if (!summary.trim()) {
+          errors.push(`C10: ${gwLabel}.features.${fid} has empty summary`);
+        } else if (summary.includes("\u2014")) {
+          errors.push(`C10: ${gwLabel}.features.${fid} summary contains an em-dash (\u2014)`);
+        }
+        const url = typeof cell?.evidence_url === "string" ? cell.evidence_url.trim() : "";
+        if (url && FLOATING_BRANCH_RE.test(url)) {
+          errors.push(`C10: ${gwLabel}.features.${fid} evidence_url points to a floating GitHub branch (${url}); pin to an immutable tag or commit SHA`);
+        }
+        const isTier1A = cell?.tier === "1A" || cell?.evidence_type === "harness_verified";
+        const ok = isTier1A ? TIER1A_URL_RE.test(url) : HTTPS_URL_RE.test(url);
+        if (!ok) {
+          errors.push(`C10: ${gwLabel}.features.${fid} (status=${st}) lacks a valid ${isTier1A ? "evidence" : "https://"} evidence_url (${JSON.stringify(cell?.evidence_url ?? null)})`);
+        }
+        if (st === "no" && cell?.config_surface != null) {
+          errors.push(`C10: ${gwLabel}.features.${fid} has status=no with non-null config_surface (${JSON.stringify(cell.config_surface)})`);
+        }
+      }
+    };
+    for (const g of data.gateways || []) {
+      if (!g.features || g.features.pin_matches !== true) {
+        errors.push(`C10: ${g.key} features.pin_matches is ${JSON.stringify(g.features?.pin_matches ?? null)} (verified_pin=${JSON.stringify(g.features?.verified_pin ?? null)}, canonical_pin=${JSON.stringify(g.features?.canonical_pin ?? null)})`);
+      }
+      checkCells(g.key, g.features?.cells || g.capabilities);
+    }
+    for (const g of data.archived_gateways || []) {
+      if (!g.features) continue;
+      if (g.features.pin_matches !== true) {
+        errors.push(`C10: archived.${g.key} features.pin_matches is ${JSON.stringify(g.features.pin_matches)} (verified_pin=${JSON.stringify(g.features.verified_pin ?? null)}, canonical_pin=${JSON.stringify(g.features.canonical_pin ?? null)})`);
+      }
+      checkCells(`archived.${g.key}`, g.features.cells || g.capabilities);
+    }
+  }
+
   // A gateway with an unverifiable cell or block is not an oracled gateway (see `unverified`).
   for (const k of unverified) oracledKeys.delete(k);
 
@@ -1416,6 +1471,8 @@ export function checkConsistency(data, app, opts = {}) {
     // Not REQUIRED: a board where every row is on the current engine suppresses nothing, and that is
     // the normal, healthy state. Declared so the branch is guarded when it does fire.
     "C9.suppressed",
+    // Capability matrix pin-drift & evidence-URL invariant (fires when features_catalog is present).
+    "C10.features",
   ];
   // WIRING FIRST, COVERAGE SECOND. Whether each declared branch still HAS a call site is a question
   // about this file, answerable without a single gateway, and it is never downgraded by how full the
@@ -1538,5 +1595,5 @@ if (existsSync(process.argv[1] ?? "") && realpathSync(process.argv[1]) === realp
     console.error(`check-consistency: ${errors.length} structural-invariant violation(s); the build must not ship.`);
     process.exit(1);
   }
-  console.log(`check-consistency: ${data.gateways.length} gateways - invariants C1-C9 and oracle checks R1-R4 hold (${warnings.length} warning(s))`);
+  console.log(`check-consistency: ${data.gateways.length} gateways - invariants C1-C10 and oracle checks R1-R4 hold (${warnings.length} warning(s))`);
 }

@@ -1,0 +1,386 @@
+{
+  "schema_version": "1.0",
+  "gateway": "kaeso",
+  "verified_version": "0.11.9",
+  "verified_pin": "ghcr.io/logicplanes/kaeso-gateway:0.11.9@sha256:78c047bca5960f767e4bb5aba0b553f211029035c3ecb27c13fa441c599528f2",
+  "source_ref": "https://github.com/logicplanes/kaeso/tree/v0.11.9",
+  "audited_at": "2026-12-29",
+  "features": {
+    "mcp": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in MCP portal, upstream MCP server registry, toolsets, tool confirmation, OAuth 2.1 auth, and MCP usage stats.",
+      "config_surface": "/mcp + crates/kaeso-mcp",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/mcp/server.rs",
+      "evidence_label": "kaeso-server/src/mcp/server.rs"
+    },
+    "a2a": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A protocol routing or Agent Card discovery in Kaeso v0.11.9.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/model_api/mod.rs",
+      "evidence_label": "model_api/mod.rs"
+    },
+    "ag_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AG-UI protocol mediation in Kaeso v0.11.9.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/model_api/mod.rs",
+      "evidence_label": "model_api/mod.rs"
+    },
+    "vercel_ui_stream": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream protocol handler in Kaeso v0.11.9.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/model_api/mod.rs",
+      "evidence_label": "model_api/mod.rs"
+    },
+    "ap2_x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AP2 or HTTP 402 (x402) agent payment mediation in Kaeso v0.11.9.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/model_api/mod.rs",
+      "evidence_label": "model_api/mod.rs"
+    },
+    "realtime_ws": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native WebSocket session proxying for OpenAI GET /v1/realtime and ElevenLabs realtime WebSocket APIs with usage accounting.",
+      "config_surface": "GET /v1/realtime (WebSocket)",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/model_api/realtime/openai.rs",
+      "evidence_label": "model_api/realtime/openai.rs"
+    },
+    "webrtc_realtime": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Explicitly unimplemented in v0.11.9: Unserved::WebRtc rejects POST /v1/realtime/calls with HTTP 400.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-codecs/src/openai_realtime/mod.rs",
+      "evidence_label": "openai_realtime/mod.rs (Unserved::WebRtc)"
+    },
+    "embeddings": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OpenAI-compatible POST /v1/embeddings endpoint with cross-provider translation and usage accounting.",
+      "config_surface": "POST /v1/embeddings",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/model_api/mod.rs",
+      "evidence_label": "model_api/mod.rs"
+    },
+    "audio_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OpenAI POST /v1/audio/speech, /v1/audio/transcriptions, /v1/audio/translations, plus ElevenLabs TTS/STT endpoints.",
+      "config_surface": "POST /v1/audio/{speech,transcriptions,translations}",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/model_api/mod.rs",
+      "evidence_label": "model_api/mod.rs"
+    },
+    "images_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OpenAI POST /v1/images/generations, /v1/images/edits, and /v1/images/variations endpoints.",
+      "config_surface": "POST /v1/images/{generations,edits,variations}",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/model_api/mod.rs",
+      "evidence_label": "model_api/mod.rs"
+    },
+    "batch_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Asynchronous OpenAI /v1/batches + /v1/files and Anthropic message batches endpoints.",
+      "config_surface": "/v1/batches, /v1/files, message_batches",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/model_api/batches.rs",
+      "evidence_label": "model_api/batches.rs"
+    },
+    "rerank_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native POST /v1/rerank and POST /v2/rerank endpoints (DialectId::CohereRerank).",
+      "config_surface": "POST /v1/rerank, /v2/rerank",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/model_api/mod.rs",
+      "evidence_label": "model_api/mod.rs"
+    },
+    "prompt_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Tracks and prices cache_read_tokens and cache_write_tokens across text, image, and audio modalities with dedicated cache metrics.",
+      "config_surface": "cache_read_price + metrics (cache_read/cache_write)",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-core/src/cost.rs",
+      "evidence_label": "kaeso-core/src/cost.rs"
+    },
+    "fallbacks_retries": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Per-step upstream retries (0..3) and declarative cross-model/cross-provider fallback chains (ModelStep.fallback on unavailable/limited/unsupported/rejected).",
+      "config_surface": "RouteStep::Model (retries + fallback)",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-core/src/catalogue/route.rs",
+      "evidence_label": "catalogue/route.rs"
+    },
+    "load_balancing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Adaptive Best route step (latency, throughput, cost, or load) plus priority and weighted rendezvous hashing across multi-credential provider key pools.",
+      "config_surface": "RouteStep::Best + key_pool (weighted rendezvous)",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/services/key_pool.rs",
+      "evidence_label": "services/key_pool.rs"
+    },
+    "response_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Valkey-backed deterministic exact-match response cache obeying RFC 9111 Cache-Control directives and HMAC-keyed storage.",
+      "config_surface": "KAESO_RESPONSE_CACHE_ENABLED (Valkey)",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/services/response_cache.rs",
+      "evidence_label": "services/response_cache.rs"
+    },
+    "semantic_caching": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Exact-match Valkey response cache only; no embedding or vector-similarity semantic caching in Kaeso v0.11.9.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/services/response_cache.rs",
+      "evidence_label": "services/response_cache.rs"
+    },
+    "circuit_breakers": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Automatic unhealthy upstream/credential cooldown tracking and Retry-After backoff recovery across provider pools and routes.",
+      "config_surface": "services/cooldowns + key_pool cooldowns",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/services/cooldowns.rs",
+      "evidence_label": "services/cooldowns.rs"
+    },
+    "data_residency": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Supports per-credential region selection for Amazon Bedrock endpoints (services/regional.rs), but no tenant data-residency or geo-routing compliance engine in v0.11.9.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/services/regional.rs",
+      "evidence_label": "services/regional.rs"
+    },
+    "semantic_routing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Classify alias route step invoking a decision model to label requests and branch dynamically, with Valkey verdict caching.",
+      "config_surface": "RouteStep::Classify + KAESO_ROUTES_CLASSIFY_CACHE_TTL",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-core/src/catalogue/route.rs",
+      "evidence_label": "catalogue/route.rs"
+    },
+    "canary_shadow": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Percentage traffic splitting via Split alias route steps (weight in percent per branch); no async request shadowing/mirroring.",
+      "config_surface": "RouteStep::Split (weight: u8)",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-core/src/catalogue/route.rs",
+      "evidence_label": "catalogue/route.rs"
+    },
+    "prompt_templates": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Server-side versioned and labeled prompt templates with variable substitution via kaeso-prompt and kaeso-prompt-variables headers.",
+      "config_surface": "services/prompts (kaeso-prompt header)",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/services/prompts.rs",
+      "evidence_label": "services/prompts.rs"
+    },
+    "rate_limits": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Valkey-backed request rate (RPM), token rate (TPM), tool-call rate, and session duration limits.",
+      "config_surface": "Kind::{RequestRate,TokenRate,ToolCallRate}",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-core/src/limits.rs",
+      "evidence_label": "kaeso-core/src/limits.rs"
+    },
+    "cost_budget_caps": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Real-time multi-currency token cost calculation and hard SpendBudget and TokenBudget enforcement with budget alerts.",
+      "config_surface": "Kind::{SpendBudget,TokenBudget}",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-core/src/limits.rs",
+      "evidence_label": "kaeso-core/src/limits.rs"
+    },
+    "guardrails_hooks": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in request/response guardrail rules (allow/block/replace) plus external HTTP guardrail webhook contracts.",
+      "config_surface": "services/guardrails (rules + HTTP contract)",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/services/guardrails/mod.rs",
+      "evidence_label": "services/guardrails/mod.rs"
+    },
+    "pii_redaction": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in linear-time PII and secret scanner (Secrets, Email, Phone, IBAN, Card, IP, plus custom regex) with reversible streaming placeholder masking and restoration.",
+      "config_surface": "kaeso_core::masking::Detector + guardrails/rules",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-core/src/masking.rs",
+      "evidence_label": "kaeso-core/src/masking.rs"
+    },
+    "virtual_keys_rbac": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "PostgreSQL-backed scoped virtual API keys (sk-kso-*), multi-tenant orgs, projects, groups, service accounts, and RBAC roles.",
+      "config_surface": "sk-kso-* keys + platform/orgs/roles",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/platform/orgs/roles.rs",
+      "evidence_label": "platform/orgs/roles.rs"
+    },
+    "sso_oidc_jwt": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in OIDC and SAML 2.0 single sign-on with identity-provider group sync.",
+      "config_surface": "platform/auth/{oidc,saml}.rs",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/platform/auth/oidc.rs",
+      "evidence_label": "platform/auth/oidc.rs"
+    },
+    "fapi_oauth21": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in OAuth 2.1 authorization server for MCP with mandatory S256 PKCE, RFC 9728 Protected Resource Metadata (/.well-known/oauth-protected-resource), and CIMD.",
+      "config_surface": "/.well-known/oauth-protected-resource + S256 PKCE",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/mcp/oauth.rs",
+      "evidence_label": "mcp/oauth.rs"
+    },
+    "scim_provisioning": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in RFC 7644 SCIM 2.0 user and group lifecycle provisioning endpoints (/Users, /Groups).",
+      "config_surface": "crates/kaeso-server/src/scim (/Users, /Groups)",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/scim/mod.rs",
+      "evidence_label": "scim/mod.rs"
+    },
+    "mtls": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Gateway binds plain HTTP (serve.rs) behind an external reverse proxy; no ingress or upstream client-certificate mTLS configured in v0.11.9.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/serve.rs",
+      "evidence_label": "kaeso-server/src/serve.rs"
+    },
+    "secrets_vault": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Uses local AES-GCM envelope encryption via KAESO_MASTER_KEYS / KAESO_MASTER_KEYS_FILE; no native HashiCorp Vault, OpenBao, or cloud KMS/Secrets Manager client.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/config/settings.rs",
+      "evidence_label": "config/settings.rs"
+    },
+    "audit_siem": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Project/org audit logs (/orgs/{org}/projects/{project}/audit-log), optional ClickHouse structured request/content log streaming, and signed operational webhooks.",
+      "config_surface": "audit-log + KAESO_CLICKHOUSE_URL + webhooks",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/platform/projects/audit.rs",
+      "evidence_label": "platform/projects/audit.rs"
+    },
+    "fips_140_3": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No validated FIPS 140-3 crypto module build option published for Kaeso v0.11.9.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/Cargo.toml",
+      "evidence_label": "Cargo.toml (v0.11.9)"
+    },
+    "otlp_tracing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native OpenTelemetry OTLP/HTTP trace export following GenAI semantic conventions with W3C traceparent propagation.",
+      "config_surface": "KAESO_OTEL_ENDPOINT (OTLP/HTTP)",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/services/otel.rs",
+      "evidence_label": "services/otel.rs"
+    },
+    "prometheus_metrics": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Dedicated Prometheus /metrics scrape listener (KAESO_METRICS_LISTEN, default 127.0.0.1:9100).",
+      "config_surface": "KAESO_METRICS_LISTEN (/metrics)",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/metrics.rs",
+      "evidence_label": "kaeso-server/src/metrics.rs"
+    },
+    "web_admin_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Tested ghcr.io/logicplanes/kaeso-gateway:0.11.9 image ships headless; Kaeso Console is a separate container image (kaeso-console:0.11.9).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/deploy/compose.yaml",
+      "evidence_label": "deploy/compose.yaml"
+    },
+    "zero_db": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Requires external PostgreSQL and Valkey/Redis companions to boot (KAESO_POSTGRES_URL, KAESO_VALKEY_URL).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/serve.rs",
+      "evidence_label": "kaeso-server/src/serve.rs"
+    },
+    "signed_sbom": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "release.yml builds multi-arch images with sbom: true and provenance: mode=max, attaches Sigstore SLSA provenance attestations (actions/attest-build-provenance), and cryptographically signs release.json.",
+      "config_surface": "Buildx SBOM + actions/attest-build-provenance + signed release.json",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/.github/workflows/release.yml",
+      "evidence_label": ".github/workflows/release.yml"
+    },
+    "hot_reload": {
+      "status": "no",
+      "tier": "2",
+      "summary": "kaeso.toml and env vars are loaded only at startup (config/load.rs); runtime routes and policies are managed via the DB-backed Platform API rather than declarative file hot reload.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/config/load.rs",
+      "evidence_label": "config/load.rs"
+    },
+    "admin_config_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in DB-backed Platform REST API (crates/kaeso-server/src/platform) for programmatic runtime management of organizations, providers, models, virtual keys, and policies without restarts.",
+      "config_surface": "Kaeso Platform REST API (crates/kaeso-server/src/platform)",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/apps/docs/content/en/api/platform-api.md",
+      "evidence_label": "Kaeso v0.11.9 platform-api.md"
+    },
+    "grpc_transport": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No gRPC proxy, ingress listener, or gRPC plugin transport in Kaeso v0.11.9 (OTLP export uses OTLP/HTTP).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/crates/kaeso-server/src/serve.rs",
+      "evidence_label": "kaeso-server/src/serve.rs"
+    },
+    "air_gapped": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "MIT-licensed self-hosted stack (kaeso-gateway, Platform API, local PostgreSQL, Valkey, and optional self-hosted Console) runs completely on-prem/air-gapped with no paid edition, cloud control plane, or license server.",
+      "config_surface": "deploy/compose.yaml (self-hosted Postgres + Valkey)",
+      "evidence_url": "https://github.com/logicplanes/kaeso/blob/v0.11.9/deploy/compose.yaml",
+      "evidence_label": "Kaeso v0.11.9 compose.yaml"
+    },
+    "linux_binary": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official multi-arch Linux x86_64 and ARM64 OCI container image ghcr.io/logicplanes/kaeso-gateway:0.11.9 (plus kaeso-cli Linux amd64/arm64 binaries).",
+      "config_surface": "ghcr.io/logicplanes/kaeso-gateway:0.11.9 (linux/amd64, linux/arm64)",
+      "evidence_url": "https://github.com/logicplanes/kaeso/releases/tag/v0.11.9",
+      "evidence_label": "Kaeso v0.11.9 release"
+    },
+    "macos_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Release v0.11.9 ships native macOS builds only for kaeso-cli (Docker launcher) and the Kaeso-0.11.9.dmg Desktop Console viewer; kaeso-gateway itself ships solely as a Linux container image.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/logicplanes/kaeso/releases/tag/v0.11.9",
+      "evidence_label": "Kaeso v0.11.9 release"
+    },
+    "windows_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Release v0.11.9 ships native Windows builds only for kaeso-cli and the Desktop Console viewer (Kaeso-0.11.9-windows-x86_64-setup.exe); kaeso-gateway itself ships solely as a Linux container image.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/logicplanes/kaeso/releases/tag/v0.11.9",
+      "evidence_label": "Kaeso v0.11.9 release"
+    },
+    "kubernetes_helm": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official Kubernetes Helm chart bundled in deploy/helm/kaeso/ and published as OCI chart oci://ghcr.io/logicplanes/charts/kaeso.",
+      "config_surface": "deploy/helm/kaeso (oci://ghcr.io/logicplanes/charts/kaeso)",
+      "evidence_url": "https://github.com/logicplanes/kaeso/tree/v0.11.9/deploy/helm/kaeso",
+      "evidence_label": "Kaeso v0.11.9 deploy/helm/kaeso/"
+    }
+  }
+}

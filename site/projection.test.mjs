@@ -223,7 +223,8 @@ test("a served cell the rig measured nothing on does not replace a measured one,
   const root = repo(t, { snapshots: [snapshot("one", { at: daysAgo(3), cells: base }), snapshot("one", { cells: { openai: { openai: blank("rig_limited"), anthropic: served() } }, scoped_rerun: true })] });
   const dist = join(root, "dist"), { archives } = build({ root, out: dist, history: false });
   const page = r => readFileSync(join(dist, "gateways", "runs", `${r.id}.html`), "utf8");
-  assert.match(page(archives[0]), /could not measure[^<]*openai → openai/); assert.doesNotMatch(page(archives[0]), /openai → anthropic|anthropic → openai/);
+  const kept = page(archives[0]).match(/<p>The rig could not measure[^<]*<\/p>/)?.[0] || "";
+  assert.match(kept, /could not measure[^<]*openai → openai/); assert.doesNotMatch(kept, /openai → anthropic|anthropic → openai/);
   assert.doesNotMatch(page(archives[1]), /could not measure/);
 });
 test("the display rule shows an absence exactly as the page does", () => {

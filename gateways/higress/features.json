@@ -1,0 +1,386 @@
+{
+  "schema_version": "1.0",
+  "gateway": "higress",
+  "verified_version": "2.2.8",
+  "verified_pin": "higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/all-in-one:2.2.8@sha256:50713e6b4f0e048c8eaeae6e08f13d7bcc586f5306c05c6abc6ea91993e813a8",
+  "source_ref": "https://github.com/alibaba/higress/tree/v2.2.8",
+  "audited_at": "2026-12-29",
+  "features": {
+    "mcp": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in MCP server hosting, REST-to-MCP conversion, and MCP session/tool routing via Go filter and Wasm plugins.",
+      "config_surface": "mcp-server / mcp-router / golang-filter mcp-session",
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions/mcp-server",
+      "evidence_label": "plugins/wasm-go/extensions/mcp-server"
+    },
+    "a2a": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Absent in OSS Higress v2.2.8; commercial Alibaba Cloud AI Gateway (managed Higress) adds A2A agent discovery, REST-to-A2A conversion, and Nacos AI Registry integration.",
+      "config_surface": "Alibaba Cloud AI Gateway: A2A + Nacos AI Registry",
+      "evidence_url": "https://www.alibabacloud.com/help/en/api-gateway/ai-gateway/product-overview/what-is-an-ai-gateway",
+      "evidence_label": "Alibaba Cloud AI Gateway Overview"
+    },
+    "ag_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AG-UI protocol mediation in Higress v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/higress-group/higress/tree/v2.2.8/plugins/wasm-go/extensions",
+      "evidence_label": "plugins/wasm-go/extensions (v2.2.8)"
+    },
+    "vercel_ui_stream": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream plugin in Higress v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/higress-group/higress/tree/v2.2.8/plugins/wasm-go/extensions",
+      "evidence_label": "plugins/wasm-go/extensions (v2.2.8)"
+    },
+    "ap2_x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AP2 or HTTP 402 (x402) agent payment mediation in Higress v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/higress-group/higress/tree/v2.2.8/plugins/wasm-go/extensions",
+      "evidence_label": "plugins/wasm-go/extensions (v2.2.8)"
+    },
+    "realtime_ws": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "ai-proxy explicitly handles /v1/realtime (ApiNameRealtime) over Envoy WebSocket upgrade proxying.",
+      "config_surface": "ai-proxy (ApiNameRealtime /v1/realtime)",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-proxy/provider/provider.go",
+      "evidence_label": "ai-proxy/provider/provider.go"
+    },
+    "webrtc_realtime": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No WebRTC realtime media or data-channel session transport/signaling in Higress v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions/ai-proxy",
+      "evidence_label": "ai-proxy (v2.2.8)"
+    },
+    "embeddings": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "ai-proxy explicitly supports /v1/embeddings (ApiNameEmbeddings) across OpenAI-compatible and translated providers.",
+      "config_surface": "ai-proxy (ApiNameEmbeddings /v1/embeddings)",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-proxy/provider/provider.go",
+      "evidence_label": "ai-proxy/provider/provider.go"
+    },
+    "audio_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "ai-proxy explicitly supports /v1/audio/speech, /v1/audio/transcriptions, and /v1/audio/translations.",
+      "config_surface": "ai-proxy (ApiNameAudioSpeech/Transcription/Translation)",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-proxy/provider/provider.go",
+      "evidence_label": "ai-proxy/provider/provider.go"
+    },
+    "images_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "ai-proxy explicitly supports /v1/images/generations, /v1/images/edits, and /v1/images/variations.",
+      "config_surface": "ai-proxy (ApiNameImageGeneration/Edit/Variation)",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-proxy/provider/provider.go",
+      "evidence_label": "ai-proxy/provider/provider.go"
+    },
+    "batch_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "ai-proxy explicitly supports /v1/batches and /v1/files lifecycle endpoints.",
+      "config_surface": "ai-proxy (ApiNameBatches / ApiNameFiles)",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-proxy/provider/provider.go",
+      "evidence_label": "ai-proxy/provider/provider.go"
+    },
+    "rerank_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "ai-proxy explicitly supports Cohere (/v1/rerank) and Qwen rerank endpoints (ApiNameCohereV1Rerank, ApiNameQwenV1Rerank).",
+      "config_surface": "ai-proxy (ApiNameCohereV1Rerank / ApiNameQwenV1Rerank)",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-proxy/provider/provider.go",
+      "evidence_label": "ai-proxy/provider/provider.go"
+    },
+    "prompt_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "ai-proxy passes through cache_control blocks and maps Anthropic/Bedrock/Vertex cache_read_input_tokens and cacheWriteInputTokens to cached_tokens.",
+      "config_surface": "ai-proxy (cache_control / cached_tokens)",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-proxy/provider/claude.go",
+      "evidence_label": "ai-proxy/provider/claude.go"
+    },
+    "fallbacks_retries": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "ai-proxy supports automated retries (retryOnFailure) and multi-token/provider failover, plus Envoy route retry annotations.",
+      "config_surface": "ai-proxy (retryOnFailure / failover) + retry annotation",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-proxy/provider/retry.go",
+      "evidence_label": "ai-proxy/provider/retry.go"
+    },
+    "load_balancing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "ai-load-balancer Wasm plugin (global_least_request, prefix_cache, endpoint_metrics, cluster_metrics, weighted cluster_hash) plus Envoy/Istio LB annotations.",
+      "config_surface": "ai-load-balancer + load-balance annotation",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-load-balancer/README.md",
+      "evidence_label": "ai-load-balancer/README.md"
+    },
+    "response_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in exact-match response caching via response-cache Wasm plugin and the Redis exact-match cache layer of ai-cache.",
+      "config_surface": "response-cache + ai-cache (Redis exact layer)",
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions/response-cache",
+      "evidence_label": "plugins/wasm-go/extensions/response-cache"
+    },
+    "semantic_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in vector-similarity semantic caching in ai-cache supporting DashVector, Chroma, Elasticsearch, Weaviate, Pinecone, Qdrant, and Milvus.",
+      "config_surface": "ai-cache Wasm plugin (vector store + Redis)",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-cache/README.md",
+      "evidence_label": "ai-cache/README.md"
+    },
+    "circuit_breakers": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "ai-proxy failureThreshold tripping, cooldownDuration recovery, and active health-check ejection, plus Envoy/Istio connection pool and outlier controls.",
+      "config_surface": "ai-proxy failover (failureThreshold / cooldownDuration)",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-proxy/provider/failover.go",
+      "evidence_label": "ai-proxy/provider/failover.go"
+    },
+    "data_residency": {
+      "status": "no",
+      "tier": "2",
+      "summary": "geo-ip plugin only enriches requests with client IP geolocation properties; no built-in tenant data-residency pinning or compliance routing engine in v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/geo-ip/README.md",
+      "evidence_label": "geo-ip/README.md"
+    },
+    "semantic_routing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in ai-intent LLM intent-classification plugin setting intent_category properties paired with model-router and model-mapper.",
+      "config_surface": "ai-intent + model-router Wasm plugins",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-intent/README.md",
+      "evidence_label": "ai-intent/README.md"
+    },
+    "canary_shadow": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native percentage canary traffic splitting (canary annotation, frontend-gray) and asynchronous request shadowing/mirroring (mirror-target-service).",
+      "config_surface": "annotations: canary / mirror-target-service",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/pkg/ingress/kube/annotations/mirror.go",
+      "evidence_label": "annotations/mirror.go"
+    },
+    "prompt_templates": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in ai-prompt-template and ai-prompt-decorator Wasm plugins for server-side prompt templates and system/user prompt decoration.",
+      "config_surface": "ai-prompt-template / ai-prompt-decorator",
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions/ai-prompt-template",
+      "evidence_label": "plugins/wasm-go/extensions/ai-prompt-template"
+    },
+    "rate_limits": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in ai-token-ratelimit (TPM), cluster-key-rate-limit, key_rate_limit, and Envoy local rate limiting.",
+      "config_surface": "ai-token-ratelimit / cluster-key-rate-limit",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-token-ratelimit/main.go",
+      "evidence_label": "ai-token-ratelimit/main.go"
+    },
+    "cost_budget_caps": {
+      "status": "no",
+      "tier": "2",
+      "summary": "ai-quota enforces raw Redis integer token quotas paired with ai-statistics token counts, but Higress OSS v2.2.8 has no model pricing catalog, real-time token cost calculation, or USD budget caps.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/higress-group/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-quota/main.go",
+      "evidence_label": "ai-quota/main.go"
+    },
+    "guardrails_hooks": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in ai-security-guard, qwen3guard, opa, and waf Wasm plugins plus extensible Go/Rust/C++ Proxy-Wasm and Envoy Go filter hooks.",
+      "config_surface": "ai-security-guard / qwen3guard / opa / Wasm plugins",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-security-guard/main.go",
+      "evidence_label": "ai-security-guard/main.go"
+    },
+    "pii_redaction": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Rust Wasm ai-data-masking plugin supporting regex and Grok PII patterns for prompt, response, and tool-argument masking or blocking.",
+      "config_surface": "wasm-rust: ai-data-masking",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-rust/extensions/ai-data-masking/README.md",
+      "evidence_label": "wasm-rust/ai-data-masking/README.md"
+    },
+    "virtual_keys_rbac": {
+      "status": "no",
+      "tier": "2",
+      "summary": "OSS Higress v2.2.8 includes key_auth and hmac_auth consumer API keys with route allowlists, but provides no multi-tenant teams/organizations or role-based access control (RBAC).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/higress-group/higress/tree/v2.2.8/plugins/wasm-cpp/extensions/key_auth",
+      "evidence_label": "wasm-cpp/extensions/key_auth"
+    },
+    "sso_oidc_jwt": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in OIDC (wasm-go/oidc), JWT/JWKS (wasm-cpp/jwt_auth), and OAuth (wasm-cpp/oauth) authentication plugins.",
+      "config_surface": "oidc / jwt_auth / oauth Wasm plugins",
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions/oidc",
+      "evidence_label": "plugins/wasm-go/extensions/oidc"
+    },
+    "fapi_oauth21": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No OAuth 2.1 or FAPI 2.0 security profile (DPoP, PAR, PKCE, or RFC 9728 protected-resource metadata) in Higress v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/plugins/wasm-go/extensions/oidc",
+      "evidence_label": "plugins/wasm-go/extensions/oidc"
+    },
+    "scim_provisioning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No SCIM 2.0 user or group provisioning in Higress v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/pkg",
+      "evidence_label": "Higress v2.2.8"
+    },
+    "mtls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Supports mutual TLS client-certificate authentication on downstream ingress listeners (auth-tls-secret, ServerTLSSettings_MUTUAL) and upstream connections (proxy-ssl-secret).",
+      "config_surface": "annotations: auth-tls-secret / proxy-ssl-secret",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/pkg/ingress/kube/annotations/downstreamtls.go",
+      "evidence_label": "annotations/downstreamtls.go"
+    },
+    "secrets_vault": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS Higress v2.2.8 uses Kubernetes/local file secrets with no Vault/KMS backend; commercial Alibaba Cloud AI Gateway hosts and encrypts model and consumer keys in Alibaba Cloud KMS.",
+      "config_surface": "Alibaba Cloud AI Gateway: KMS-hosted secrets",
+      "evidence_url": "https://www.alibabacloud.com/help/en/api-gateway/ai-gateway/user-guide/create-secret-key",
+      "evidence_label": "Alibaba Cloud AI Gateway: KMS Secret Keys"
+    },
+    "audit_siem": {
+      "status": "no",
+      "tier": "2",
+      "summary": "OSS Higress v2.2.8 writes local Envoy JSON access logs (/var/log/proxy/access.log or /dev/stdout) enriched with wasm.ai_log and log-request-response, with no immutable audit log or built-in SIEM/S3/Splunk/Datadog/Kafka streaming exporter.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/higress-group/higress/blob/v2.2.8/helm/core/templates/configmap.yaml",
+      "evidence_label": "helm/core/templates/configmap.yaml"
+    },
+    "fips_140_3": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No validated FIPS 140-3 crypto module option in OSS higress/all-in-one:2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/docker/Dockerfile.higress",
+      "evidence_label": "docker/Dockerfile.higress"
+    },
+    "otlp_tracing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native Envoy OpenTelemetry (OTLP), Zipkin, and SkyWalking tracing configured via higress-config ConfigMap.",
+      "config_surface": "higress-config: tracing.opentelemetry",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/pkg/ingress/kube/configmap/tracing.go",
+      "evidence_label": "configmap/tracing.go"
+    },
+    "prometheus_metrics": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Envoy Prometheus /stats/prometheus (:15020) scrape endpoint plus ai-statistics token and latency metrics.",
+      "config_surface": "/stats/prometheus (:15020) + ai-statistics",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/plugins/wasm-go/extensions/ai-statistics/README.md",
+      "evidence_label": "ai-statistics/README.md"
+    },
+    "web_admin_ui": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Higress Console web admin UI is bundled inside the tested higress/all-in-one:2.2.8 container image.",
+      "config_surface": "higress/all-in-one (Higress Console :8001)",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/README.md",
+      "evidence_label": "README.md (all-in-one)"
+    },
+    "zero_db": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "higress/all-in-one:2.2.8 runs Envoy, controller, and console from local /data YAML files (RegistryOptions.FileDir) with no external database required.",
+      "config_surface": "RegistryOptions.FileDir (/data YAML store)",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/pkg/bootstrap/server.go",
+      "evidence_label": "pkg/bootstrap/server.go"
+    },
+    "signed_sbom": {
+      "status": "no",
+      "tier": "2",
+      "summary": "build-image-and-push.yaml sets BUILDX_NO_DEFAULT_ATTESTATIONS=1 and publishes no Cosign/Sigstore/GPG signatures or SBOMs on v2.2.8.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/.github/workflows/build-image-and-push.yaml",
+      "evidence_label": "build-image-and-push.yaml"
+    },
+    "hot_reload": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Zero-downtime dynamic configuration pushes to Envoy via xDS (xdsServer.ConfigUpdate) from Kubernetes CRDs or local YAML files.",
+      "config_surface": "xDS DiscoveryServer.ConfigUpdate",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/pkg/bootstrap/server.go",
+      "evidence_label": "pkg/bootstrap/server.go"
+    },
+    "admin_config_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native Kubernetes Gateway API (Gateway, HTTPRoute, InferencePool) and CRD control plane (WasmPlugin, McpBridge) pushing live xDS updates without restarts, plus bundled Higress Console API in all-in-one:2.2.8.",
+      "config_surface": "K8s Gateway API + WasmPlugin/McpBridge CRDs + Higress Console API",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/pkg/ingress/kube/gateway/istio/inferencepool_collection.go",
+      "evidence_label": "Higress v2.2.8 inferencepool_collection.go"
+    },
+    "grpc_transport": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native gRPC proxying (backend-protocol: GRPC/GRPCS), GRPCRoute support, and HTTP-to-gRPC transcoding (http2rpc).",
+      "config_surface": "backend-protocol: GRPC/GRPCS + http2rpc",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/pkg/ingress/kube/annotations/upstreamtls.go",
+      "evidence_label": "annotations/upstreamtls.go"
+    },
+    "air_gapped": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Apache-2.0 higress/all-in-one runs Envoy, controller, and Higress Console completely air-gapped from local /data YAML files or in-cluster Kubernetes CRDs with zero vendor cloud control plane.",
+      "config_surface": "/data YAML files or local Kubernetes CRDs",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/pkg/bootstrap/server.go",
+      "evidence_label": "Higress v2.2.8 server.go"
+    },
+    "linux_binary": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official multi-arch Linux x86_64 and ARM64 container image higress/all-in-one:2.2.8 (plus hgctl Linux amd64 and arm64 CLI binaries).",
+      "config_surface": "higress/all-in-one:2.2.8 (linux/amd64, linux/arm64)",
+      "evidence_url": "https://github.com/alibaba/higress/blob/v2.2.8/.github/workflows/build-image-and-push.yaml",
+      "evidence_label": "Higress v2.2.8 build-image-and-push.yaml"
+    },
+    "macos_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Release v2.2.8 publishes macOS binaries for the hgctl CLI only; the Higress gateway itself ships as Linux container images.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/releases/tag/v2.2.8",
+      "evidence_label": "Higress v2.2.8 release"
+    },
+    "windows_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Release v2.2.8 publishes Windows binaries for the hgctl CLI only; the Higress gateway itself ships as Linux container images.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/alibaba/higress/releases/tag/v2.2.8",
+      "evidence_label": "Higress v2.2.8 release"
+    },
+    "kubernetes_helm": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official Kubernetes Helm charts bundled in helm/higress/ and helm/core/ plus crd.yaml release asset.",
+      "config_surface": "helm/higress, helm/core",
+      "evidence_url": "https://github.com/alibaba/higress/tree/v2.2.8/helm/higress",
+      "evidence_label": "Higress v2.2.8 helm/higress/"
+    }
+  }
+}

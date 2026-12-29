@@ -187,14 +187,13 @@ export function renderDashboard(template, data, path, publication) {
     const rows = app.chartRows(metric, app.applyFilters(data.gateways, state), state);
     document.getElementById("chart-panel")?.insertAdjacentHTML("beforeend", `<table class="sr-only" id="chart-canvas-data"><caption>${esc(metric.label)}</caption><thead><tr><th>Gateway</th><th>Value</th><th>Unit</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.v)}</td><td>${esc(metric.unit)}</td></tr>`).join("")}</tbody></table>`);
   }
-  const method = document.querySelector("#view-method article");
-  if (method && publication) {
+  const methodSlot = document.getElementById("method-recorded-slot") || document.querySelector("#view-method article");
+  if (methodSlot && publication) {
     const runs = [...new Map(publication.measurements.filter(m => m.run_id).map(m => [m.run_id, m])).values()];
-    // One row per run; the recorded definitions are listed once per distinct set rather than once per gateway.
     const names = new Map(publication.gateways.map(g => [g.id, g.name]));
     const sets = [...new Map(runs.map(m => [JSON.stringify(m.test.definitions || {}), m.test.definitions || {}])).values()];
     const definitionsHtml = defs => `<dl class="recorded-definitions">${Object.entries(defs).map(([key, value]) => `<dt><code>${esc(key)}</code></dt><dd>${proseHtml(value)}</dd>`).join("") || "<dd>Definitions not recorded; consult raw evidence.</dd>"}</dl>`;
-    method.insertAdjacentHTML("afterbegin", `<section id="recorded-methodology"><h2>Methodology recorded with this collection</h2><p>Measured ${timeHtml(publication.measured_range.earliest)} through ${timeHtml(publication.measured_range.latest)}. Collection generated ${timeHtml(publication.generated_at)}. The essay below describes the design and its history; recorded definitions and pinned harness versions govern each numerical claim.</p><details><summary>Versioned definitions and instrument sources</summary><div class="table-scroll"><table><thead><tr><th>Gateway</th><th>Measured</th><th>Harness</th><th>Evidence</th></tr></thead><tbody>${runs.map(m => `<tr><td>${mdSpan(esc(names.get(m.gateway_id) || m.gateway_id), m.gateway_id)}</td><td>${timeHtml(m.measured_at)}</td><td>${m.test.harness_commit && /^[a-f0-9]{7,40}$/.test(m.test.harness_commit) ? `<a href="https://github.com/GetBusbar/benchmarking/tree/${esc(m.test.harness_commit)}/engine" title="${esc(m.test.harness_commit)}"><code>${esc(m.test.harness_commit.slice(0, 12))}</code></a>` : esc(m.test.harness_commit || "not recorded")}</td><td><a href="${esc(m.provenance.run_url)}">Immutable run</a></td></tr>`).join("")}</tbody></table></div>${sets.map((defs, i) => `<h3>Recorded metric definitions${sets.length > 1 ? ` (set ${i + 1} of ${sets.length}: ${runs.filter(m => JSON.stringify(m.test.definitions || {}) === JSON.stringify(defs)).map(m => esc(names.get(m.gateway_id) || m.gateway_id)).join(", ")})` : " (identical for every run above)"}</h3>${definitionsHtml(defs)}`).join("")}</details></section>`);
+    methodSlot.insertAdjacentHTML("beforeend", `<section id="recorded-methodology"><details><summary>Versioned definitions and recorded run provenance (${runs.length} runs)</summary><p>Measured ${timeHtml(publication.measured_range.earliest)} through ${timeHtml(publication.measured_range.latest)}. Collection generated ${timeHtml(publication.generated_at)}.</p><div class="table-scroll"><table><thead><tr><th>Gateway</th><th>Measured</th><th>Harness</th><th>Evidence</th></tr></thead><tbody>${runs.map(m => `<tr><td>${mdSpan(esc(names.get(m.gateway_id) || m.gateway_id), m.gateway_id)}</td><td>${timeHtml(m.measured_at)}</td><td>${m.test.harness_commit && /^[a-f0-9]{7,40}$/.test(m.test.harness_commit) ? `<a href="https://github.com/GetBusbar/benchmarking/tree/${esc(m.test.harness_commit)}/engine" title="${esc(m.test.harness_commit)}"><code>${esc(m.test.harness_commit.slice(0, 12))}</code></a>` : esc(m.test.harness_commit || "not recorded")}</td><td><a href="${esc(m.provenance.run_url)}">Immutable run</a></td></tr>`).join("")}</tbody></table></div>${sets.map((defs, i) => `<h4>Recorded metric definitions${sets.length > 1 ? ` (set ${i + 1} of ${sets.length}: ${runs.filter(m => JSON.stringify(m.test.definitions || {}) === JSON.stringify(defs)).map(m => esc(names.get(m.gateway_id) || m.gateway_id)).join(", ")})` : " (identical for every run above)"}</h4>${definitionsHtml(defs)}`).join("")}</details></section>`);
   }
   const title = state.view === "gateways"
     ? "AI Gateway Benchmarks: Latency, Throughput & Protocol Support | On the Bench"
@@ -237,28 +236,40 @@ export function datasetMetadata(publication, path = "/gateways") {
 }
 
 
-// The data/API links belong with the other reference links in the site footer, BELOW the results, not between
-// the page heading and the table. They stay plain HTML so crawlers and no-JS readers still see them. A page
-// without the site footer keeps them at the end of <main>.
+// Data, API, and crawler discovery links are visually consolidated onto the Method page so the
+// global footer stays a clean 2-line bar; an sr-only block inside footer.site-footer keeps them
+// crawler-visible and screen-reader-accessible on every page without altering the visual bar.
 function placeResourceLinks(document) {
-  const footer = document.querySelector("footer.site-footer .footer-content");
-  if (footer) footer.insertAdjacentHTML("beforeend", resourceLinks());
-  else document.querySelector("main").insertAdjacentHTML("beforeend", resourceLinks());
+  const footer = document.querySelector("footer.site-footer");
+  if (footer) {
+    const existing = footer.querySelector(".footer-content");
+    if (existing) existing.insertAdjacentHTML("beforeend", resourceLinks());
+    else footer.insertAdjacentHTML("beforeend", `<div class="footer-content sr-only">${resourceLinks()}</div>`);
+  } else {
+    document.querySelector("main")?.insertAdjacentHTML("beforeend", resourceLinks());
+  }
 }
 function resourceLinks() {
   return `<div class="publication-resources"><nav class="data-links" aria-label="Benchmark data"><a href="/gateways/data">Data and API documentation</a><a href="/api/v1">API discovery</a><a href="/api/v1/summary">Compact results</a><a href="/llms.txt">Agent guide</a><a href="/gateways/runs">Historical measurements</a></nav><details class="crawler-links"><summary>Crawler files</summary><nav aria-label="Crawler discovery"><a href="${ORIGIN}/robots.txt">robots.txt</a> · <a href="${ORIGIN}/sitemap.xml">sitemap.xml</a> · <a href="${ORIGIN}/llms.txt">llms.txt</a></nav></details></div>`;
 }
 
+export function archivedRowsHtml(data) {
+  return browserApp.createApp().renderArchived(data);
+}
+
 export function renderArticle(template, { path, title, body, markdown, structured }) {
   const document = dom(template);
   document.body.classList.remove("home");
-  document.getElementById("catnav").innerHTML = '<span class="catnav-label">Benchmarking</span><a class="cat active" href="/gateways">Gateways</a>';
+  const catnav = document.getElementById("catnav");
+  if (catnav) catnav.innerHTML = '<span class="catnav-label">Benchmarking</span><a class="cat active" href="/gateways">Gateways</a>';
   document.querySelector("main").innerHTML = `<article class="publication-article">${body}</article>`;
   placeResourceLinks(document);
   document.querySelectorAll('script[src="/app.js"]').forEach(n => n.setAttribute("src", "/article.js"));
-  document.querySelectorAll(".tab").forEach(n => n.classList.remove("active"));
+  document.querySelectorAll(".tab, .subtab").forEach(n => n.classList.remove("active"));
+  document.getElementById("subnav-wrap")?.setAttribute("data-open", "false");
   for (const id of ["backdrop", "drawer", "compare-panel", "compare-bar"]) document.getElementById(id)?.remove();
-  document.getElementById("repo-link")?.setAttribute("href", "https://github.com/GetBusbar/benchmarking");
+  const flr = document.getElementById("footer-lastrun");
+  if (flr) flr.textContent = "Published evidence archive";
   metadata(document, path, `${title} | On the Bench`, title,
     structured || { "@context": "https://schema.org", "@type": "WebPage", name: title, url: ORIGIN + path }, markdown || `${path}.md`);
   return document.toString();
