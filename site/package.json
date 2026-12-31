@@ -10,10 +10,10 @@
     "linkedom": "0.18.15"
   },
   "devDependencies": {
-    "ajv": "8.20.0",
-    "openapi-typescript": "7.10.1",
-    "typescript": "5.9.3",
-    "wrangler": "4.156.2"
+    "ajv": "8.21.0",
+    "openapi-typescript": "7.13.0",
+    "typescript": "7.1.2",
+    "wrangler": "4.177.0"
   },
   "engines": {
     "node": ">=22"
