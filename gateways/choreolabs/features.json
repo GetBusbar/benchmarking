@@ -1,0 +1,474 @@
+{
+  "schema_version": "1.0",
+  "gateway": "choreolabs",
+  "verified_version": "2026.09.24",
+  "verified_pin": "https://github.com/wso2/api-platform@ae2a5addc986a465390c9c406138dbafb475a881",
+  "source_ref": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881",
+  "audited_at": "2026-12-29",
+  "features": {
+    "mcp": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native MCP proxy deployment plus 6 bundled MCP governance policies (mcp-auth, mcp-authz, mcp-acl-list, mcp-ratelimit, mcp-rewrite, mcp-spec-validation).",
+      "config_surface": "kind: Mcp + gateway/build-manifest.yaml (mcp-*)",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/utils/mcp_transformer.go",
+      "evidence_label": "mcp_transformer.go (2026.09.24)"
+    },
+    "a2a": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in A2A system policy (wso2_apip_sys_a2a) with managed/passthrough Agent Card serving, URL rewriting, A2A operation routing, and analytics.",
+      "config_surface": "kind: Agent (spec.a2a) + wso2_apip_sys_a2a",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/system-policies/a2a/a2a.go",
+      "evidence_label": "system-policies/a2a/a2a.go"
+    },
+    "ag_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AG-UI protocol mediation in the pinned 2026.09.24 gateway commit.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
+      "evidence_label": "wso2/api-platform (2026.09.24)"
+    },
+    "vercel_ui_stream": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream protocol handler in pinned 2026.09.24 gateway commit.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
+      "evidence_label": "wso2/api-platform 2026.09.24 gateway/"
+    },
+    "acp_commerce": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout session or delegated payment mediation in gateway/ at commit ae2a5add.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
+      "evidence_label": "wso2/api-platform gateway (ae2a5add)"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC mediation in gateway/ at commit ae2a5add.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
+      "evidence_label": "wso2/api-platform gateway (ae2a5add)"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in gateway/ at commit ae2a5add.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
+      "evidence_label": "wso2/api-platform gateway (ae2a5add)"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification in gateway/ at commit ae2a5add.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
+      "evidence_label": "wso2/api-platform gateway (ae2a5add)"
+    },
+    "realtime_ws": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Envoy WebSocket UpgradeConfigs or /v1/realtime proxy wired in xDS translator (WebSocket in controller is only for control-plane sync).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/xds/translator.go",
+      "evidence_label": "xds/translator.go (2026.09.24)"
+    },
+    "webrtc_realtime": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No WebRTC realtime session transport or signaling in the pinned 2026.09.24 commit.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
+      "evidence_label": "wso2/api-platform (2026.09.24)"
+    },
+    "embeddings": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "LlmProvider proxies /embeddings routes (declared in OpenAI/Azure/Mistral examples and OpenAI provider spec) with token extraction and rate limiting.",
+      "config_surface": "LlmProvider (/embeddings)",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/examples/openai-provider.yaml",
+      "evidence_label": "examples/openai-provider.yaml"
+    },
+    "audio_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No dedicated /v1/audio/speech, /transcriptions, or /translations endpoint handler or template resource mapping in the pinned 2026.09.24 commit (openai-template.yaml audioInputTokens tracks Chat Completions multimodal audio_tokens usage only).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/default-llm-provider-templates/openai-template.yaml",
+      "evidence_label": "openai-template.yaml (2026.09.24)"
+    },
+    "images_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No dedicated /v1/images/* endpoint handler, template resource mapping, or image billing logic in the pinned 2026.09.24 commit beyond generic HTTP passthrough.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/utils/llm_transformer.go",
+      "evidence_label": "llm_transformer.go (2026.09.24)"
+    },
+    "batch_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No dedicated /v1/batches or /v1/files asynchronous batch endpoint handler or resource mapping in the pinned 2026.09.24 commit beyond generic HTTP passthrough.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/utils/llm_transformer.go",
+      "evidence_label": "llm_transformer.go (2026.09.24)"
+    },
+    "rerank_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No built-in Cohere or rerank provider template or /v1/rerank spec in default-llm-provider-templates or llm-provider-specs.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/default-llm-provider-templates",
+      "evidence_label": "default-llm-provider-templates"
+    },
+    "decisions_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/decisions or /v1/systemone structured decision endpoint in the pinned 2026.09.24 gateway commit.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/xds",
+      "evidence_label": "Choreo Labs xds translator"
+    },
+    "prompt_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Provider templates extract and account cachedTokens, cacheWriteTokens, cacheWrite1hTokens, and cacheAccounting (inclusive/additive) across OpenAI and Anthropic.",
+      "config_surface": "LlmProviderTemplate (cachedTokens / cacheWriteTokens)",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/default-llm-provider-templates/anthropic-template.yaml",
+      "evidence_label": "anthropic-template.yaml"
+    },
+    "raw_passthrough": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native RestAPI gateway resources translate arbitrary HTTP REST paths directly into Envoy routes with full auth, rate-limit, and policy-engine governance.",
+      "config_surface": "kind: RestApi (Envoy route translation)",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/xds/translator.go",
+      "evidence_label": "Choreo Labs xds/translator.go"
+    },
+    "fallbacks_retries": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Envoy per-request retry policy is wired in xds/translator.go, and bundled model-round-robin/model-weighted-round-robin policies only suspend failed targets for subsequent requests (cooldown) without in-flight retries or fallback chains.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/gateway-controllers/blob/policies/model-round-robin/v1.1.1/policies/model-round-robin/roundrobin.go",
+      "evidence_label": "model-round-robin v1.1.1 roundrobin.go"
+    },
+    "load_balancing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Bundled model-round-robin and model-weighted-round-robin policies across providers, plus weighted Envoy upstream clusters (createWeightedCluster).",
+      "config_surface": "policies: model-round-robin / model-weighted-round-robin",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/xds/translator.go",
+      "evidence_label": "xds/translator.go"
+    },
+    "response_caching": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Only embedding/vector semantic-cache is bundled in gateway/build-manifest.yaml; no exact-match response cache policy or Envoy HTTP cache filter is present.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/build-manifest.yaml",
+      "evidence_label": "gateway/build-manifest.yaml"
+    },
+    "semantic_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Bundled semantic-cache policy (v1.1.0) using embedding providers and vector databases for similarity-based response caching.",
+      "config_surface": "policy: semantic-cache (v1.1.0)",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/build-manifest.yaml",
+      "evidence_label": "gateway/build-manifest.yaml"
+    },
+    "circuit_breakers": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Failed (provider, model) target suspension and automatic cooldown recovery (suspendDuration, default 30s, tripped on 429/5xx) in model-round-robin and model-weighted-round-robin.",
+      "config_surface": "model-round-robin.suspendDuration",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/build-manifest.yaml",
+      "evidence_label": "gateway/build-manifest.yaml"
+    },
+    "data_residency": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No region-pinning or tenant data-residency routing constraint policy in the pinned 2026.09.24 gateway build.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/build-manifest.yaml",
+      "evidence_label": "gateway/build-manifest.yaml"
+    },
+    "semantic_routing": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Only header-based routing (llm-header-router) and dynamic-endpoint are bundled; no prompt-content or classifier-driven smart model router.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/build-manifest.yaml",
+      "evidence_label": "gateway/build-manifest.yaml"
+    },
+    "canary_shadow": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Weighted percentage traffic splitting across models/providers via model-weighted-round-robin and Envoy weighted clusters; no async request shadowing wired in xDS.",
+      "config_surface": "policy: model-weighted-round-robin + weighted clusters",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/xds/translator.go",
+      "evidence_label": "xds/translator.go"
+    },
+    "prompt_templates": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Bundled prompt-template (v1.0.1) and prompt-decorator (v1.0.2) policies for reusable server-side prompt templates and system prompt injection.",
+      "config_surface": "policies: prompt-template / prompt-decorator",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/build-manifest.yaml",
+      "evidence_label": "gateway/build-manifest.yaml"
+    },
+    "rate_limits": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Bundled token-based-ratelimit, advanced-ratelimit, basic-ratelimit, and mcp-ratelimit policies for RPM and TPM enforcement.",
+      "config_surface": "policies: token-based-ratelimit / advanced-ratelimit",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/build-manifest.yaml",
+      "evidence_label": "gateway/build-manifest.yaml"
+    },
+    "cost_budget_caps": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Bundled llm-cost, azure-llm-cost, and llm-cost-based-ratelimit (v1.1.1) policies calculating token spend and enforcing monetary budget caps over time windows.",
+      "config_surface": "policies: llm-cost / llm-cost-based-ratelimit",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/build-manifest.yaml",
+      "evidence_label": "gateway/build-manifest.yaml"
+    },
+    "guardrails_hooks": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Bundled Go and Python guardrails (aws-bedrock-guardrail, azure-content-safety, granite-guardian-prompt-injection, nvidia-nemoguard, semantic-prompt-guard, regex, json-schema, word/sentence/length, url) plus interceptor-service.",
+      "config_surface": "gateway/build-manifest.yaml (guardrail policies)",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/build-manifest.yaml",
+      "evidence_label": "gateway/build-manifest.yaml"
+    },
+    "pii_redaction": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Bundled pii-masking-regex (v1.0.4) policy for regex-based PII masking on LLM traffic.",
+      "config_surface": "policy: pii-masking-regex (v1.0.4)",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/build-manifest.yaml",
+      "evidence_label": "gateway/build-manifest.yaml"
+    },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No cryptographic SHA-256 MCP tool pinning or schema drift quarantine in gateway-controller/pkg/utils/mcp_transformer.go at commit ae2a5add.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/utils/mcp_transformer.go",
+      "evidence_label": "mcp_transformer.go (2026.09.24)"
+    },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "A2A system policy serves and rewrites /.well-known/agent-card.json without cryptographic AgentCardSignature JWS verification or card digest pinning.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/examples/a2a-trip-planner-agent.yaml",
+      "evidence_label": "Choreo Labs A2A example"
+    },
+    "virtual_keys_rbac": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Bundled api-key-auth and subscription-validation policies for scoped API keys and subscriptions, plus role-mapped controller RBAC (AuthConfig).",
+      "config_surface": "policies: api-key-auth / subscription-validation",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/config/config.go",
+      "evidence_label": "gateway-controller/pkg/config/config.go"
+    },
+    "sso_oidc_jwt": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Bundled jwt-auth (v1.3.1), opaque-token-auth, and mcp-auth policies plus external JWKS/IDP JWT validation (IDPConfig) for operators.",
+      "config_surface": "policy: jwt-auth + controller.auth.idp",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/config/config.go",
+      "evidence_label": "gateway-controller/pkg/config/config.go"
+    },
+    "fapi_oauth21": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Serves RFC 9728 OAuth 2.1 Protected Resource Metadata (/.well-known/oauth-protected-resource) on MCP proxy routes with WWW-Authenticate discovery.",
+      "config_surface": "MCP_PRM_RESOURCE_PATH + mcp-auth / mcp-authz",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/utils/mcp_transformer.go",
+      "evidence_label": "mcp_transformer.go"
+    },
+    "scim_provisioning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No SCIM 2.0 user or group provisioning endpoints in the pinned 2026.09.24 gateway commit.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway",
+      "evidence_label": "wso2/api-platform (2026.09.24)"
+    },
+    "mtls": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Internal xDS, policy-engine, and controller-outbound links support mTLS, but Envoy API ingress listeners (DownstreamTLS) and API upstream clusters (UpstreamTLS) do not expose client-certificate mTLS in this commit.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/config/config.go",
+      "evidence_label": "gateway-controller/pkg/config/config.go"
+    },
+    "pqc_tls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "gateway/gateway-runtime/Dockerfile pins envoyproxy/envoy:v1.39.0, which enables BoringSSL hybrid X25519MLKEM768 by default in downstream and upstream TLS 1.3 handshakes (controller compiled with Go 1.26.5).",
+      "config_surface": "Envoy v1.39.0 default BoringSSL X25519MLKEM768",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-runtime/Dockerfile",
+      "evidence_label": "Choreo Labs gateway-runtime Dockerfile"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound caller AWS SigV4 authentication middleware in wso2/api-platform gateway/ at commit ae2a5add.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/config/config.go",
+      "evidence_label": "gateway-controller/pkg/config/config.go"
+    },
+    "secrets_vault": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Encrypts secrets locally with AES-GCM-256 key files (pkg/encryption/aesgcm) and env/file interpolation; no HashiCorp Vault, OpenBao, or cloud KMS/Secrets Manager client.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/secrets/service.go",
+      "evidence_label": "pkg/secrets/service.go"
+    },
+    "audit_siem": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Structured JSON traffic logging (traffic_logging) with stdout, rotating file, and batching HTTP webhook sinks, plus Moesif and OTLP analytics publishers.",
+      "config_surface": "traffic_logging (stdout / file / http) + analytics",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-runtime/policy-engine/internal/analytics/publishers/sink_factory.go",
+      "evidence_label": "analytics/publishers/sink_factory.go"
+    },
+    "tamper_evident_audit": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Exports structured JSON traffic logs to stdout, files, and HTTP webhooks with no cryptographically hash-chained or signed tamper-evident audit log.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-runtime",
+      "evidence_label": "Choreo Labs gateway-runtime"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Compiles policies statically into the policy-engine container via gateway-builder with no runtime cryptographic plugin signature verification.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-builder/Dockerfile",
+      "evidence_label": "Choreo Labs gateway-builder Dockerfile"
+    },
+    "fips_140_3": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No validated FIPS 140-3 crypto module build option in the pinned 2026.09.24 gateway commit.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/Dockerfile",
+      "evidence_label": "gateway-controller/Dockerfile"
+    },
+    "otlp_tracing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native OpenTelemetry OTLP gRPC trace export configured across both Envoy router and Policy Engine.",
+      "config_surface": "[tracing] (config.toml)",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-runtime/policy-engine/internal/tracing/tracer.go",
+      "evidence_label": "policy-engine/internal/tracing/tracer.go"
+    },
+    "prometheus_metrics": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Prometheus /metrics HTTP servers on gateway-controller and policy-engine plus Envoy /stats/prometheus.",
+      "config_surface": "controller.metrics.enabled (/metrics)",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/metrics/server.go",
+      "evidence_label": "pkg/metrics/server.go"
+    },
+    "web_admin_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Tested gateway-controller and gateway-runtime images ship headless; management UIs (portals/ai-workspace, portals/api-control-plane) are separate containers.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/README.md",
+      "evidence_label": "gateway/README.md"
+    },
+    "zero_db": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Runs from embedded SQLite or declarative immutable_gateway artifact YAML with no required external PostgreSQL or Redis companion.",
+      "config_surface": "controller.storage.type = sqlite / immutable_gateway",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/config/config.go",
+      "evidence_label": "gateway-controller/pkg/config/config.go"
+    },
+    "signed_sbom": {
+      "status": "no",
+      "tier": "2",
+      "summary": "gateway-release.yml runs docker buildx build --push with no Cosign, Sigstore, or GPG cryptographic signing (OCI manifests carry unsigned Buildx provenance attestations only and no published SBOM).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/.github/workflows/gateway-release.yml",
+      "evidence_label": "gateway-release.yml"
+    },
+    "hot_reload": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Zero-downtime dynamic xDS configuration push from gateway-controller to Envoy and Policy Engine on artifact/policy/secret updates.",
+      "config_surface": "xDS SnapshotCache (:18000 / :18001)",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/xds/snapshot.go",
+      "evidence_label": "xds/snapshot.go"
+    },
+    "admin_config_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native gateway-controller REST Management API pushing live xDS snapshots plus Kubernetes gateway-operator implementing Gateway API (HTTPRoute) and custom CRDs (ApiGateway, LlmProvider, LlmProxy).",
+      "config_surface": "gateway-controller REST API + kubernetes/gateway-operator CRDs",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/kubernetes/gateway-operator/cmd/main.go",
+      "evidence_label": "wso2/api-platform gateway-operator/cmd/main.go"
+    },
+    "grpc_transport": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native gRPC transport for Envoy ext_proc policy-engine plugins, xDS control plane, and ALS event streaming, plus HTTP/2 ALPN on listeners.",
+      "config_surface": "gRPC ext_proc + xDS + ALS",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/xds/server.go",
+      "evidence_label": "xds/server.go"
+    },
+    "air_gapped": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Self-hosted Apache-2.0 gateway-controller, Envoy runtime, and policy engine run fully air-gapped from embedded SQLite or immutable declarative YAML artifacts with optional control-plane registration disabled.",
+      "config_surface": "immutable_gateway / local SQLite (controlplane optional)",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/gateway/gateway-controller/pkg/config/config.go",
+      "evidence_label": "wso2/api-platform config.go"
+    },
+    "linux_binary": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official multi-arch Linux x86_64 and ARM64 OCI images ghcr.io/wso2/api-platform/gateway-controller:2026.09.24 and gateway-runtime:2026.09.24.",
+      "config_surface": "ghcr.io/wso2/api-platform/gateway-{controller,runtime}:2026.09.24 (linux/amd64, linux/arm64)",
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/.github/workflows/gateway-release.yml",
+      "evidence_label": "wso2/api-platform gateway-release.yml"
+    },
+    "macos_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Ships gateway-controller and gateway-runtime strictly as Linux OCI container images with no native macOS gateway binary.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/.github/workflows/gateway-release.yml",
+      "evidence_label": "wso2/api-platform gateway-release.yml"
+    },
+    "windows_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Ships gateway-controller and gateway-runtime strictly as Linux OCI container images with no native Windows .exe gateway binary.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/wso2/api-platform/blob/ae2a5addc986a465390c9c406138dbafb475a881/.github/workflows/gateway-release.yml",
+      "evidence_label": "wso2/api-platform gateway-release.yml"
+    },
+    "kubernetes_helm": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official Kubernetes Helm charts (gateway-helm-chart and operator-helm-chart) maintained in kubernetes/helm/.",
+      "config_surface": "kubernetes/helm/{gateway-helm-chart,operator-helm-chart}",
+      "evidence_url": "https://github.com/wso2/api-platform/tree/ae2a5addc986a465390c9c406138dbafb475a881/kubernetes/helm",
+      "evidence_label": "wso2/api-platform kubernetes/helm/"
+    }
+  }
+}

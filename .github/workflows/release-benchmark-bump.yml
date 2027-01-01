@@ -1,0 +1,63 @@
+# On-demand post-GA Busbar release pin updater (Stage 12a).
+# Pins gateways/busbar/definition.json + inbound.json to a newly shipped final Busbar vX.Y.Z
+# digest and validates against the frozen native glibc rig. Never pushes directly to main.
+name: release-benchmark-bump
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Final Busbar semver (e.g. 1.6.0)"
+        required: true
+        type: string
+      digest:
+        description: "Pinned sha256:<64-hex> Docker Hub manifest digest (leave empty to resolve from Docker Hub)"
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: "Validate without opening a pull request"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  bump:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: dev
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Apply Busbar release pin
+        env:
+          BUMP_VERSION: ${{ inputs.version }}
+          BUMP_DIGEST: ${{ inputs.digest }}
+          BUMP_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=(--version "$BUMP_VERSION")
+          if [ -n "$BUMP_DIGEST" ]; then
+            args+=(--digest "$BUMP_DIGEST")
+          else
+            args+=(--resolve-docker)
+          fi
+          if [ "$BUMP_DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          python3 lib/bump_busbar_release.py "${args[@]}"
+      - name: Validate bumped gateway manifest against frozen rig
+        run: |
+          pin="$(head -1 ENGINE_PIN | cut -d' ' -f1)"
+          rig_dir="$RUNNER_TEMP/rig"
+          mkdir -p "$rig_dir"
+          gunzip -c "rig/frozen/$pin/otb-arm64.gz" > "$rig_dir/otb-arm64"
+          gunzip -c "rig/frozen/$pin/mock-arm64.gz" > "$rig_dir/mock-arm64"
+          cp "rig/frozen/$pin/SHA256SUMS" "rig/frozen/$pin/engine-commit" "$rig_dir/"
+          python3 lib/verify_rig.py "$rig_dir" "$pin" arm64
+          chmod +x "$rig_dir/otb-arm64"
+          "$rig_dir/otb-arm64" validate

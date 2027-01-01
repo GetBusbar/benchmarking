@@ -1,0 +1,474 @@
+{
+  "schema_version": "1.0",
+  "gateway": "kong",
+  "verified_version": "3.9.5",
+  "verified_pin": "kong:3.9.5@sha256:dbabf057d2ff7909aba55a19aef4de23cc6299bd26165ef51a194664e63a156d",
+  "source_ref": "https://github.com/Kong/kong/tree/3.9.5",
+  "audited_at": "2026-12-29",
+  "features": {
+    "mcp": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Not in Kong OSS 3.9.5 or Kong Enterprise 3.9.x; Enterprise ai-mcp-proxy was introduced in Kong Gateway 3.12.",
+      "config_surface": null,
+      "evidence_url": "https://developer.konghq.com/plugins/ai-mcp-proxy/",
+      "evidence_label": "Kong AI MCP Proxy docs (Min Version 3.12)"
+    },
+    "a2a": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Not in Kong OSS 3.9.5 or Kong Enterprise 3.9.x; Enterprise ai-a2a-proxy was introduced in Kong Gateway 3.14.",
+      "config_surface": null,
+      "evidence_url": "https://developer.konghq.com/plugins/ai-a2a-proxy/",
+      "evidence_label": "Kong AI A2A Proxy docs (Min Version 3.14)"
+    },
+    "ag_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AG-UI protocol plugin or mediation in Kong OSS 3.9.5 or Kong Enterprise AI Gateway.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/constants.lua",
+      "evidence_label": "Kong 3.9.5 constants.lua"
+    },
+    "vercel_ui_stream": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream codec in Kong OSS 3.9.5 AI plugins.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/tree/3.9.5/kong/plugins",
+      "evidence_label": "Kong 3.9.5 plugins/"
+    },
+    "acp_commerce": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout or delegated payment plugin in Kong OSS 3.9.5 (kong/constants.lua) or Kong Enterprise.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/constants.lua",
+      "evidence_label": "Kong 3.9.5 constants.lua"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC plugin in Kong OSS 3.9.5 (kong/constants.lua) or Kong Enterprise.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/constants.lua",
+      "evidence_label": "Kong 3.9.5 constants.lua"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate plugin in Kong OSS 3.9.5 (kong/constants.lua) or Kong Enterprise.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/constants.lua",
+      "evidence_label": "Kong 3.9.5 constants.lua"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No official HTTP 402 (x402) payment plugin in Kong OSS 3.9.5 (kong/constants.lua) or Kong Enterprise (only third-party community plugins exist externally).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/constants.lua",
+      "evidence_label": "Kong 3.9.5 constants.lua"
+    },
+    "realtime_ws": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Kong OSS 3.9.5 kong/constants.lua omits ws/wss route protocols and ai-proxy supports HTTP JSON/SSE only; Enterprise ai-proxy-advanced realtime/v1/realtime WebSocket support was not added until Kong 3.11.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/constants.lua",
+      "evidence_label": "Kong 3.9.5 constants.lua"
+    },
+    "webrtc_realtime": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No WebRTC realtime media or signaling AI session transport in Kong OSS 3.9.5 or Enterprise AI Gateway.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/llm/schemas/init.lua",
+      "evidence_label": "Kong 3.9.5 llm/schemas/init.lua"
+    },
+    "embeddings": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Not in Kong OSS 3.9.5 or Kong Enterprise 3.9.x; ai-proxy-advanced llm/v1/embeddings route_type was introduced in Kong Gateway 3.11.",
+      "config_surface": null,
+      "evidence_url": "https://developer.konghq.com/plugins/ai-proxy-advanced/",
+      "evidence_label": "Kong AI Proxy Advanced docs (Min Version 3.11)"
+    },
+    "audio_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Not in Kong OSS 3.9.5 or Kong Enterprise 3.9.x; ai-proxy-advanced audio/v1/audio/* route types were introduced in Kong Gateway 3.11.",
+      "config_surface": null,
+      "evidence_url": "https://developer.konghq.com/plugins/ai-proxy-advanced/",
+      "evidence_label": "Kong AI Proxy Advanced docs (Min Version 3.11)"
+    },
+    "images_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Not in Kong OSS 3.9.5 or Kong Enterprise 3.9.x; ai-proxy-advanced image/v1/images/* route types were introduced in Kong Gateway 3.11.",
+      "config_surface": null,
+      "evidence_url": "https://developer.konghq.com/plugins/ai-proxy-advanced/",
+      "evidence_label": "Kong AI Proxy Advanced docs (Min Version 3.11)"
+    },
+    "batch_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Not in Kong OSS 3.9.5 or Kong Enterprise 3.9.x; ai-proxy-advanced llm/v1/batches and llm/v1/files route types were introduced in Kong Gateway 3.11.",
+      "config_surface": null,
+      "evidence_url": "https://developer.konghq.com/plugins/ai-proxy-advanced/",
+      "evidence_label": "Kong AI Proxy Advanced docs (Min Version 3.11)"
+    },
+    "rerank_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Not in Kong OSS 3.9.5 or Kong Enterprise 3.9.x; native Bedrock/Cohere reranking requires Kong Gateway 3.10+ and Gemini Rerank was added in 3.11.0.3.",
+      "config_surface": null,
+      "evidence_url": "https://developer.konghq.com/plugins/ai-proxy-advanced/changelog/",
+      "evidence_label": "Kong AI Proxy Advanced changelog"
+    },
+    "decisions_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/decisions or /v1/systemone structured decision route_type in Kong OSS 3.9.5 ai-proxy.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/plugins/ai-proxy/schema.lua",
+      "evidence_label": "Kong 3.9.5 ai-proxy/schema.lua"
+    },
+    "prompt_caching": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Not in Kong OSS 3.9.5 or Kong Enterprise 3.9.x; ai-proxy-advanced prompt cache token metrics/cache_read_cost and cross-provider cache_control mapping were added in Kong 3.14.0.13+.",
+      "config_surface": null,
+      "evidence_url": "https://developer.konghq.com/plugins/ai-proxy-advanced/changelog/",
+      "evidence_label": "Kong AI Proxy Advanced changelog"
+    },
+    "raw_passthrough": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native Service and Route HTTP reverse proxying forwards arbitrary upstream REST endpoints through Kong auth, rate-limiting, and logging plugins.",
+      "config_surface": "services[].url, routes[].paths",
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/runloop/handler.lua",
+      "evidence_label": "Kong 3.9.5 runloop/handler.lua"
+    },
+    "fallbacks_retries": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Core service.retries retries upstream targets on one service, but OSS ai-proxy accepts only a single model; cross-model and cross-provider LLM failover chains require Enterprise ai-proxy-advanced.",
+      "config_surface": "ai-proxy-advanced (Kong Enterprise)",
+      "evidence_url": "https://developer.konghq.com/plugins/ai-proxy-advanced/",
+      "evidence_label": "Kong AI Proxy Advanced docs"
+    },
+    "load_balancing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Core upstreams and weighted targets in OSS 3.9.5 support round-robin, least-connections, consistent-hashing, and latency algorithms (multi-provider LLM model balancing requires Enterprise ai-proxy-advanced).",
+      "config_surface": "upstreams.algorithm, targets.weight",
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/db/schema/entities/upstreams.lua",
+      "evidence_label": "Kong 3.9.5 upstreams.lua"
+    },
+    "response_caching": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Kong OSS 3.9.5 proxy-cache (and Enterprise proxy-cache-advanced) hashes only method, URI, query params, and headers in cache_key.lua without hashing the POST JSON request body, so it cannot exact-match cache LLM prompt payloads.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/plugins/proxy-cache/cache_key.lua",
+      "evidence_label": "Kong 3.9.5 proxy-cache/cache_key.lua"
+    },
+    "semantic_caching": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Not in Kong OSS 3.9.5; embedding and vector-similarity semantic caching (Redis/Valkey/pgvector) requires Enterprise ai-semantic-cache.",
+      "config_surface": "ai-semantic-cache (Kong Enterprise)",
+      "evidence_url": "https://developer.konghq.com/plugins/ai-semantic-cache/",
+      "evidence_label": "Kong AI Semantic Cache docs"
+    },
+    "circuit_breakers": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Core upstreams entity supports active and passive healthchecks with unhealthy failure/timeout circuit-breaker thresholds and automatic target ejection and recovery.",
+      "config_surface": "upstreams.healthchecks.{active,passive}",
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/db/schema/entities/upstreams.lua",
+      "evidence_label": "Kong 3.9.5 upstreams.lua"
+    },
+    "data_residency": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "No built-in geographic residency enforcement in Kong OSS 3.9.5; multi-region geo control planes and regional data residency are provided by Kong Konnect / Enterprise.",
+      "config_surface": "Kong Konnect Geos (Enterprise)",
+      "evidence_url": "https://developer.konghq.com/konnect-platform/geos/",
+      "evidence_label": "Kong Konnect Geos docs"
+    },
+    "semantic_routing": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Not in Kong OSS 3.9.5; embedding-based semantic load balancing and prompt-intent routing across LLM targets require Enterprise ai-proxy-advanced.",
+      "config_surface": "ai-proxy-advanced semantic algorithm (Kong Enterprise)",
+      "evidence_url": "https://developer.konghq.com/plugins/ai-proxy-advanced/",
+      "evidence_label": "Kong AI Proxy Advanced docs"
+    },
+    "canary_shadow": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "No canary or traffic-shadowing plugin in Kong OSS 3.9.5; percentage, header, and consumer-group canary rollouts require the Enterprise canary plugin.",
+      "config_surface": "canary plugin (Kong Enterprise)",
+      "evidence_url": "https://developer.konghq.com/plugins/canary/",
+      "evidence_label": "Kong Canary plugin docs"
+    },
+    "prompt_templates": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OSS 3.9.5 bundles ai-prompt-template (Mustache {template://NAME} templates with {{placeholders}}) and ai-prompt-decorator (prepend/append system and chat messages).",
+      "config_surface": "ai-prompt-template, ai-prompt-decorator",
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/plugins/ai-prompt-template/schema.lua",
+      "evidence_label": "Kong 3.9.5 ai-prompt-template/schema.lua"
+    },
+    "rate_limits": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OSS 3.9.5 bundles rate-limiting (RPM/second/hour/day request limits) and response-ratelimiting; token-based TPM and cost rate limiting require Enterprise ai-rate-limiting-advanced.",
+      "config_surface": "rate-limiting, response-ratelimiting (OSS)",
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/plugins/rate-limiting/schema.lua",
+      "evidence_label": "Kong 3.9.5 rate-limiting/schema.lua"
+    },
+    "cost_budget_caps": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS 3.9.5 ai-proxy computes optional input_cost/output_cost analytics metrics without enforcement; real-time token cost calculation and hard window cost caps require Kong Enterprise ai-rate-limiting-advanced (tokens_count_strategy: cost, added in 3.8.0).",
+      "config_surface": "ai-rate-limiting-advanced (tokens_count_strategy: cost, Kong Enterprise 3.8+)",
+      "evidence_url": "https://developer.konghq.com/plugins/ai-rate-limiting-advanced/",
+      "evidence_label": "Kong AI Rate Limiting Advanced docs"
+    },
+    "guardrails_hooks": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OSS 3.9.5 bundles ai-prompt-guard (regex allow_patterns and deny_patterns on prompts), ai-request-transformer, ai-response-transformer, and pre-function/post-function Lua hooks; semantic and third-party guardrails are Enterprise.",
+      "config_surface": "ai-prompt-guard, pre-function, post-function",
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/plugins/ai-prompt-guard/schema.lua",
+      "evidence_label": "Kong 3.9.5 ai-prompt-guard/schema.lua"
+    },
+    "pii_redaction": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Not in Kong OSS 3.9.5 or Kong Enterprise 3.9.x; Enterprise ai-sanitizer PII redaction plugin was introduced in Kong Gateway 3.10.",
+      "config_surface": null,
+      "evidence_url": "https://developer.konghq.com/plugins/ai-sanitizer/",
+      "evidence_label": "Kong AI Sanitizer docs (Min Version 3.10)"
+    },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No MCP gateway or MCP tool pinning in Kong OSS 3.9.5 (ai-mcp-proxy requires Kong 3.12+ and does not ship tool pinning in 3.9.5).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/constants.lua",
+      "evidence_label": "Kong 3.9.5 constants.lua"
+    },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A protocol plugin or Agent Card signature verification in Kong OSS 3.9.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/tree/3.9.5/kong/plugins",
+      "evidence_label": "Kong 3.9.5 kong/plugins/"
+    },
+    "virtual_keys_rbac": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS 3.9.5 includes key-auth consumers and acl groups, but role-based access control (RBAC) and multi-tenant workspaces require Kong Gateway Enterprise.",
+      "config_surface": "RBAC & Workspaces (Kong Enterprise)",
+      "evidence_url": "https://developer.konghq.com/gateway/entities/rbac/",
+      "evidence_label": "Kong Gateway RBAC docs"
+    },
+    "sso_oidc_jwt": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS 3.9.5 includes a static consumer-key jwt plugin without JWKS discovery; OIDC, dynamic JWKS, and SAML SSO for callers and Kong Manager require Enterprise openid-connect and saml plugins.",
+      "config_surface": "openid-connect, saml (Kong Enterprise)",
+      "evidence_url": "https://developer.konghq.com/plugins/openid-connect/",
+      "evidence_label": "Kong OpenID Connect plugin docs"
+    },
+    "fapi_oauth21": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS 3.9.5 oauth2 is legacy RFC 6742 OAuth 2.0 with optional PKCE (DB-mode only, no FAPI/DPoP/PAR/RFC 9728); FAPI (PAR, JAR, DPoP, mTLS certificate-bound tokens, v3.7+) requires Kong Enterprise openid-connect.",
+      "config_surface": "openid-connect FAPI / PAR / DPoP (Kong Enterprise 3.7+)",
+      "evidence_url": "https://developer.konghq.com/plugins/openid-connect/",
+      "evidence_label": "Kong OpenID Connect docs (FAPI v3.7+)"
+    },
+    "scim_provisioning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Neither Kong OSS 3.9.5 nor Kong Gateway Enterprise implements SCIM 2.0 provisioning (Kong SCIM applies only to Insomnia Enterprise).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/constants.lua",
+      "evidence_label": "Kong 3.9.5 constants.lua"
+    },
+    "mtls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OSS 3.9.5 supports upstream mTLS client certificates (service.client_certificate, upstream.client_certificate, client_ssl) and CP/DP cluster mTLS; consumer-mapped ingress mTLS requires Enterprise mtls-auth.",
+      "config_surface": "service.client_certificate, client_ssl",
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/db/schema/entities/services.lua",
+      "evidence_label": "Kong 3.9.5 services.lua"
+    },
+    "pqc_tls": {
+      "status": "no",
+      "tier": "2",
+      "summary": ".requirements pins OPENSSL=3.2.3 (prior to OpenSSL 3.5's ML-KEM hybrid post-quantum TLS support).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/.requirements",
+      "evidence_label": "Kong 3.9.5 .requirements"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound caller AWS SigV4 verification plugin in Kong OSS 3.9.5 (kong/constants.lua) or Kong Enterprise (AWS Request Signing plugin signs outbound upstream calls only).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/constants.lua",
+      "evidence_label": "Kong 3.9.5 constants.lua"
+    },
+    "secrets_vault": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS 3.9.5 ships only kong/vaults/env/ (environment variables); HashiCorp Vault, AWS Secrets Manager, GCP Secret Manager, and Azure Key Vault backends require Kong Enterprise.",
+      "config_surface": "Vault backends (Kong Enterprise)",
+      "evidence_url": "https://developer.konghq.com/gateway/entities/vault/",
+      "evidence_label": "Kong Gateway Vaults docs"
+    },
+    "audit_siem": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OSS 3.9.5 bundles structured JSON streaming log plugins (http-log, syslog, tcp-log, udp-log, file-log, loggly, datadog) with AI usage/payload logging; immutable Admin API audit logs and kafka-log require Enterprise.",
+      "config_surface": "http-log, syslog, loggly, datadog, file-log",
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/plugins/http-log/schema.lua",
+      "evidence_label": "Kong 3.9.5 http-log/schema.lua"
+    },
+    "tamper_evident_audit": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Bundles structured streaming log plugins (http-log, syslog, datadog, file-log) with no cryptographically hash-chained or signed tamper-evident audit log in Kong 3.9.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/tree/3.9.5/kong/plugins",
+      "evidence_label": "Kong 3.9.5 kong/plugins/"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Loads Lua plugins, Go/JS/Python plugin servers, and Proxy-Wasm filters from local paths without cryptographic signature verification in Kong 3.9.5.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/runloop/wasm.lua",
+      "evidence_label": "Kong 3.9.5 runloop/wasm.lua"
+    },
+    "fips_140_3": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Neither Kong OSS 3.9.5 nor Kong Enterprise 3.9.x ships a FIPS 140-3 package (Kong 3.9 Enterprise offered legacy FIPS 140-2 only; FIPS 140-3 requires Kong Gateway 3.14+).",
+      "config_surface": null,
+      "evidence_url": "https://developer.konghq.com/gateway/fips-support/",
+      "evidence_label": "Kong Gateway FIPS 140-3 docs (Min Version 3.14)"
+    },
+    "otlp_tracing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OpenTelemetry OTLP trace export plugin bundled in Kong OSS 3.9.5.",
+      "config_surface": "opentelemetry plugin",
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/plugins/opentelemetry/schema.lua",
+      "evidence_label": "Kong 3.9.5 opentelemetry/schema.lua"
+    },
+    "prometheus_metrics": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Prometheus /metrics plugin bundled in Kong OSS 3.9.5.",
+      "config_surface": "prometheus plugin (/metrics)",
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/plugins/prometheus/schema.lua",
+      "evidence_label": "Kong 3.9.5 prometheus/schema.lua"
+    },
+    "web_admin_ui": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Kong Manager OSS (kong/kong-manager) is bundled at /usr/local/kong/gui in OSS 3.9.5 packages and served via admin_gui_listen; RBAC, workspaces, and OIDC login in Kong Manager require Enterprise.",
+      "config_surface": "admin_gui_listen (Kong Manager OSS)",
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/templates/nginx_kong_gui_include.lua",
+      "evidence_label": "Kong 3.9.5 nginx_kong_gui_include.lua"
+    },
+    "zero_db": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Runs in DB-less declarative YAML mode (KONG_DATABASE=off) with no external Postgres or Redis required.",
+      "config_surface": "KONG_DATABASE=off, declarative_config",
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/db/declarative/init.lua",
+      "evidence_label": "Kong 3.9.5 db/declarative/init.lua"
+    },
+    "signed_sbom": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Pinned OSS kong:3.9.5 Docker image carries only unsigned BuildKit SPDX/SLSA attestations with no Cosign/Sigstore signature (GPG signing applies only to RPM packages); Cosign-signed container images and published SBOMs are provided for Kong Gateway Enterprise.",
+      "config_surface": "Kong Gateway Enterprise SBOM & Cosign",
+      "evidence_url": "https://developer.konghq.com/gateway/sbom/",
+      "evidence_label": "Kong Gateway SBOM docs"
+    },
+    "hot_reload": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Supports zero-downtime live declarative config push via POST /config in DB-less mode and live worker reload via kong reload.",
+      "config_surface": "POST /config, kong reload",
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/api/routes/config.lua",
+      "evidence_label": "Kong 3.9.5 api/routes/config.lua"
+    },
+    "admin_config_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native REST Admin API (:8001 for /services, /routes, /plugins, and POST /config DB-less declarative sync) plus official OSS Kong Ingress Controller for Kubernetes Gateway API and CRDs.",
+      "config_surface": "REST Admin API (:8001, POST /config) + Kong Ingress Controller CRDs",
+      "evidence_url": "https://github.com/Kong/kong/tree/3.9.5/kong/api",
+      "evidence_label": "Kong 3.9.5 kong/api/"
+    },
+    "grpc_transport": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native grpc and grpcs route/service proxying plus bundled grpc-gateway and grpc-web plugins in Kong OSS 3.9.5.",
+      "config_surface": "protocols: [grpc, grpcs], grpc-gateway, grpc-web",
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/plugins/grpc-gateway/schema.lua",
+      "evidence_label": "Kong 3.9.5 grpc-gateway/schema.lua"
+    },
+    "air_gapped": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OSS Kong runs full proxy, DB-less YAML or local Postgres config, Admin API, and bundled Kong Manager OSS completely air-gapped (set anonymous_reports=off) with zero required Konnect cloud control plane or license server.",
+      "config_surface": "KONG_DATABASE=off (or local Postgres) + KONG_ANONYMOUS_REPORTS=off",
+      "evidence_url": "https://github.com/Kong/kong/blob/3.9.5/kong/templates/kong_defaults.lua",
+      "evidence_label": "Kong 3.9.5 kong_defaults.lua"
+    },
+    "linux_binary": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official multi-arch Linux x86_64 and ARM64 container image kong:3.9.5 plus official Linux .deb and .rpm packages.",
+      "config_surface": "kong:3.9.5 (linux/amd64, linux/arm64)",
+      "evidence_url": "https://github.com/Kong/kong/tree/3.9.5",
+      "evidence_label": "Kong 3.9.5 repo"
+    },
+    "macos_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Official Kong Gateway OSS 3.9.5 distributes Linux packages and Linux container images only; no official native macOS gateway binary.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/releases/tag/3.9.5",
+      "evidence_label": "Kong 3.9.5 release"
+    },
+    "windows_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Official Kong Gateway OSS 3.9.5 distributes Linux packages and Linux container images only; no official native Windows .exe gateway binary.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/Kong/kong/releases/tag/3.9.5",
+      "evidence_label": "Kong 3.9.5 release"
+    },
+    "kubernetes_helm": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official Kubernetes Helm charts maintained in Kong/charts (kong, kong-ai-gateway, and kong-operator charts).",
+      "config_surface": "Kong/charts (kong-2.9.1)",
+      "evidence_url": "https://github.com/Kong/charts/tree/kong-2.9.1",
+      "evidence_label": "Kong/charts kong-2.9.1"
+    }
+  }
+}

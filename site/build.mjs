@@ -7,13 +7,71 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
-import { renderDashboard, renderArticle, htmlToMarkdown, esc, datasetMetadata, shellViews, timeHtml, formatTimestamp, proseHtml, mdSpan } from "./render.mjs";
+import { renderDashboard, renderArticle, archivedRowsHtml, htmlToMarkdown, esc, datasetMetadata, shellViews, timeHtml, formatTimestamp, proseHtml, mdSpan } from "./render.mjs";
 import { projectMeasurements, measurementsCsv, compareMeasurements, DISCLOSURE, POLICY, ORIGIN, freshness, compactSummary, compactRecords, INGRESS_PROTOCOLS, PROTOCOLS } from "./public-data.mjs";
 import { measurementTable, gatewayArticle, comparisonArticle, dataArticle, schemaIndex, measurementSchema, openapi, disclosureHtml, buildHtml, factsHtml } from "./evidence.mjs";
 
 import { expandHistorical, historicalMeasurements, historyPoints, currentTrends, historyArticle, historySummary, fieldRankings, rankChanges, metricDirection, PROJECTOR } from "./history.mjs";
 import { semanticGuide, retrievalGuide, compactCsv, DATA_LICENSE, gatewayFamily } from "./retrieval.mjs";
 import { isCandidateCheck } from "./snapshots.mjs";
+import { canonicalCellState } from "./states.mjs";
+
+function runProofSectionsHtml(snapshot) {
+  const ups = snapshot?.matrix?.upstreams || {};
+  const servedPairs = [];
+  const streamPairs = [];
+  const respInPairs = [];
+  const respOutPairs = [];
+  const xlatePairs = [];
+  const byEgress = new Map();
+  for (const [egress, u] of Object.entries(ups)) {
+    for (const [ingress, cell] of Object.entries((u && u.cells) || {})) {
+      if (canonicalCellState(cell) !== "served") continue;
+      const pair = `${ingress} → ${egress}`;
+      servedPairs.push({ ingress, egress, pair, cell });
+      if (!byEgress.has(egress)) byEgress.set(egress, []);
+      byEgress.get(egress).push(ingress);
+      if (cell.stream && cell.stream.stream_served === true) {
+        const ttft = Number.isFinite(cell.stream.added_ttft_p99_us) ? `${Math.round(cell.stream.added_ttft_p99_us)} µs` : "—";
+        const sus = Number.isFinite(cell.stream.streams_sustained) ? String(cell.stream.streams_sustained) : "—";
+        streamPairs.push({ pair, ttft, sus });
+      }
+      if (ingress === "openai-responses") respInPairs.push(pair);
+      if (egress === "openai-responses") respOutPairs.push(pair);
+      if (ingress !== egress && cell.xlate_passthrough !== true) xlatePairs.push(pair);
+    }
+  }
+  const egressList = [...byEgress.keys()].sort();
+  const pairList = (arr) => arr.length ? `<ul>${arr.map(p => `<li><code>${esc(p)}</code></li>`).join("")}</ul>` : "";
+  const streamSection = `<section id="sec-streaming" class="run-proof-sec"><h2>SSE Streaming (Tier 1A Proof)</h2>` +
+    (streamPairs.length
+      ? `<p>Verified SSE streaming on <strong>${streamPairs.length}</strong> of ${servedPairs.length} served protocol cells in this run.</p>` +
+        `<div class="table-scroll"><table><thead><tr><th>Protocol pair</th><th>Added TTFT p99</th><th>Sustained streams</th></tr></thead><tbody>` +
+        streamPairs.map(r => `<tr><td><code>${esc(r.pair)}</code></td><td>${esc(r.ttft)}</td><td>${esc(r.sus)}</td></tr>`).join("") +
+        `</tbody></table></div>`
+      : `<p>No served cell framed SSE streaming across ${servedPairs.length} served cells in this run.</p>`) +
+    `</section>`;
+  const responsesSection = `<section id="sec-protocols" class="run-proof-sec"><h2>OpenAI Responses API (/v1/responses) (Tier 1A Proof)</h2>` +
+    (respInPairs.length || respOutPairs.length
+      ? `<p>Verified <code>/v1/responses</code> on <strong>${respInPairs.length}</strong> ingress cell(s) and <strong>${respOutPairs.length}</strong> egress cell(s).</p>` +
+        pairList([...new Set([...respInPairs, ...respOutPairs])])
+      : `<p>No <code>/v1/responses</code> ingress or egress cell was served in this run.</p>`) +
+    `</section>`;
+  const xlateSection = `<section id="sec-translation" class="run-proof-sec"><h2>Cross-Provider Translation (Tier 1A Proof)</h2>` +
+    (xlatePairs.length
+      ? `<p>Verified non-passthrough cross-provider translation on <strong>${xlatePairs.length}</strong> off-diagonal cell(s) in this run.</p>${pairList(xlatePairs)}`
+      : `<p>No cross-provider off-diagonal translation cell was verified in this run.</p>`) +
+    `</section>`;
+  const matrixSection = `<section id="sec-matrix" class="run-proof-sec"><h2>Multi-Provider Egress &amp; Protocol Matrix (Tier 1A Proof)</h2>` +
+    (egressList.length
+      ? `<p>Verified <strong>${egressList.length}</strong> distinct upstream dialect(s) across ${servedPairs.length} served cell(s): ${egressList.map(e => `<code>${esc(e)}</code>`).join(", ")}.</p>` +
+        `<div class="table-scroll"><table><thead><tr><th>Upstream dialect (egress)</th><th>Served ingress dialects</th></tr></thead><tbody>` +
+        egressList.map(e => `<tr><td><code>${esc(e)}</code></td><td>${byEgress.get(e).sort().map(i => `<code>${esc(i)}</code>`).join(", ")}</td></tr>`).join("") +
+        `</tbody></table></div>`
+      : `<p>No served upstream protocol dialects were recorded in this run.</p>`) +
+    `</section>`;
+  return streamSection + responsesSection + xlateSection + matrixSection;
+}
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -129,7 +187,7 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
       page(`/gateways/runs/${id}`, renderArticle(template, {
         path: `/gateways/runs/${id}`, title: `${snapshot.gateway} — ${snapshot.measured_at || "undated run"}`,
         structured: { "@context": "https://schema.org", "@type": "Dataset", license: DATA_LICENSE, name: `${snapshot.gateway} benchmark run`, description: `Immutable raw evidence for one ${snapshot.gateway} benchmark run measured ${snapshot.measured_at || "at an unrecorded time"} against a local mock upstream.`, creator: { "@type": "Organization", name: DISCLOSURE.operator, "@id": `${ORIGIN}/#organization` }, url: summary.source_url, distribution: { "@type": "DataDownload", encodingFormat: "application/json", contentUrl: summary.raw_result_url } },
-        body: `<h1>${mdSpan(esc(named.find(g => g.key === snapshot.gateway)?.display || snapshot.gateway), snapshot.gateway)} benchmark run</h1>${disclosureHtml}<dl class="record-facts"><dt>Measured</dt><dd>${timeHtml(snapshot.measured_at)}</dd><dt>Recorded build</dt><dd>${buildHtml(snapshot.build, { fromSource: builtFromSource(snapshot.gateway) })}</dd><dt>Hardware</dt><dd>${esc(snapshot.hardware ?? "Not recorded")}</dd><dt>Architecture</dt><dd>${esc(snapshot.arch ?? "Not recorded")}</dd></dl>${keptBase ? `<p>The rig could not measure these cells in this run, so the board keeps the earlier run's readings: ${esc(keptBase.map(c => c.replace(">", " → ")).join(", "))}.</p>` : ""}<p>SHA-256 of exact raw JSON bytes: <code>${sha256}</code>.</p><p><a href="${summary.raw_result_url}">Full immutable raw result, all protocol cells and samples</a> · <a href="/api/v1/benchmarks/${id}">Run metadata JSON</a> · <a href="/gateways/${snapshot.gateway}">Current gateway evidence</a></p>${item.review ? `<h2>Publication correction</h2><p>${esc(item.review.reason)}</p><p><a href="${esc(item.review.evidence)}">Validation evidence</a></p>` : ""}<h2>Recorded metric definitions</h2><dl class="recorded-definitions">${Object.entries(snapshot.definitions || {}).map(([k,v]) => `<dt><code>${esc(k)}</code></dt><dd>${proseHtml(v)}</dd>`).join("")}</dl><h2>Instrument provenance</h2>${factsHtml(snapshot.rig ?? null)}${"gateway_provenance" in snapshot ? `<h2>Gateway build receipt</h2><p>Copied verbatim by the engine from the source build's receipt.</p>${factsHtml(snapshot.gateway_provenance)}` : ""}<p>The exact recorded JSON is in the <a href="${summary.raw_result_url}">full immutable raw result</a>.</p>`,
+        body: `<h1>${mdSpan(esc(named.find(g => g.key === snapshot.gateway)?.display || snapshot.gateway), snapshot.gateway)} benchmark run</h1>${disclosureHtml}<dl class="record-facts"><dt>Measured</dt><dd>${timeHtml(snapshot.measured_at)}</dd><dt>Recorded build</dt><dd>${buildHtml(snapshot.build, { fromSource: builtFromSource(snapshot.gateway) })}</dd><dt>Hardware</dt><dd>${esc(snapshot.hardware ?? "Not recorded")}</dd><dt>Architecture</dt><dd>${esc(snapshot.arch ?? "Not recorded")}</dd></dl>${keptBase ? `<p>The rig could not measure these cells in this run, so the board keeps the earlier run's readings: ${esc(keptBase.map(c => c.replace(">", " → ")).join(", "))}.</p>` : ""}<p>SHA-256 of exact raw JSON bytes: <code>${sha256}</code>.</p><p><a href="${summary.raw_result_url}">Full immutable raw result, all protocol cells and samples</a> · <a href="/api/v1/benchmarks/${id}">Run metadata JSON</a> · <a href="/gateways/${snapshot.gateway}">Current gateway evidence</a></p>${item.review ? `<h2>Publication correction</h2><p>${esc(item.review.reason)}</p><p><a href="${esc(item.review.evidence)}">Validation evidence</a></p>` : ""}${runProofSectionsHtml(snapshot)}<h2>Recorded metric definitions</h2><dl class="recorded-definitions">${Object.entries(snapshot.definitions || {}).map(([k,v]) => `<dt><code>${esc(k)}</code></dt><dd>${proseHtml(v)}</dd>`).join("")}</dl><h2>Instrument provenance</h2>${factsHtml(snapshot.rig ?? null)}${"gateway_provenance" in snapshot ? `<h2>Gateway build receipt</h2><p>Copied verbatim by the engine from the source build's receipt.</p>${factsHtml(snapshot.gateway_provenance)}` : ""}<p>The exact recorded JSON is in the <a href="${summary.raw_result_url}">full immutable raw result</a>.</p>`,
       }));
       item.gateway_family = familyOf(snapshot.gateway);
       item.engine = snapshot.rig?.engine?.commit ?? null;
@@ -312,13 +370,109 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
   json('/api/v1/releases.json', { schema_version: '1.0', releases: fields });
   json("/api/v1/summary.json", compactSummary(publication));
   json("/api/v1/gateways.json", { schema_version: "1.0", gateways: publication.gateways, disclosure: DISCLOSURE });
-  json("/api/v1/index.json", { schema_version: "1.0", retrieval: retrievalGuide(Buffer.byteLength(JSON.stringify(publication) + "\n")), links: { history: `${ORIGIN}/api/v1/history?family=busbar`, fields: `${ORIGIN}/api/v1/fields`, releases: `${ORIGIN}/api/v1/releases`, runs: `${ORIGIN}/api/v1/runs`, definitions: `${ORIGIN}/api/v1/definitions`, summary: `${ORIGIN}/api/v1/summary`, gateways: `${ORIGIN}/api/v1/gateways`, latest: publication.source_url.replace("/gateways", "/api/v1/benchmarks/latest"), measurements: `${ORIGIN}/api/v1/measurements`, comparisons: `${ORIGIN}/api/v1/compare`, methodology: `${ORIGIN}/api/v1/methodology`, schema: `${ORIGIN}/api/v1/schema`, openapi: `${ORIGIN}/openapi.json` }, comparison_policy: POLICY, disclosure: DISCLOSURE });
+  const featuresApi = {
+    schema_version: "1.0",
+    generated_at: data.generated_at,
+    catalog: data.features_catalog ?? null,
+    gateways: data.gateways.map(g => ({
+      id: g.key,
+      name: g.display,
+      lang: g.lang,
+      version: g.version ?? null,
+      verified_version: g.features?.verified_version ?? g.version ?? null,
+      verified_pin: g.features?.verified_pin ?? null,
+      org: g.org ?? null,
+      capabilities: g.capabilities ?? {},
+      features_file: g.features?.file_path ? `https://github.com/GetBusbar/benchmarking/blob/main/${g.features.file_path}` : null,
+    })),
+    archived_gateways: (data.archived_gateways || []).map(g => ({
+      id: g.key,
+      name: g.display,
+      lang: g.lang,
+      version: g.version ?? null,
+      archived_at: g.archived_at ?? null,
+      reason: g.reason ?? null,
+      engine_commit: g.engine_commit ?? null,
+      verified_version: g.features?.verified_version ?? g.version ?? null,
+      verified_pin: g.features?.verified_pin ?? null,
+      org: g.org ?? null,
+      capabilities: g.capabilities ?? {},
+      features_file: g.features?.file_path ? `https://github.com/GetBusbar/benchmarking/blob/main/${g.features.file_path}` : null,
+    })),
+    disclosure: DISCLOSURE,
+  };
+  json("/api/v1/features.json", featuresApi);
+  json("/api/v1/index.json", { schema_version: "1.0", retrieval: retrievalGuide(Buffer.byteLength(JSON.stringify(publication) + "\n")), links: { features: `${ORIGIN}/api/v1/features`, history: `${ORIGIN}/api/v1/history?family=busbar`, fields: `${ORIGIN}/api/v1/fields`, releases: `${ORIGIN}/api/v1/releases`, runs: `${ORIGIN}/api/v1/runs`, definitions: `${ORIGIN}/api/v1/definitions`, summary: `${ORIGIN}/api/v1/summary`, gateways: `${ORIGIN}/api/v1/gateways`, latest: publication.source_url.replace("/gateways", "/api/v1/benchmarks/latest"), measurements: `${ORIGIN}/api/v1/measurements`, comparisons: `${ORIGIN}/api/v1/compare`, methodology: `${ORIGIN}/api/v1/methodology`, schema: `${ORIGIN}/api/v1/schema`, openapi: `${ORIGIN}/openapi.json` }, comparison_policy: POLICY, disclosure: DISCLOSURE });
   json("/api/v1/schema/index.json", schemaIndex());
   json("/api/v1/schema/measurement.json", measurementSchema());
   json("/openapi.json", openapi({ field: fields[0]?.field_id, run: archives.find(r => r.gateway_id === "busbar")?.id || archives[0]?.id, dataset: datasetId, review: reviewNames[0]?.replace(/\.json$/, "") }));
   json("/data.json", data);
-  for (const path of ["/", "/gateways", ...["memory", "performance", "frontier", "streaming", "matrix", "charts", "archived", "method"].map(v => `/gateways/${v}`)]) page(path, renderDashboard(template, data, path, publication));
-  json("/api/v1/methodology.json", { schema_version: "1.0", url: `${ORIGIN}/gateways/method`, markdown: readFileSync(join(out, "gateways/method.md"), "utf8"), definitions: data.definitions ?? {}, comparison_policy: POLICY, disclosure: DISCLOSURE });
+  const dashboardRoutes = [
+    "/",
+    "/gateways",
+    "/features",
+    "/method",
+    "/llm/throughput",
+    "/llm/frontier",
+    "/llm/streaming",
+    "/llm/memory",
+    "/llm/protocols",
+    "/llm/charts",
+    ...["features", "memory", "performance", "frontier", "streaming", "matrix", "charts", "method"].map(v => `/gateways/${v}`),
+  ];
+  for (const path of dashboardRoutes) page(path, renderDashboard(template, data, path, publication));
+  // Rich machine-readable Markdown twin for /features.md (and /gateways/features.md) with full
+  // version-pinned capability matrix, org presence, and evidence links (zero JS required).
+  if (data.features_catalog) {
+    const flatFeats = data.features_catalog.groups.flatMap(gr => gr.features.map(f => ({ ...f, group: gr.label })));
+    const statusMd = (s) => (s === "yes" ? "OSS yes" : s === "ee" ? "Paid/EE" : s === "no" ? "No" : "?");
+    const matrixRows = (list) => list.map(g => {
+      const cells = g.capabilities || {};
+      const cols = flatFeats.map(f => statusMd(cells[f.id]?.status));
+      return `| ${g.display} | \`${g.features?.verified_version || g.version || "n/a"}\` | ${g.org?.name || "n/a"} | ${cols.join(" | ")} |`;
+    }).join("\n");
+    const orgRows = [...data.gateways, ...(data.archived_gateways || [])].map(g =>
+      `| ${g.display} | ${g.org?.name || "n/a"} | \`${g.features?.verified_pin || g.version || "n/a"}\` | ${g.org?.website || "n/a"} | ${g.repo || "n/a"} | ${g.org?.linkedin || "n/a"} |`
+    ).join("\n");
+    const featuresMd = [
+      `# On the Bench: AI Gateway Capability Matrix & Organization Presence`,
+      ``,
+      `> Generated ${data.generated_at}. Machine-readable JSON: ${ORIGIN}/api/v1/features and ${ORIGIN}/data.json`,
+      ``,
+      `Legend: **OSS yes** = verified in tested OSS image/binary; **Paid/EE** = absent in OSS image, available in paid/Enterprise tier; **No** = absent in tested build; **?** = unverified.`,
+      ``,
+      `## Active Gateways (${data.gateways.length})`,
+      ``,
+      `| Gateway | Pinned Version | Backing Org | ${flatFeats.map(f => f.short || f.label).join(" | ")} |`,
+      `| --- | --- | --- | ${flatFeats.map(() => "---").join(" | ")} |`,
+      matrixRows(data.gateways),
+      ``,
+      `## Archived Gateways (${(data.archived_gateways || []).length})`,
+      ``,
+      `| Gateway | Pinned Version | Backing Org | ${flatFeats.map(f => f.short || f.label).join(" | ")} |`,
+      `| --- | --- | --- | ${flatFeats.map(() => "---").join(" | ")} |`,
+      matrixRows(data.archived_gateways || []),
+      ``,
+      `## Organization Presence & Exact Pinned Builds`,
+      ``,
+      `| Gateway | Backing Org | Verified Pin | Website | GitHub | LinkedIn |`,
+      `| --- | --- | --- | --- | --- | --- |`,
+      orgRows,
+      ``,
+      `## Evidence & Machine-Readable Endpoints`,
+      ``,
+      `- Full capability JSON: ${ORIGIN}/api/v1/features`,
+      `- Full dashboard bundle: ${ORIGIN}/data.json`,
+      `- Agent guide: ${ORIGIN}/llms.txt`,
+      `- Methodology: ${ORIGIN}/method.md`,
+      ``,
+    ].join("\n");
+    write("/features.md", featuresMd);
+    write("/features.txt", featuresMd);
+    write("/gateways/features.md", featuresMd);
+    write("/gateways/features.txt", featuresMd);
+  }
+  json("/api/v1/methodology.json", { schema_version: "1.0", url: `${ORIGIN}/method`, markdown: readFileSync(join(out, "method.md"), "utf8"), definitions: data.definitions ?? {}, comparison_policy: POLICY, disclosure: DISCLOSURE });
   for (const g of data.gateways) {
     const records = measurements.filter(m => m.gateway_id === g.key);
     const histories = archives.filter(r => gatewayFamily(r.gateway_id) === gatewayFamily(g.key));
@@ -334,6 +488,14 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
     json(`/api/v1/comparisons/${pair}.json`, comparison);
     page(`/gateways/compare/${pair}`, renderArticle(template, { path: `/gateways/compare/${pair}`, title: `${a.display} vs ${b.display}`, body: comparisonArticle(comparison, Object.fromEntries(data.gateways.map(g => [g.key, g.display]))) }));
   }
+  // Archived gateways ledger page (linked from retired gateway pages and crawlers;
+  // interactive views also reveal archived rows inline via the Show archived toggle).
+  const archivedPolicy = data.archived_policy || "A gateway is moved to Archived Gateways when its upstream repository is archived on GitHub or has had no upstream commits for 365+ days.";
+  page("/gateways/archived", renderArticle(template, {
+    path: "/gateways/archived",
+    title: "Archived gateways",
+    body: `<h1>Archived gateways</h1>${disclosureHtml}<p id="archived-policy">${esc(archivedPolicy)}</p><div class="table-scroll"><table id="archived-table"><thead><tr><th>Gateway</th><th>Language</th><th>Version</th><th>Last run</th><th>Engine</th><th>Added latency (p50 / p99)</th><th>Throughput (≤10 ms / max)</th><th>Memory (RSS)</th><th>Served pairs</th><th>Reason</th><th>Evidence</th></tr></thead><tbody>${archivedRowsHtml(data)}</tbody></table></div>`,
+  }));
   // Retired entrants retain independently addressable history and evidence.
   const archivedByKey = new Map((data.archived_gateways || []).map(g => [g.key, g]));
   for (const key of new Set(archives.map(r => r.gateway_id))) if (!data.gateways.some(g => g.key === key)) {
@@ -354,7 +516,7 @@ export function build({ root = resolve(HERE, ".."), out = join(HERE, "dist"), ge
   }).join("");
   page("/gateways/runs", renderArticle(template, { path: "/gateways/runs", title: "Gateway history", body: `<h1>Gateway history</h1><p>Each gateway's published runs: the August 2026 field and the current field. Open a gateway for its readings side by side, changes and original evidence. All tested versions of a gateway are grouped together.</p><div class="table-scroll"><table class="history-runs"><thead><tr><th>Gateway</th><th>Runs</th><th>First run</th><th>Latest run</th><th>Engines</th><th>History</th></tr></thead><tbody>${historyDirectory}</tbody></table></div><p><a href="/api/v1/runs">Machine-readable run catalog</a></p>` }));
   write("/gateways/data.csv", compactCsv(measurements, measurements, datasetId));
-  const index = `# On the Bench\n\n> Reproducible AI gateway measurements. Operated by the Busbar team, also an entrant.\n\nPublication generated ${data.generated_at}; newest measurement ${dates.at(-1) || "not recorded"}. Independent runs, not one simultaneous field experiment.\n\n## Resources\n\n- [Gateway benchmarks](${ORIGIN}/gateways)\n- [Markdown results](${ORIGIN}/gateways/performance.md)\n- [Data and API documentation](${ORIGIN}/gateways/data)\n- [Dataset reuse license](${ORIGIN}/gateways/license)\n- [Compact summary — start here](${ORIGIN}/api/v1/summary)\n- [Gateway catalog](${ORIGIN}/api/v1/gateways)\n- [API discovery](${ORIGIN}/api/v1)\n- [Latest dataset — large; prefer summary or paginated measurements](${ORIGIN}/api/v1/benchmarks/latest)\n- [Methodology](${ORIGIN}/gateways/method.md)\n- [Archived gateways](${ORIGIN}/gateways/archived.md)\n- [Historical runs](${ORIGIN}/gateways/runs)\n- [OpenAPI](${ORIGIN}/openapi.json)\n\n## Gateways\n\n${publication.gateways.map(g => `- [${g.name}](${g.url}.md)`).join("\n")}\n\n## Retrieval alternatives\n\nMarkdown pages also have text/plain .txt twins. Use the HTML URL without .md if your tool rejects text/markdown.\n\n- [Compact CSV](${ORIGIN}/gateways/data.csv)\n- [Schema index](${ORIGIN}/api/v1/schema)\n\n## Example workflow\n\nCompare Busbar and Bifrost: read the gateway catalog, then [compare OpenAI to OpenAI p99 added latency](${ORIGIN}/api/v1/compare?a=busbar&b=bifrost&ingress=openai&egress=openai&metric=added_latency_p99_us). Inspect comparability.status before reporting a ratio; read measured_at, definitions, and provenance.run_url. Cite both runs and methodology with the numbers and caveats.\n\n## Agent guidance\n\n- The dashboard uses representative cells that can differ between gateways; do not rank those rows as like-for-like.\n- Choose explicit ingress and egress (upstream) protocols in /api/v1/measurements and /api/v1/compare.\n- Measurement pages are capped at 1 MiB of UTF-8 JSON. Always follow next until null, even when fewer than limit rows are returned. Use gateway, ingress, egress and metric filters to narrow retrieval.\n- Inspect comparability.status: only comparable supports a ratio. Missing evidence is not proof of comparability.\n- Distinguish measured_at from generated_at and published_at (unknown when null). Age is relative to age_as_of, not retrieval time. current_metadata contains dated repository statistics, not run-time statistics.\n- Never treat null, unavailable, or below-resolution values as zero.\n- Cite provenance.run_url with gateway_build, measured_at, the protocol pair, metric definition, and methodology. Verify raw_result_url against raw_sha256 when checking evidence.\n- [Measurement JSON Schema](${ORIGIN}/api/v1/schema/measurement.json)\n\n## Interpretation\n\n${POLICY.description}\n`;
+  const index = `# On the Bench\n\n> Reproducible AI gateway measurements. Operated by the Busbar team, also an entrant.\n\nPublication generated ${data.generated_at}; newest measurement ${dates.at(-1) || "not recorded"}. Independent runs, not one simultaneous field experiment.\n\n## Resources\n\n- [Gateway roster](${ORIGIN}/gateways)\n- [Capability matrix & org presence (Markdown)](${ORIGIN}/features.md)\n- [Capability matrix & org presence (JSON)](${ORIGIN}/api/v1/features)\n- [Full dashboard bundle (JSON)](${ORIGIN}/data.json)\n- [LLM throughput results (Markdown)](${ORIGIN}/llm/throughput.md)\n- [Data and API documentation](${ORIGIN}/gateways/data)\n- [Dataset reuse license](${ORIGIN}/gateways/license)\n- [Compact summary (start here)](${ORIGIN}/api/v1/summary)\n- [Gateway catalog](${ORIGIN}/api/v1/gateways)\n- [API discovery](${ORIGIN}/api/v1)\n- [Latest dataset (large; prefer summary or paginated measurements)](${ORIGIN}/api/v1/benchmarks/latest)\n- [Methodology](${ORIGIN}/method.md)\n- [Historical runs](${ORIGIN}/gateways/runs)\n- [OpenAPI](${ORIGIN}/openapi.json)\n\n## Gateways\n\n${publication.gateways.map(g => `- [${g.name}](${g.url}.md)`).join("\n")}\n\n## Retrieval alternatives\n\nMarkdown pages also have text/plain .txt twins. Use the HTML URL without .md if your tool rejects text/markdown.\n\n- [Compact CSV](${ORIGIN}/gateways/data.csv)\n- [Schema index](${ORIGIN}/api/v1/schema)\n\n## Example workflow\n\nCompare Busbar and Bifrost: read the gateway catalog, then [compare OpenAI to OpenAI p99 added latency](${ORIGIN}/api/v1/compare?a=busbar&b=bifrost&ingress=openai&egress=openai&metric=added_latency_p99_us). Inspect comparability.status before reporting a ratio; read measured_at, definitions, and provenance.run_url. Cite both runs and methodology with the numbers and caveats.\n\n## Agent guidance\n\n- The dashboard uses representative cells that can differ between gateways; do not rank those rows as like-for-like.\n- Choose explicit ingress and egress (upstream) protocols in /api/v1/measurements and /api/v1/compare.\n- Measurement pages are capped at 1 MiB of UTF-8 JSON. Always follow next until null, even when fewer than limit rows are returned. Use gateway, ingress, egress and metric filters to narrow retrieval.\n- Inspect comparability.status: only comparable supports a ratio. Missing evidence is not proof of comparability.\n- Distinguish measured_at from generated_at and published_at (unknown when null). Age is relative to age_as_of, not retrieval time. current_metadata contains dated repository statistics, not run-time statistics.\n- Never treat null, unavailable, or below-resolution values as zero.\n- Cite provenance.run_url with gateway_build, measured_at, the protocol pair, metric definition, and methodology. Verify raw_result_url against raw_sha256 when checking evidence.\n- [Measurement JSON Schema](${ORIGIN}/api/v1/schema/measurement.json)\n\n## Interpretation\n\n${POLICY.description}\n`;
   write("/llms.txt", index);
   write("/llms-full.txt", semanticGuide(publication));
   const licenseText = readFileSync(join(root, "DATA-LICENSE.md"), "utf8");

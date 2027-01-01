@@ -48,7 +48,19 @@ async function storedFieldWithdrawn(env, id, shas) {
   return namesWithdrawn(await env.PUBLICATIONS?.get(`fields/${id}`), shas) || namesWithdrawn(await env.PUBLICATIONS?.get(`field-evidence/${id}`), shas);
 }
 const WITHDRAWN = () => error(410, "This publication includes withdrawn runs and is unavailable.");
-const dashboard = new Set(["/", "/gateways", ...["memory", "performance", "frontier", "streaming", "matrix", "charts", "archived", "method"].map(v => `/gateways/${v}`)]);
+const dashboard = new Set([
+  "/",
+  "/gateways",
+  "/features",
+  "/method",
+  "/llm/throughput",
+  "/llm/frontier",
+  "/llm/streaming",
+  "/llm/memory",
+  "/llm/protocols",
+  "/llm/charts",
+  ...["features", "memory", "performance", "frontier", "streaming", "matrix", "charts", "method"].map(v => `/gateways/${v}`),
+]);
 // `blank`: an HTML form submits the fields its reader left empty.
 function parameters(url, allowed, { blank = false } = {}) {
   for (const [key, value] of url.searchParams) {
@@ -97,6 +109,9 @@ async function route(request, env) {
   if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405, headers: { Allow: "GET, HEAD, OPTIONS" } });
   if (path.length > 500 || url.search.length > 2000) return error(400, "Request URL too long");
   if (path.length > 1 && path.endsWith("/")) { url.pathname = path.slice(0, -1); return Response.redirect(url.href, 308); }
+  if (path === "/llm") { url.pathname = "/llm/throughput"; return Response.redirect(url.href, 308); }
+  if (path === "/archived") { url.pathname = "/gateways/archived"; return Response.redirect(url.href, 308); }
+  if (path === "/methodology" || path === "/methodology.md") { url.pathname = path.replace("methodology", "method"); return Response.redirect(url.href, 308); }
   if (path === "/gateways/methodology" || path === "/gateways/methodology.md") { url.pathname = path.replace("methodology", "method"); return Response.redirect(url.href, 308); }
   // Tab names from older links, the same list as VIEW_ALIASES in app.js.
   if (/^\/gateways\/(results|peak|matched|passthrough|translation)$/.test(path)) { url.pathname = "/gateways/performance"; return Response.redirect(url.href, 308); }
@@ -317,7 +332,7 @@ async function route(request, env) {
   if (path === "/api/v1") asset = "/api/v1/index.json";
   else if (path === "/api/v1/schema") asset = "/api/v1/schema/index.json";
   else if (/^\/api\/v1\/(?:fields\/field-[a-f0-9]{64}|releases)$/.test(path)) asset += ".json";
-  else if (/^\/api\/v1\/(definitions|summary|gateways|methodology|benchmarks\/latest|gateways\/[a-z0-9-]+|benchmarks\/(?:dataset-[a-f0-9]{64}|run-[a-z0-9-]+-[a-f0-9]{64}))$/.test(path)) asset += ".json";
+  else if (/^\/api\/v1\/(definitions|summary|gateways|features|methodology|benchmarks\/latest|gateways\/[a-z0-9-]+|benchmarks\/(?:dataset-[a-f0-9]{64}|run-[a-z0-9-]+-[a-f0-9]{64}))$/.test(path)) asset += ".json";
   else if (path === "/") asset = "/index.html";
   else if (!path.split("/").at(-1).includes(".")) asset += ".html";
   const response = await env.ASSETS.fetch(new Request(ORIGIN + asset));

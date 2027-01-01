@@ -1,0 +1,474 @@
+{
+  "schema_version": "1.0",
+  "gateway": "gomodel",
+  "verified_version": "0.2.15",
+  "verified_pin": "enterpilot/gomodel:0.2.15@sha256:b7469315b04c681b24ba004a484f77aa4dc5c0d9578d7819eeafdfcdd9c768ac",
+  "source_ref": "https://github.com/ENTERPILOT/GOModel/tree/v0.2.15",
+  "audited_at": "2026-12-29",
+  "features": {
+    "mcp": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in MCP gateway aggregating upstream MCP servers at /mcp and /mcp/:server with per-key tool visibility, OAuth sign-in, and usage tracking.",
+      "config_surface": "MCP_ENABLED (/mcp, /mcp/:server)",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/mcpgateway/service.go",
+      "evidence_label": "internal/mcpgateway/service.go"
+    },
+    "a2a": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A protocol routing or Agent Card discovery in GoModel v0.2.15.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
+      "evidence_label": "internal/server/http.go"
+    },
+    "ag_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AG-UI protocol mediation in GoModel v0.2.15.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
+      "evidence_label": "internal/server/http.go"
+    },
+    "vercel_ui_stream": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream codec in GoModel v0.2.15.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
+      "evidence_label": "internal/server/http.go"
+    },
+    "acp_commerce": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout session or delegated payment routes in internal/server/http.go at v0.2.15.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
+      "evidence_label": "internal/server/http.go"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC routes in internal/server/http.go at v0.2.15.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
+      "evidence_label": "internal/server/http.go"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in internal/server/http.go at v0.2.15.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
+      "evidence_label": "internal/server/http.go"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification middleware in internal/server/http.go at v0.2.15.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
+      "evidence_label": "internal/server/http.go"
+    },
+    "realtime_ws": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native bidirectional WebSocket proxying for /v1/realtime and /v1/realtime/translations across OpenAI, xAI, and Azure OpenAI.",
+      "config_surface": "GET /v1/realtime + /v1/realtime/translations",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/realtime/proxy.go",
+      "evidence_label": "internal/realtime/proxy.go"
+    },
+    "webrtc_realtime": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native WebRTC realtime call signaling and ephemeral session endpoints (POST /v1/realtime/calls, /v1/realtime/client_secrets, /v1/realtime/translations/calls).",
+      "config_surface": "POST /v1/realtime/calls + /v1/realtime/client_secrets",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
+      "evidence_label": "internal/server/http.go"
+    },
+    "embeddings": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OpenAI-compatible POST /v1/embeddings endpoint with usage tracking and access control.",
+      "config_surface": "POST /v1/embeddings",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/embedding/embedding.go",
+      "evidence_label": "internal/embedding/embedding.go"
+    },
+    "audio_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OpenAI-compatible TTS and STT endpoints (/v1/audio/speech, /v1/audio/transcriptions, /v1/audio/translations, /v1/audio/voices).",
+      "config_surface": "POST /v1/audio/{speech,transcriptions,translations}",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
+      "evidence_label": "internal/server/http.go"
+    },
+    "images_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OpenAI-compatible image generation and editing endpoints (POST /v1/images/generations, POST /v1/images/edits).",
+      "config_surface": "POST /v1/images/{generations,edits}",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
+      "evidence_label": "internal/server/http.go"
+    },
+    "batch_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Asynchronous OpenAI /v1/batches + /v1/files and Anthropic /v1/messages/batches endpoints with lifecycle management.",
+      "config_surface": "/v1/batches, /v1/files, /v1/messages/batches",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/batch/store.go",
+      "evidence_label": "internal/batch/store.go"
+    },
+    "rerank_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No rerank route implemented in v0.2.15 (internal/providers/assetfeed/assetfeed.go notes GoModel has no rerank route).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/providers/assetfeed/assetfeed.go",
+      "evidence_label": "assetfeed/assetfeed.go"
+    },
+    "decisions_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native POST /v1/decisions (OpenAI Decisions / Jev) and POST /v1/systemone (System One) handlers in internal/server/decisions_handler.go and systemone_handler.go.",
+      "config_surface": "/v1/decisions, /v1/systemone",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/decisions_handler.go",
+      "evidence_label": "GoModel v0.2.15 decisions_handler.go"
+    },
+    "prompt_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Tracks CachedTokens and cache read/write pricing across providers, with prompt-cache affinity preserved across sticky sessions and key rotation.",
+      "config_surface": "CachedTokens + session_affinity",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/core/types.go",
+      "evidence_label": "internal/core/types.go"
+    },
+    "raw_passthrough": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in provider-native passthrough routes at /p/{provider}/{endpoint} (ENABLE_PASSTHROUGH_ROUTES) with per-key passthrough access scoping and request logging.",
+      "config_surface": "ENABLE_PASSTHROUGH_ROUTES, /p/{provider}/*",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/passthrough_service.go",
+      "evidence_label": "GoModel v0.2.15 passthrough_service.go"
+    },
+    "fallbacks_retries": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Automated upstream retries with backoff (internal/llmclient/retry_wait.go) and cross-model/cross-provider virtual-model failover chains.",
+      "config_surface": "virtual_models[].failover + retry config",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/virtualmodels/failover.go",
+      "evidence_label": "internal/virtualmodels/failover.go"
+    },
+    "load_balancing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Weighted round-robin, lowest-cost, failover, and session-sticky load balancing across virtual-model targets plus multi-key rotation.",
+      "config_surface": "virtual_models[].strategy (round_robin / cost / failover)",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/virtualmodels/balancer.go",
+      "evidence_label": "internal/virtualmodels/balancer.go"
+    },
+    "response_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in deterministic exact-match response cache (in-memory or Redis, including SSE stream caching).",
+      "config_surface": "cache.response.simple",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/responsecache/simple.go",
+      "evidence_label": "internal/responsecache/simple.go"
+    },
+    "semantic_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in embedding/vector similarity semantic cache supporting pgvector, Qdrant, Pinecone, and Weaviate backends.",
+      "config_surface": "cache.response.semantic (pgvector/qdrant/pinecone/weaviate)",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/responsecache/semantic.go",
+      "evidence_label": "internal/responsecache/semantic.go"
+    },
+    "circuit_breakers": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in per-provider circuit breaker with failure thresholds and cooldown recovery.",
+      "config_surface": "resilience.circuit_breaker",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/llmclient/circuit_breaker.go",
+      "evidence_label": "internal/llmclient/circuit_breaker.go"
+    },
+    "data_residency": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No tenant region-pinning or geographic data-residency routing constraint engine in GoModel v0.2.15 virtual-model routing.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/virtualmodels/types.go",
+      "evidence_label": "internal/virtualmodels/types.go"
+    },
+    "semantic_routing": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Absent in OSS v0.2.15; GoModel Pro adds capability-aware difficulty classification and multi-objective smart routing (strategy: intelligent).",
+      "config_surface": "GoModel Pro: virtual_models[].strategy = intelligent",
+      "evidence_url": "https://gomodel.enterpilot.io/pro/intelligent-routing",
+      "evidence_label": "GoModel Pro: Intelligent Routing"
+    },
+    "canary_shadow": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Percentage traffic splitting across virtual-model targets via targets[].weight under weighted round_robin; no async request shadowing.",
+      "config_surface": "virtual_models[].targets[].weight",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/virtualmodels/types.go",
+      "evidence_label": "internal/virtualmodels/types.go"
+    },
+    "prompt_templates": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in systemprompt guardrail plugin injecting or decorating server-side system prompts per workflow.",
+      "config_surface": "guardrails: system_prompt (builtin/systemprompt)",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/plugins/builtin/systemprompt/systemprompt.go",
+      "evidence_label": "builtin/systemprompt/systemprompt.go"
+    },
+    "rate_limits": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Per-user-path, provider, and model RPM, TPM, and in-flight concurrency rate limiting.",
+      "config_surface": "rate_limits (RPM / TPM / concurrency)",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/ratelimit/limiter.go",
+      "evidence_label": "internal/ratelimit/limiter.go"
+    },
+    "cost_budget_caps": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Real-time token cost calculation and hard USD spend budget enforcement per user_path, label, or provider (billed-cost markup budgets require Pro).",
+      "config_surface": "budgets (USD spend caps)",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/budget/service.go",
+      "evidence_label": "internal/budget/service.go"
+    },
+    "guardrails_hooks": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in guardrail engine and Go plugin framework (llmjudge, llmaltering, presidio, systemprompt, stringreplace, tagreplace, headeredit) across prompts, responses, and streams.",
+      "config_surface": "guardrails + pluginapi",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/guardrails/service.go",
+      "evidence_label": "internal/guardrails/service.go"
+    },
+    "pii_redaction": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Microsoft Presidio PII detection, placeholder masking, and streaming restoration plugin.",
+      "config_surface": "guardrails: presidio (builtin/presidio)",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/plugins/builtin/presidio/plugin.go",
+      "evidence_label": "builtin/presidio/plugin.go"
+    },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No cryptographic SHA-256 MCP tool pinning or schema drift quarantine in internal/mcpgateway/tool_catalog.go at GoModel v0.2.15.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/mcpgateway/tool_catalog.go",
+      "evidence_label": "internal/mcpgateway/tool_catalog.go"
+    },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A protocol routing or Agent Card cryptographic signature verification in GoModel v0.2.15.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
+      "evidence_label": "GoModel v0.2.15 server/http.go"
+    },
+    "virtual_keys_rbac": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Managed scoped virtual API keys (authkeys), hierarchical user_path model/API access policies (users), and admin route permission scopes (IdP group-mapped RBAC extends this in Pro).",
+      "config_surface": "authkeys + user_path + admin permissions",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/authkeys/service.go",
+      "evidence_label": "internal/authkeys/service.go"
+    },
+    "sso_oidc_jwt": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Absent in OSS v0.2.15 (master/API keys only); GoModel Pro adds OIDC and SAML 2.0 single sign-on with group-to-user-path mapping.",
+      "config_surface": "GoModel Pro: extensions.sso (OIDC / SAML 2.0)",
+      "evidence_url": "https://gomodel.enterpilot.io/pro/sso",
+      "evidence_label": "GoModel Pro: OIDC & SAML SSO"
+    },
+    "fapi_oauth21": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "MCP upstream authorization enforces OAuth 2.1 with mandatory S256 PKCE, RFC 9728 Protected Resource Metadata discovery, RFC 8414, and RFC 8707 resource indicators.",
+      "config_surface": "mcpgateway OAuth 2.1 (S256 PKCE + RFC 9728)",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/mcpgateway/oauth_discovery.go",
+      "evidence_label": "mcpgateway/oauth_discovery.go"
+    },
+    "scim_provisioning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No SCIM 2.0 user/group provisioning routes mounted in GoModel v0.2.15 (OSS or Pro).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/admin/routes.go",
+      "evidence_label": "internal/admin/routes.go"
+    },
+    "mtls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Supports mutual TLS client-certificate authentication on both the inbound HTTPS listener (servertls) and outbound provider HTTP clients (httpclient/tls).",
+      "config_surface": "server.tls (client_ca) + http.tls (client_cert/key)",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/servertls/servertls.go",
+      "evidence_label": "internal/servertls/servertls.go"
+    },
+    "pqc_tls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Dockerfile compiles with golang:1.27.5-alpine3.24 and sets no CurvePreferences override disabling Go 1.24+'s default TLS 1.3 X25519MLKEM768 hybrid key exchange.",
+      "config_surface": "Go 1.27.5 crypto/tls default X25519MLKEM768",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/Dockerfile",
+      "evidence_label": "GoModel v0.2.15 Dockerfile"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound caller AWS SigV4 authentication middleware in internal/server/http.go at GoModel v0.2.15.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
+      "evidence_label": "internal/server/http.go"
+    },
+    "secrets_vault": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS v0.2.15 resolves only ${env:...} and ${file:...} references; GoModel Pro adds ${vault:...} for HashiCorp Vault, AWS Secrets Manager, GCP Secret Manager, and Azure Key Vault with KMS wrapping.",
+      "config_surface": "GoModel Pro: extensions.vaults (${vault:...})",
+      "evidence_url": "https://gomodel.enterpilot.io/pro/overview",
+      "evidence_label": "GoModel Pro: Overview (Vaults)"
+    },
+    "audit_siem": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Persists request and authentication logs in SQLite/PostgreSQL/MongoDB (/admin/request-logs, /admin/live/logs SSE) and sends HMAC-signed budget webhook alerts, but has no immutable audit log or streaming SIEM/S3/Splunk/Datadog/Kafka exporter in v0.2.15.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/requestlog/logger.go",
+      "evidence_label": "internal/requestlog/logger.go"
+    },
+    "tamper_evident_audit": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Persists request and authentication logs in SQLite/PostgreSQL/MongoDB without cryptographically hash-chained or signed tamper-evident audit records.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/request_log.go",
+      "evidence_label": "GoModel v0.2.15 request_log.go"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Uses compiled-in Go plugin hooks (ext/ and internal/server/plugin_chains.go) with no cryptographically signed dynamic plugin loader in v0.2.15.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/plugin_chains.go",
+      "evidence_label": "GoModel v0.2.15 plugin_chains.go"
+    },
+    "fips_140_3": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No validated FIPS 140-3 crypto module build option published for GoModel v0.2.15.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/.goreleaser.yaml",
+      "evidence_label": ".goreleaser.yaml"
+    },
+    "otlp_tracing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native OpenTelemetry OTLP trace and metric export over gRPC or HTTP/protobuf.",
+      "config_surface": "OTEL_TRACES_EXPORTER / OTEL_EXPORTER_OTLP_*",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/telemetry/exporters.go",
+      "evidence_label": "internal/telemetry/exporters.go"
+    },
+    "prometheus_metrics": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Prometheus /metrics scrape endpoint with optional bearer auth.",
+      "config_surface": "METRICS_ENABLED (/metrics)",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/observability/metrics.go",
+      "evidence_label": "internal/observability/metrics.go"
+    },
+    "web_admin_ui": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Embedded Svelte admin dashboard UI compiled into the official release binary and Docker image.",
+      "config_surface": "ADMIN_ENDPOINTS_ENABLED + embedded dashboard",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/admin/dashboard/dashboard.go",
+      "evidence_label": "internal/admin/dashboard/dashboard.go"
+    },
+    "zero_db": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Runs as a single Go binary with embedded SQLite and no required external Postgres, MongoDB, or Redis database.",
+      "config_surface": "single binary (embedded SQLite default)",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/Dockerfile",
+      "evidence_label": "Dockerfile (v0.2.15)"
+    },
+    "signed_sbom": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Release workflow (.goreleaser.yaml / release.yml) publishes only SHA256 checksums.txt with no Cosign/Sigstore/GPG signatures and no SBOM or SLSA provenance.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/.goreleaser.yaml",
+      "evidence_label": ".goreleaser.yaml (v0.2.15)"
+    },
+    "hot_reload": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Zero-downtime live reload of config.yaml and secret references via SIGHUP, gomodel reload CLI, and secret file watchers.",
+      "config_surface": "SIGHUP / gomodel reload / secret_rotation",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/app/secret_rotation.go",
+      "evidence_label": "internal/app/secret_rotation.go"
+    },
+    "admin_config_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Admin REST API (/admin/*, enabled via ADMIN_ENDPOINTS_ENABLED) for live programmatic auth-key CRUD (POST /admin/auth-keys, PUT /admin/auth-keys/:id/*), access policies, and usage/budget inspection without restarts.",
+      "config_surface": "/admin/* REST API (ADMIN_ENDPOINTS_ENABLED)",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/admin/handler_authkeys.go",
+      "evidence_label": "GoModel v0.2.15 handler_authkeys.go"
+    },
+    "grpc_transport": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No gRPC proxy, ingress listener, or gRPC plugin transport (gRPC is used only as an outbound OTLP telemetry exporter).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/internal/server/http.go",
+      "evidence_label": "internal/server/http.go"
+    },
+    "air_gapped": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Single Go binary with embedded SQLite, embedded Svelte dashboard, virtual keys, budgets, rate limits, and observability running completely air-gapped with zero vendor cloud control plane or phone-home license check.",
+      "config_surface": "config.yaml + embedded SQLite",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/blob/v0.2.15/Dockerfile",
+      "evidence_label": "GOModel v0.2.15 Dockerfile"
+    },
+    "linux_binary": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official Linux x86_64 and ARM64 GitHub release binaries (gomodel_0.2.15_linux_amd64.tar.gz, gomodel_0.2.15_linux_arm64.tar.gz) plus multi-arch container image enterpilot/gomodel:0.2.15.",
+      "config_surface": "gomodel_0.2.15_linux_{amd64,arm64}.tar.gz, enterpilot/gomodel:0.2.15",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/releases/tag/v0.2.15",
+      "evidence_label": "GoModel v0.2.15 release"
+    },
+    "macos_native": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official prebuilt native macOS binaries (gomodel_0.2.15_darwin_arm64.tar.gz, gomodel_0.2.15_darwin_amd64.tar.gz) published on GitHub Releases v0.2.15.",
+      "config_surface": "gomodel_0.2.15_darwin_{arm64,amd64}.tar.gz",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/releases/tag/v0.2.15",
+      "evidence_label": "GoModel v0.2.15 release"
+    },
+    "windows_native": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official prebuilt native Windows binaries (gomodel_0.2.15_windows_amd64.zip, gomodel_0.2.15_windows_arm64.zip) published on GitHub Releases v0.2.15.",
+      "config_surface": "gomodel_0.2.15_windows_{amd64,arm64}.zip",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/releases/tag/v0.2.15",
+      "evidence_label": "GoModel v0.2.15 release"
+    },
+    "kubernetes_helm": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official Kubernetes Helm chart bundled in helm/ (Chart.yaml, values.yaml, values.schema.json, optional HTTPRoute).",
+      "config_surface": "helm/ (Chart.yaml)",
+      "evidence_url": "https://github.com/ENTERPILOT/GOModel/tree/v0.2.15/helm",
+      "evidence_label": "GoModel v0.2.15 helm/"
+    }
+  }
+}

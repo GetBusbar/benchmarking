@@ -1,0 +1,474 @@
+{
+  "schema_version": "1.0",
+  "gateway": "aisix",
+  "verified_version": "1.15.0",
+  "verified_pin": "ghcr.io/api7/aisix:1.15.0@sha256:bb24acce62a70091972c4dfd8b1befdd55325ec5f9deeb0d4a127d3c55e83b28",
+  "source_ref": "https://github.com/api7/aisix/tree/v1.15.0",
+  "audited_at": "2026-12-29",
+  "features": {
+    "mcp": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native MCP gateway at /mcp and /mcp/:server with Streamable HTTP transport, per-caller tool ACLs, and OpenAPI-to-MCP exposure.",
+      "config_surface": "mcp_servers / mcp_policies (resources.yaml)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-mcp/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-mcp/lib.rs"
+    },
+    "a2a": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native Agent-to-Agent (A2A) gateway at /a2a/:agent with agent card discovery/URL rewriting and JSON-RPC 2.0 bridging.",
+      "config_surface": "a2a_agents (resources.yaml) / /a2a/:agent",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-a2a/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-a2a/lib.rs"
+    },
+    "ag_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AG-UI event stream mediation in AISIX v1.15.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/lib.rs"
+    },
+    "vercel_ui_stream": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream codec in api7/aisix v1.15.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/src/lib.rs"
+    },
+    "acp_commerce": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout session or delegated payment endpoints in aisix-proxy/src/lib.rs at v1.15.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/lib.rs"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC mediation in aisix-proxy/src/lib.rs at v1.15.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/lib.rs"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in aisix-proxy/src/lib.rs (or aisix-a2a) at v1.15.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/lib.rs"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification in aisix-proxy/src/lib.rs at v1.15.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/lib.rs"
+    },
+    "realtime_ws": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native bidirectional WebSocket proxying for OpenAI /v1/realtime and /api-ws/v1/inference.",
+      "config_surface": "GET /v1/realtime (WebSocket)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/realtime.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/realtime.rs"
+    },
+    "webrtc_realtime": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No WebRTC media or SDP signaling transport in AISIX v1.15.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/realtime.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/realtime.rs"
+    },
+    "embeddings": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "First-class POST /v1/embeddings across OpenAI, Azure OpenAI, Bedrock, Vertex, Cohere, Jina, and NVIDIA.",
+      "config_surface": "POST /v1/embeddings",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/embeddings.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/embeddings.rs"
+    },
+    "audio_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "First-class audio TTS and STT endpoints at /v1/audio/speech, /v1/audio/transcriptions, and /v1/audio/translations.",
+      "config_surface": "POST /v1/audio/{speech,transcriptions,translations}",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/audio.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/audio.rs"
+    },
+    "images_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "First-class image generation and editing endpoints at /v1/images/generations and /v1/images/edits.",
+      "config_surface": "POST /v1/images/{generations,edits}",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/images.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/images.rs"
+    },
+    "batch_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "First-class async batch inference and file endpoints (/v1/batches, /v1/files, plus /v1/fine_tuning/jobs and /v1/videos).",
+      "config_surface": "/v1/batches, /v1/files",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/jobs.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/jobs.rs"
+    },
+    "rerank_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "First-class document reranking endpoint at POST /v1/rerank across Cohere, Jina, NVIDIA, and OpenAI-compatible rerankers.",
+      "config_surface": "POST /v1/rerank",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/rerank.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/rerank.rs"
+    },
+    "decisions_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native POST /v1/decisions and POST /v1/systemone structured decision endpoints in crates/aisix-proxy/src/decisions.rs.",
+      "config_surface": "/v1/decisions, /v1/systemone",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/decisions.rs",
+      "evidence_label": "AISIX v1.15.0 decisions.rs"
+    },
+    "prompt_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Provider-side prompt cache control passthrough (cache_control) and cached-token usage accounting (cached_tokens, cache_read_input_tokens).",
+      "config_surface": "aisix-gateway bridge cache_control / usage accounting",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-gateway/src/bridge.rs",
+      "evidence_label": "aisix v1.15.0 aisix-gateway/bridge.rs"
+    },
+    "raw_passthrough": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native /passthrough/* path-prefix and host-based passthrough routes (PassthroughRoute) forwarding arbitrary upstream REST paths under gateway auth and observability.",
+      "config_surface": "passthrough_routes, /passthrough/*",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/passthrough_route.rs",
+      "evidence_label": "AISIX v1.15.0 passthrough_route.rs"
+    },
+    "fallbacks_retries": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Priority-tiered upstream failover, automatic retries with backoff, and cross-provider fallback chains on virtual models.",
+      "config_surface": "models[].routing (failover, priority tiers)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-core/src/models/routing.rs",
+      "evidence_label": "aisix v1.15.0 models/routing.rs"
+    },
+    "load_balancing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Smooth weighted round-robin, ketama consistent hashing, least-cost, least-latency, and least-busy multi-target load balancing.",
+      "config_surface": "models[].routing.strategy (round_robin, consistent_hash, least_*)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-core/src/models/routing.rs",
+      "evidence_label": "aisix v1.15.0 models/routing.rs"
+    },
+    "response_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in L1 exact-match response caching backed by in-memory or Redis storage with per-policy TTL.",
+      "config_surface": "cache_policies (aisix-cache memory / redis)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-cache/src/cache.rs",
+      "evidence_label": "aisix v1.15.0 aisix-cache/cache.rs"
+    },
+    "semantic_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in L2 embedding-similarity semantic caching supporting in-process cosine scan (MemorySemanticCache) and Redis vector search.",
+      "config_surface": "cache_policies.semantic (memory / redis vector)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-cache/src/semantic.rs",
+      "evidence_label": "aisix v1.15.0 aisix-cache/semantic.rs"
+    },
+    "circuit_breakers": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Cross-request unhealthy-target cooldown and runtime status tracker honoring upstream Retry-After across all dispatch paths.",
+      "config_surface": "cooldown config / ModelRuntimeStatusTracker",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/cooldown.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/cooldown.rs"
+    },
+    "data_residency": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No dedicated geographic routing or tenant data-residency enforcement policy in AISIX v1.15.0 beyond static provider endpoint/region configuration.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-core/src/models/routing.rs",
+      "evidence_label": "aisix v1.15.0 models/routing.rs"
+    },
+    "semantic_routing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in virtual semantic router supporting embedding cosine-similarity route matching against examples or hosted decision-model classification.",
+      "config_surface": "models[].semantic (embedding_model / classifier)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-core/src/models/semantic.rs",
+      "evidence_label": "aisix v1.15.0 models/semantic.rs"
+    },
+    "canary_shadow": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Weighted percentage traffic splitting across virtual model targets via routing.targets[].weight (no async request mirroring/shadowing).",
+      "config_surface": "models[].routing.targets[].weight",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-core/src/models/routing.rs",
+      "evidence_label": "aisix v1.15.0 models/routing.rs"
+    },
+    "prompt_templates": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Supports static JSON body_overrides, not reusable server-side prompt templates or versioned system prompt decoration in v1.15.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-gateway/src/body_overrides.rs",
+      "evidence_label": "aisix v1.15.0 aisix-gateway/body_overrides.rs"
+    },
+    "rate_limits": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in request (RPM), token (TPM/TPD), and concurrency rate limiting backed by local in-memory or Redis stores.",
+      "config_surface": "rate_limit_policies (resources.yaml)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-ratelimit/src/limiter.rs",
+      "evidence_label": "aisix v1.15.0 aisix-ratelimit/limiter.rs"
+    },
+    "cost_budget_caps": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Spend accounting and hard dollar budget caps require AISIX Enterprise or AISIX Cloud control plane (OSS binary only enforces budget documents pushed by the commercial control plane).",
+      "config_surface": "AISIX Enterprise / Cloud budgets",
+      "evidence_url": "https://docs.api7.ai/ai-gateway/traffic-controls/budgets",
+      "evidence_label": "AISIX Enterprise budgets docs"
+    },
+    "guardrails_hooks": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in pre/post content guardrails (keyword, regex, PII, semantic screening, OpenAI Moderation, Bedrock, Azure Content Safety, Lakera, Aliyun, Presidio, custom script) plus aisix-hooks.",
+      "config_surface": "guardrails (resources.yaml)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-guardrails/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-guardrails/lib.rs"
+    },
+    "pii_redaction": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in native Rust PII detection and redaction crate (aisix-pii-core: SSN, email, Luhn credit cards, API keys, JWTs) plus Presidio integration.",
+      "config_surface": "guardrails (pii / presidio)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-pii-core/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-pii-core/lib.rs"
+    },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No cryptographic SHA-256 MCP tool pinning or schema drift quarantine in crates/aisix-mcp/src/lib.rs at v1.15.0 (supports per-caller tool ACLs).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-mcp/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-mcp/lib.rs"
+    },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Rewrites and serves /.well-known/agent-card.json in crates/aisix-a2a/src/bridge.rs with no AgentCardSignature JWS verification or card digest pinning.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-a2a/src/bridge.rs",
+      "evidence_label": "AISIX v1.15.0 aisix-a2a/bridge.rs"
+    },
+    "virtual_keys_rbac": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Scoped caller API keys (SHA-256 hashed, glob allowlists for models/MCP/A2A, expiry, rotation, team/user references); org-level RBAC management UI is in Enterprise/Cloud.",
+      "config_surface": "api_keys / teams / claim_mappings (resources.yaml)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-core/src/models/apikey.rs",
+      "evidence_label": "aisix v1.15.0 models/apikey.rs"
+    },
+    "sso_oidc_jwt": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native inbound OIDC/JWT bearer authentication with JWKS caching (Entra ID, Okta, Google Workspace, or any OIDC issuer) plus MCP OAuth login.",
+      "config_surface": "oidc_providers (resources.yaml)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-core/src/models/oidc_provider.rs",
+      "evidence_label": "aisix v1.15.0 models/oidc_provider.rs"
+    },
+    "fapi_oauth21": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Serves RFC 9728 OAuth 2.1 Protected Resource Metadata (/.well-known/oauth-protected-resource), RFC 8414 authorization server metadata, and PKCE authorization code flow for MCP.",
+      "config_surface": "/.well-known/oauth-protected-resource, /mcp/:server/oauth/*",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/mcp_oauth.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/mcp_oauth.rs"
+    },
+    "scim_provisioning": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Absent in OSS v1.15.0 data plane; SCIM 2.0 directory sync is part of AISIX Enterprise and AISIX Cloud control plane.",
+      "config_surface": "AISIX Enterprise SCIM 2.0 directory sync",
+      "evidence_url": "https://docs.api7.ai/ai-gateway/control-plane/scim-directory-sync",
+      "evidence_label": "AISIX SCIM directory sync docs"
+    },
+    "mtls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native upstream mTLS client certificates (upstream.tls.client_cert_file / client_key_file) and etcd/control-plane mTLS bundles (ingress listener TLS does not enforce client certs).",
+      "config_surface": "upstream.tls.client_cert_file / etcd.tls",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-core/src/config.rs",
+      "evidence_label": "aisix v1.15.0 aisix-core/config.rs"
+    },
+    "pqc_tls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Enables hybrid post-quantum TLS 1.3 key exchange (X25519MLKEM768, SecP256r1MLKEM768) by default via post_quantum_key_exchange and key_exchange_groups in crates/aisix-gateway/src/tls_policy.rs.",
+      "config_surface": "tls.post_quantum_key_exchange, tls.key_exchange_groups",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-gateway/src/tls_policy.rs",
+      "evidence_label": "AISIX v1.15.0 tls_policy.rs"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound caller AWS SigV4 verification in AISIX v1.15.0 (crates/aisix-gateway/src/aws_auth.rs signs outbound Bedrock requests only).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-gateway/src/aws_auth.rs",
+      "evidence_label": "aisix v1.15.0 aws_auth.rs"
+    },
+    "secrets_vault": {
+      "status": "no",
+      "tier": "2",
+      "summary": "OSS v1.15.0 resolves ${VAR} environment references in resources.yaml with no native HashiCorp Vault or cloud KMS/Secrets Manager client.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-server/src/export/secrets.rs",
+      "evidence_label": "aisix v1.15.0 export/secrets.rs"
+    },
+    "audit_siem": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in structured event/access log streaming exporters for Datadog Logs, Aliyun SLS, S3/GCS/Azure Blob object storage, and OTLP HTTP (admin control-plane audit history is in Enterprise/Cloud).",
+      "config_surface": "observability_exporters (datadog, aliyun_sls, object_store, otlp_http)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-obs/src/sink/mod.rs",
+      "evidence_label": "aisix v1.15.0 aisix-obs/sink/mod.rs"
+    },
+    "tamper_evident_audit": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Streams structured access and guardrail events to SIEM/object sinks in v1.15.0 without cryptographically hash-chained or signed tamper-evident audit records.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/tree/v1.15.0/crates/aisix-proxy/src",
+      "evidence_label": "AISIX v1.15.0 aisix-proxy/src"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Compiles policies and guardrails into the static Rust binary with no cryptographically signed dynamic plugin loader in v1.15.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/Cargo.toml",
+      "evidence_label": "AISIX v1.15.0 Cargo.toml"
+    },
+    "fips_140_3": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official v1.15.0-fips container images (ghcr.io/api7/aisix:1.15.0-fips) compiled with --features fips and --cfg aws_sdk_fips_only on the AWS-LC FIPS 4 module (aws-lc-fips-sys).",
+      "config_surface": "ghcr.io/api7/aisix:1.15.0-fips (--features fips)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/scripts/build-image-binary.sh",
+      "evidence_label": "aisix v1.15.0 build-image-binary.sh"
+    },
+    "otlp_tracing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native OpenTelemetry OTLP trace export with GenAI semantic attributes.",
+      "config_surface": "observability.tracing / observability_exporters (otlp_http)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-obs/src/trace.rs",
+      "evidence_label": "aisix v1.15.0 aisix-obs/trace.rs"
+    },
+    "prometheus_metrics": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Prometheus /metrics scrape endpoint on the dedicated metrics/status listener (:9090).",
+      "config_surface": "observability.metrics.prometheus (default :9090/metrics)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-obs/src/prometheus.rs",
+      "evidence_label": "aisix v1.15.0 aisix-obs/prometheus.rs"
+    },
+    "web_admin_ui": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS v1.15.0 ships only a read-only Admin REST API with OpenAPI/Scalar docs (aisix-admin); the full Web Management Console is part of AISIX Enterprise and AISIX Cloud.",
+      "config_surface": "AISIX Enterprise / Cloud console dashboard",
+      "evidence_url": "https://docs.api7.ai/ai-gateway",
+      "evidence_label": "AISIX AI Gateway docs"
+    },
+    "zero_db": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Runs as a single Rust binary from declarative config.yaml and resources.yaml with no external Postgres, MySQL, etcd, or Redis required.",
+      "config_surface": "resources_file: /etc/aisix/resources.yaml",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-etcd/src/file_source/yaml.rs",
+      "evidence_label": "aisix v1.15.0 file_source/yaml.rs"
+    },
+    "signed_sbom": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Release workflow signs ghcr.io/api7/aisix:1.15.0 with keyless Cosign (stored in ghcr.io/api7/notary), but explicitly sets provenance: false and publishes no SBOM or SLSA provenance.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/.github/workflows/docker-image.yml",
+      "evidence_label": "aisix v1.15.0 docker-image.yml"
+    },
+    "hot_reload": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Zero-downtime live reload of declarative resources.yaml on SIGHUP via atomic snapshot swap, plus live etcd watch mode.",
+      "config_surface": "SIGHUP reload on resources_file / etcd watch",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-etcd/src/file_source/mod.rs",
+      "evidence_label": "aisix v1.15.0 file_source/mod.rs"
+    },
+    "admin_config_api": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS v1.15.0 aisix-admin (:3001) is read-only GET inspection only (POST/PUT/DELETE return 405); a full programmatic write Control Plane Admin API is part of AISIX Enterprise and AISIX Cloud 1.15.0.",
+      "config_surface": "AISIX Enterprise / Cloud Admin API (v1.15.0)",
+      "evidence_url": "https://docs.api7.ai/ai-gateway/reference/cloud-admin-api",
+      "evidence_label": "AISIX 1.15.0 Control Plane Admin API docs"
+    },
+    "grpc_transport": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No gRPC proxy listener or gRPC AI/plugin transport in AISIX v1.15.0 (HTTP/REST and WebSocket only; etcd client uses internal gRPC solely for config sync).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/crates/aisix-proxy/src/lib.rs",
+      "evidence_label": "aisix v1.15.0 aisix-proxy/lib.rs"
+    },
+    "air_gapped": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "OSS binary runs full proxy, declarative YAML or local etcd config, API key auth, rate limits, guardrails, OIDC, and read-only Admin API completely air-gapped with zero cloud control plane or license server (optional AISIX Enterprise/Cloud adds centralized UI and budgets).",
+      "config_surface": "config.yaml + resources.yaml or local etcd",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/README.md",
+      "evidence_label": "AISIX v1.15.0 README.md"
+    },
+    "linux_binary": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official multi-arch Linux x86_64 and ARM64 OCI container image ghcr.io/api7/aisix:1.15.0 (built natively on amd64 and arm64 runners).",
+      "config_surface": "ghcr.io/api7/aisix:1.15.0 (linux/amd64, linux/arm64)",
+      "evidence_url": "https://github.com/api7/aisix/blob/v1.15.0/.github/workflows/docker-image.yml",
+      "evidence_label": "aisix v1.15.0 docker-image.yml"
+    },
+    "macos_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Release v1.15.0 publishes Linux OCI container images only with no native macOS release binary.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/releases/tag/v1.15.0",
+      "evidence_label": "aisix v1.15.0 release"
+    },
+    "windows_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Release v1.15.0 publishes Linux OCI container images only with no native Windows .exe release binary.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/api7/aisix/releases/tag/v1.15.0",
+      "evidence_label": "aisix v1.15.0 release"
+    },
+    "kubernetes_helm": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official Kubernetes Helm chart charts/aisix (version 1.15.0, appVersion 1.15.0) published in api7/api7-helm-chart.",
+      "config_surface": "api7/api7-helm-chart charts/aisix (v1.15.0)",
+      "evidence_url": "https://github.com/api7/api7-helm-chart/tree/7a52faf2a9199a33ac5cb5d15d1bdcff17156d10/charts/aisix",
+      "evidence_label": "api7-helm-chart aisix 1.15.0"
+    }
+  }
+}

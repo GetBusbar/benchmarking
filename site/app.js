@@ -49,8 +49,58 @@ const HOME_VIEW = "home";
 // A `frontier` TAB rather than six more columns on Performance, or a taller Performance page: the whole
 // curve is a different question ("what shape is this gateway") from the ranking ("who is fastest at my
 // bound"), and the layout rule here is that less scrolling wins even at the cost of another tab.
-const VIEWS = ["gateways", "memory", "performance", "frontier", "streaming", "matrix", "charts", "archived", "method"];
-const VIEW_LABELS = { gateways: "Gateways", memory: "Memory", performance: "Performance", frontier: "Frontier", streaming: "Streaming", matrix: "Protocol matrix", charts: "Charts", archived: "Archived", method: "Method" };
+const VIEWS = ["gateways", "features", "memory", "performance", "frontier", "streaming", "matrix", "charts", "method"];
+const VIEW_LABELS = {
+  gateways: "Gateways",
+  features: "Features",
+  memory: "Memory",
+  performance: "Throughput",
+  frontier: "Frontier",
+  streaming: "Streaming",
+  matrix: "Protocols",
+  charts: "Charts",
+  method: "Method",
+};
+// Declarative two-row navigation model: Row 1 top-level sections, Row 2 contextual sub-tabs.
+// Future benchmark suites (MCP, A2A, Realtime) slot cleanly into PRIMARY_NAV with their own children.
+const PRIMARY_NAV = [
+  { id: "gateways", label: "Gateways", view: "gateways", href: "/gateways" },
+  { id: "features", label: "Features", view: "features", href: "/features" },
+  {
+    id: "llm",
+    label: "LLM",
+    defaultView: "performance",
+    href: "/llm/throughput",
+    children: [
+      { id: "performance", label: "Throughput", href: "/llm/throughput" },
+      { id: "frontier", label: "Frontier", href: "/llm/frontier" },
+      { id: "streaming", label: "Streaming", href: "/llm/streaming" },
+      { id: "memory", label: "Memory", href: "/llm/memory" },
+      { id: "matrix", label: "Protocols", href: "/llm/protocols" },
+      { id: "charts", label: "Charts", href: "/llm/charts" },
+    ],
+  },
+  { id: "method", label: "Method", view: "method", href: "/method" },
+];
+const LLM_VIEWS = new Set(["performance", "frontier", "streaming", "memory", "matrix", "charts"]);
+const CANONICAL_VIEW_PATHS = {
+  gateways: "/gateways",
+  features: "/features",
+  performance: "/llm/throughput",
+  frontier: "/llm/frontier",
+  streaming: "/llm/streaming",
+  memory: "/llm/memory",
+  matrix: "/llm/protocols",
+  charts: "/llm/charts",
+  method: "/method",
+};
+function primaryForView(view) {
+  for (const item of PRIMARY_NAV) {
+    if (item.view === view) return item;
+    if (item.children && item.children.some((c) => c.id === view)) return item;
+  }
+  return PRIMARY_NAV[0];
+}
 // The default (bare /gateways) view: the roster overview.
 const DEFAULT_VIEW = "gateways";
 // The tabs whose columns read a PERF/STREAM cell of the one 6x6 run (Peak | Same | Custom).
@@ -60,17 +110,19 @@ const TABLE_VIEWS = new Set(["performance", "frontier", "streaming", "memory"]);
 // The views the CELL CHOOSER drives. Memory chooses its cell like every other lane, with its OWN
 // mode set (below).
 const CHOOSER_VIEWS = new Set(["performance", "frontier", "streaming", "memory", "charts"]);
-// The views whose numbers are READ AT A TAIL-LATENCY BOUND, so the bound selector belongs on them. It is
-// not a global control: nothing on Streaming or Memory is read at a bound, and a control that changed
-// nothing would imply those numbers had a bound too.
+// The views whose numbers are READ AT A TAIL-LATENCY BOUND, so the bound selector belongs on them.
 const BOUND_VIEWS = new Set(["performance", "frontier", "charts"]);
-// Maps retired view names onto the current tabs so old shared links keep resolving. `translation`
-// aliases to `performance` (its ?xin/?xout still decode into the Custom in/out below).
-// `charts: "method"` WAS HERE and is gone: it pointed a retired /charts tab at Method, and Charts is a
-// real tab again. `resolveView` checks VIEWS first, so the alias was already shadowed - leaving it
-// would have been a dead entry claiming a redirect that no longer happens. An old /gateways/charts
-// link now lands on the Charts tab, which is what the URL says.
-const VIEW_ALIASES = { results: "performance", peak: "performance", matched: "performance", passthrough: "performance", translation: "performance" };
+// Backwards-compatible aliases so every existing /gateways/* and /llm/* route resolves cleanly.
+const VIEW_ALIASES = {
+  results: "performance",
+  peak: "performance",
+  matched: "performance",
+  passthrough: "performance",
+  translation: "performance",
+  throughput: "performance",
+  protocols: "matrix",
+  methodology: "method",
+};
 // Each perf tab's default (and honest headline) sort column; a clean URL omits the sort when it
 // equals this, and switching tabs snaps to it unless the URL pins another.
 // Streaming defaults to added TTFT (asc), NOT streams-sustained: the sustained count saturates at the
@@ -303,6 +355,54 @@ function esc(s) {
 function gwLink(g) {
   const name = esc((g && g.display) ?? "");
   return g && g.repo ? `<a href="${esc(g.repo)}" target="_blank" rel="noopener">${name}</a>` : name;
+}
+
+const ORG_ICONS = {
+  website: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5a14.5 14.5 0 0 1 0 19M12 2.5a14.5 14.5 0 0 0 0 19"/></svg>',
+  github: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.03c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.21.08 1.85 1.24 1.85 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.66-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.17 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.65.24 2.87.12 3.17.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.63-5.48 5.92.43.37.81 1.1.81 2.22v3.29c0 .32.22.7.83.58A12 12 0 0 0 12 .5Z"/></svg>',
+  linkedin: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 3A2 2 0 0 1 21 5V19A2 2 0 0 1 19 21H5A2 2 0 0 1 3 19V5A2 2 0 0 1 5 3H19M8.34 17V10.67H6.24V17H8.34M7.29 9.8A1.22 1.22 0 1 0 7.29 7.36A1.22 1.22 0 1 0 7.29 9.8M17.76 17V13.52C17.76 11.66 16.77 10.5 15.17 10.5C13.97 10.5 13.43 11.16 13.13 11.63V10.67H11.04C11.07 11.27 11.04 17 11.04 17H13.13V13.46C13.13 13.27 13.15 13.08 13.21 12.95C13.36 12.57 13.71 12.18 14.3 12.18C15.07 12.18 15.67 12.76 15.67 13.62V17H17.76Z"/></svg>',
+  trendshift: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>',
+};
+function repoSlug(g) {
+  const m = String((g && g.repo) || "").match(/^https:\/\/github\.com\/([^/\s]+\/[^/\s#?]+)/i);
+  return m ? m[1].replace(/\.git$/i, "") : null;
+}
+function orgPresenceHtml(g, { drawer = false } = {}) {
+  const org = g && g.org;
+  const gh = (org && org.github) || (g && g.repo) || null;
+  const web = org && org.website;
+  const li = org && org.linkedin;
+  const name = org && org.name;
+  const slug = repoSlug(g);
+  if (!name && !web && !gh && !li) return "";
+  if (drawer) {
+    const items = [];
+    if (name) items.push(`<span>Maintained by <strong>${esc(name)}</strong></span>`);
+    if (web) items.push(`<a href="${esc(web)}" target="_blank" rel="noopener">${ORG_ICONS.website} Website</a>`);
+    if (gh) items.push(`<a href="${esc(gh)}" target="_blank" rel="noopener">${ORG_ICONS.github} GitHub</a>`);
+    if (li) items.push(`<a href="${esc(li)}" target="_blank" rel="noopener">${ORG_ICONS.linkedin} LinkedIn</a>`);
+    if (slug) {
+      items.push(`<a href="https://star-history.com/#${esc(slug)}" target="_blank" rel="noopener">Star History</a>`);
+      items.push(`<a href="https://ossinsight.io/analyze/${esc(slug)}" target="_blank" rel="noopener">OSS Insight</a>`);
+    }
+    if (org && org.trendshift_id) {
+      items.push(`<a href="https://trendshift.io/repositories/${encodeURIComponent(String(org.trendshift_id))}" target="_blank" rel="noopener">${ORG_ICONS.trendshift} Trendshift</a>`);
+    }
+    return `<div class="drawer-org-bar">${items.join("")}</div>`;
+  }
+  const icons = [];
+  if (web) icons.push(`<a class="gw-ico-link" href="${esc(web)}" target="_blank" rel="noopener" title="${esc(name || g.display)} website" aria-label="${esc(g.display)} website">${ORG_ICONS.website}</a>`);
+  if (gh) icons.push(`<a class="gw-ico-link" href="${esc(gh)}" target="_blank" rel="noopener" title="${esc(g.display)} GitHub repository" aria-label="${esc(g.display)} GitHub">${ORG_ICONS.github}</a>`);
+  if (li) icons.push(`<a class="gw-ico-link" href="${esc(li)}" target="_blank" rel="noopener" title="${esc(name || g.display)} on LinkedIn" aria-label="${esc(name || g.display)} LinkedIn">${ORG_ICONS.linkedin}</a>`);
+  if (org && org.trendshift_id) icons.push(`<a class="gw-ico-link" href="https://trendshift.io/repositories/${encodeURIComponent(String(org.trendshift_id))}" target="_blank" rel="noopener" title="${esc(g.display)} on Trendshift" aria-label="${esc(g.display)} on Trendshift">${ORG_ICONS.trendshift}</a>`);
+  return `<div class="gw-org-row">${name ? `<span class="gw-org-name">${esc(name)}</span>` : ""}${icons.length ? `<span class="gw-org-links">${icons.join("")}</span>` : ""}</div>`;
+}
+function archivedPillHtml(g) {
+  const eng = (g && (g.engine_short || (g.engine_commit ? g.engine_commit.slice(0, 7) : null))) || "prior";
+  return `<span class="archived-pill" title="${esc(g && g.reason ? g.reason : "Archived entrant")}">Archived · ${esc(eng)}</span>`;
+}
+function archivedDividerText() {
+  return "Archived · not re-measured (historical results are not directly comparable to active rows)";
 }
 
 /* The benchmarking repo where config corrections are filed. */
@@ -2796,6 +2896,10 @@ function newState() {
     cmp: [],        /* gateway keys selected for compare, max 3 */
     cmpOpen: false, /* compare panel visible */
     drawer: null,   /* gateway key open in the drawer */
+    showArchived: false, /* inline archived rows toggle (off by default) */
+    scrollToArchived: false, /* scroll to #archived divider after /archived redirect */
+    featureGroup: "all", /* active group filter on Features matrix */
+    featureQ: "",        /* search filter on Features matrix */
   };
 }
 const state = newState();
@@ -2837,6 +2941,8 @@ function encodeUrl(st) {
   if (st.cmp.length) p.set("cmp", st.cmp.join("|"));
   if (st.cmpOpen) p.set("cv", "1");
   if (st.drawer) p.set("gw", st.drawer);
+  if (st.showArchived) p.set("archived", "1");
+  if (st.view === "features" && st.featureGroup && st.featureGroup !== "all") p.set("group", st.featureGroup);
   // CELL CHOOSER encoding (Performance, Streaming, Memory). A clean URL omits the view's DEFAULT mode
   // (Peak on the perf lanes, Same on memory); Same carries the picked dialect (?mode=same&d=openai),
   // Custom the pinned pair (?mode=custom&in=anthropic&out=openai), so a link reproduces exactly the
@@ -2860,40 +2966,64 @@ function encodeUrl(st) {
     } else if (mode === "custom" || mem === "custom") { p.set("in", st.xlateIn); p.set("out", st.xlateOut); }
   }
   const cat = ownValue(CATEGORIES, st.category) ? st.category : DEFAULT_CATEGORY;
-  const path = st.view && st.view !== DEFAULT_VIEW ? `/${cat}/${st.view}` : `/${cat}`;
+  const path = viewPath(cat, st.view);
   const qs = p.toString();
-  return qs ? `${path}?${qs}` : path;
+  const hashStr = st.scrollToArchived && st.view === "gateways" ? "#archived" : "";
+  return (qs ? `${path}?${qs}` : path) + hashStr;
 }
 
 /* ownValue(table, token): a lookup by a token from the URL. A plain `table[token]` also finds what every object
    inherits, so /gateways/constructor would resolve to a function instead of being an unknown view. */
 function ownValue(table, token) { return Object.hasOwn(table, String(token)) ? table[token] : undefined; }
 /* Parse a path + query (+ optional legacy #hash) back into state.
-   The bare root (and any unknown first segment) is the HOME landing page; a
-   known category segment enters that category, with unknown views falling back
-   to its default (the roster). Pre-path-routing links carried everything in the hash
-   (#view=matrix&sort=...); when the hash holds params, it wins over the query so
-   old shared URLs keep resolving, and boot() then rewrites them to path form. */
+   Supports clean canonical routes (/gateways, /features, /llm/throughput, /llm/frontier,
+   /llm/streaming, /llm/memory, /llm/protocols, /llm/charts, /method) AND all backwards-compatible
+   /gateways/* routes, plus /archived -> /gateways#archived. */
 function decodeUrl(pathname, search, hash) {
   const st = newState();
   const segs = String(pathname || "/").split("/").filter(Boolean);
-  // Resolve a raw view token to a real view, honoring legacy aliases (results->performance and the
-  // rest of VIEW_ALIASES) so old shared/deep links keep landing on a live tab.
   const resolveView = (v) => (VIEWS.includes(v) ? v : ownValue(VIEW_ALIASES, v) || null);
-  let i = 0;
-  if (ownValue(CATEGORIES, segs[i])) {
-    st.category = segs[i++];
-    if (segs[i] && resolveView(segs[i])) st.view = resolveView(segs[i]);
+  const first = segs[0] || "";
+  if (first === "archived") {
+    st.category = DEFAULT_CATEGORY;
+    st.view = "gateways";
+    st.showArchived = true;
+    st.scrollToArchived = true;
+  } else if (first === "features" || first === "method" || first === "methodology") {
+    st.category = DEFAULT_CATEGORY;
+    st.view = resolveView(first) || DEFAULT_VIEW;
+  } else if (first === "llm") {
+    st.category = DEFAULT_CATEGORY;
+    st.view = (segs[1] && resolveView(segs[1])) || "performance";
+  } else if (ownValue(CATEGORIES, first)) {
+    st.category = first;
+    if (segs[1] === "archived") {
+      st.view = "gateways";
+      st.showArchived = true;
+      st.scrollToArchived = true;
+    } else if (segs[1] && resolveView(segs[1])) {
+      st.view = resolveView(segs[1]);
+    }
   } else {
-    // No (or an unknown) category segment: the site root, i.e. the HOME landing
-    // page above the category nav. A legacy hash carrying view= (below) still
-    // pulls the state back into the default category so old links keep landing.
     st.view = HOME_VIEW;
   }
   const legacy = String(hash || "").replace(/^#/, "");
+  if (legacy === "archived") {
+    st.showArchived = true;
+    st.scrollToArchived = true;
+    if (st.view === HOME_VIEW) st.view = "gateways";
+  }
   const p = new URLSearchParams(legacy.includes("=") ? legacy : String(search || "").replace(/^\?/, ""));
   const list = (k) => (p.get(k) || "").split("|").filter(Boolean);
-  if (p.get("view") && resolveView(p.get("view"))) st.view = resolveView(p.get("view")); /* legacy hash form */
+  if (p.get("view") === "archived") {
+    st.view = "gateways";
+    st.showArchived = true;
+    st.scrollToArchived = true;
+  } else if (p.get("view") && resolveView(p.get("view"))) {
+    st.view = resolveView(p.get("view")); /* legacy hash form */
+  }
+  if (p.get("archived") === "1") st.showArchived = true;
+  if (p.get("group")) st.featureGroup = p.get("group");
   st.q = p.get("q") || "";
   // Retired class/language chip filters: a stale ?cls= / ?lang= in an old shared
   // URL is IGNORED (never an error, never an invisible filter with no UI to clear).
@@ -3745,6 +3875,64 @@ function renderTable() {
   if (!rows.length) {
     tbody.innerHTML = `<tr><td colspan="${cols.length}" class="na">No gateways match the current filters.</td></tr>`;
   }
+  const archList = (state.showArchived && Array.isArray(data.archived_gateways) && data.archived_gateways.length)
+    ? data.archived_gateways.filter((g) => {
+        const q = state.q.trim().toLowerCase();
+        return !q || g.display.toLowerCase().includes(q) || g.key.toLowerCase().includes(q);
+      })
+    : [];
+  if (archList.length) {
+    const boundMs = selectedBound(state);
+    const archRowsHtml = archList.map((g) => {
+      const oo = g.openai_to_openai || {};
+      const stO2o = g.streaming_o2o || {};
+      const withdrawnNote = g.withdrawn ? `Final run withdrawn: ${g.withdrawn.reason || "no reason recorded"}` : "";
+      const naCell = (label = "n/a", note = "Historical archived run (OpenAI -> OpenAI summary only)") =>
+        `<td class="na" title="${esc(note)}">${esc(label)}</td>`;
+      const cells = cols.map((c) => {
+        if (c.id === "sel") return `<td class="sel"><span class="muted" title="Archived entrants are excluded from active compare">&minus;</span></td>`;
+        if (c.id === "name") {
+          const ev = g.run_id ? `<a href="/gateways/runs/${encodeURIComponent(g.run_id)}">Evidence</a>` : "";
+          const hist = g.has_history === false ? "" : `<a href="/gateways/${encodeURIComponent(g.key)}/history">History</a>`;
+          const links = [ev, hist].filter(Boolean).join(" · ");
+          return `<td class="name">${gwLink(g)} ${archivedPillHtml(g)}${links ? `<span class="archived-meta-sub">${links}</span>` : ""}</td>`;
+        }
+        if (c.id === "lang") {
+          const colr = LANG_COLORS[g.lang] || LANG_COLORS.Other;
+          return `<td><span class="lang-chip" style="background:${colr}">${esc(g.lang || "Other")}</span></td>`;
+        }
+        if (c.id === "tested") {
+          return `<td class="tested"><span class="tested-pill" title="Archived snapshot OpenAI -> OpenAI cell">OpenAI &rarr; OpenAI</span></td>`;
+        }
+        if (withdrawnNote) return naCell("n/a", withdrawnNote);
+        if (c.id === "p50") return metricTd(metric(oo.added_latency_p50_us, fmtAdded));
+        if (c.id === "p99") return metricTd(metric(oo.added_latency_p99_us, fmtAdded));
+        if (c.id === "rps") return metricTd(frontierCell(oo, boundMs));
+        if (c.id === "f1") return metricTd(frontierCell(oo, 1));
+        if (c.id === "f5") return metricTd(frontierCell(oo, 5));
+        if (c.id === "f10") return metricTd(frontierCell(oo, 10));
+        if (c.id === "f50") return metricTd(frontierCell(oo, 50));
+        if (c.id === "f100") return metricTd(frontierCell(oo, 100));
+        if (c.id === "fnone") return metricTd(frontierCell(oo, null));
+        if (c.id === "shape") {
+          const fr = frontierOf(oo);
+          return fr.length ? `<td class="shape">${frontierSpark(fr, { maxRps: boardFrontierScale(data) })}</td>` : naCell("n/a");
+        }
+        if (c.id === "sttft") return metricTd(metric(stO2o.added_ttft_p50_us, fmtUsMs));
+        if (c.id === "sttft99") return metricTd(metric(stO2o.added_ttft_p99_us, fmtUsMs));
+        if (c.id === "sgap") return metricTd(metric(stO2o.added_gap_p50_us, fmtUsMs));
+        if (c.id === "sgap99") return metricTd(metric(stO2o.added_gap_p99_us, fmtUsMs));
+        if (c.id === "streams") return metricTd(metric(stO2o.streams_sustained, fmtInt));
+        if (c.id === "memidle") return metricTd(metric(oo.idle_rss_mib, fmt1));
+        if (c.id === "mempeak") return metricTd(metric(oo.steady_state_rss_mib, fmt1));
+        if (c.id === "memrec") return metricTd(metric(oo.recovered_rss_mib, fmt1));
+        return naCell("n/a");
+      }).join("");
+      return `<tr class="archived-row" data-archived-gw="${esc(g.key)}">${cells}</tr>`;
+    }).join("");
+    tbody.innerHTML += `<tr class="archived-divider"><td colspan="${cols.length}">${esc(archivedDividerText(archList))}</td></tr>${archRowsHtml}`;
+    if (count) count.textContent = `${rows.length} active + ${archList.length} archived`;
+  }
   revealSortedColumn(table);
 
   thead.querySelectorAll("th").forEach((th) => {
@@ -4459,6 +4647,7 @@ function drawerHtml(g, st = state) {
     <h3>${gwLink(g)}</h3>
     <div class="chips"><span class="cls-chip">${esc(g.cls || "Gateway")}</span>
     <span class="lang-chip" style="background:${langC}">${esc(g.lang)}</span></div>
+    ${orgPresenceHtml(g, { drawer: true })}
     ${badge ? `<div class="drawer-measured">${badge}</div>` : ""}
   </header>`;
 
@@ -5095,6 +5284,38 @@ function renderMatrix() {
     </section>`;
   }).join("");
 
+  const archMatrixList = (state.showArchived && Array.isArray(state.data.archived_gateways))
+    ? state.data.archived_gateways.filter((g) => g.matrix_verdicts)
+    : [];
+  if (archMatrixList.length) {
+    grid.innerHTML += `<div class="matrix-archived-divider">${esc(archivedDividerText(archMatrixList))}</div>` +
+      archMatrixList.map((g) => {
+        const mv = g.matrix_verdicts || {};
+        const pairsTxt = typeof g.served_pairs === "number" ? `${g.served_pairs}/36 pass` : "n/a";
+        const links = [
+          g.run_id ? `<a href="/gateways/runs/${encodeURIComponent(g.run_id)}">Run evidence</a>` : "",
+          g.has_history === false ? "" : `<a href="/gateways/${encodeURIComponent(g.key)}/history">History</a>`,
+        ].filter(Boolean).join(" · ");
+        return `<section class="matrix-gw matrix-card is-archived">
+          <header class="matrix-gw-head"><h3>${gwLink(g)} ${archivedPillHtml(g)}</h3><span class="muted">${esc(pairsTxt)}${links ? ` · ${links}` : ""}</span></header>
+          <div class="table-scroll matrix-table"><table>
+            <thead><tr><th class="axis">ingress &#8595; \\ upstream &#8594;</th>${
+              MATRIX_CELLS.map((e) => `<th>${esc(MATRIX_LABELS[e])}</th>`).join("")
+            }</tr></thead><tbody>${
+            MATRIX_CELLS.map((c) => `<tr><td class="name">${esc(MATRIX_LABELS[c])}</td>${
+              MATRIX_CELLS.map((e) => {
+                const cell = mv[e] && mv[e][c];
+                if (!cell) return `<td class="na" title="not measured in archived snapshot">n/a</td>`;
+                const [cls, label] = cellState(cell);
+                const tip = `${MATRIX_LABELS[c] || c} -> ${MATRIX_LABELS[e] || e}: ${label}`;
+                return `<td><span class="cell ${cls}" title="${esc(tip)}" aria-label="${esc(tip)}"></span></td>`;
+              }).join("")
+            }</tr>`).join("")
+          }</tbody></table></div>
+        </section>`;
+      }).join("");
+  }
+
   // Floating hover popup: a single reused element that follows the hovered cell. Richer than the
   // native title tooltip (perf line + verdict + body), appears on hover, no click needed.
   let pop = document.getElementById("matrix-pop");
@@ -5373,42 +5594,108 @@ function fmtChartValue(v, unit) {
 /* ---- method links + footer -------------------------------------------------- */
 function renderStatic() {
   const repo = state.data.repo || "https://github.com/GetBusbar/benchmarking";
-  // Method links point at what actually produces the numbers: the orchestrator that drives a run, and
-  // the engine that measures.
   const PRODUCERS = { matrix: "run-on-ec2.sh", memory: "engine/src/metric.rs" };
   for (const [id, path] of Object.entries(PRODUCERS)) {
     const a = document.getElementById(`lnk-${id}`);
     if (a) a.href = `${repo}/blob/main/${path}`;
   }
-  document.getElementById("repo-link").href = repo;
-  const hw = document.getElementById("hw-stamp");
+  const repoLink = document.getElementById("repo-link");
+  if (repoLink && repoLink.getAttribute("href") !== "/gateways/data") repoLink.href = "/gateways/data";
+
   const bits = [];
   if (state.data.hardware) bits.push(`Ran on: ${state.data.hardware}`);
   if (state.data.latest_measured_at) bits.push(`Latest measurement: ${stampWithAge(state.data.latest_measured_at)}`);
-  /* WHICH BENCHMARK PRODUCED THIS BOARD. Stated once here so the per-row sha has something to be
-     compared against: a red row means "not this one", and a reader should not have to infer what
-     "this one" is. Also counts the rows that are not on it, because one red pill in a long table is
-     easy to miss and the count is the thing that decides whether the board is safely comparable.
-
-     "NOT ON THIS ENGINE" IS TWO DIFFERENT FACTS AND THE FOOTER MUST NOT MERGE THEM.
-     It counted `!g.engine.current` and called every one of them "measured on an older version". That
-     predicate is true for both of:
-       - a row stamped with a DIFFERENT sha: it has numbers, and they are not comparable with the rest;
-       - a row stamped with NO sha (`engine.sha === null`): it has no numbers at all yet.
-     On the 2026-07-30 board the second set was seven gateways mid-run and the first was empty, so the
-     footer told a reader we were showing stale results for half the field when we were showing none. That
-     is a false statement about the board's own trustworthiness, in the one line a reader consults to decide
-     whether to trust it. The null stamp is deliberate on the producer's side (a row with no stamp must not
-     imply it matches the board's engine); the defect was reading it as a version.
-     Each clause appears only when its set is non-empty, so a clean board still reads as one bare version.
-     Extracted as a pure function for the same reason rigStamp is: the whole defect was in the SENTENCE, and a
-     sentence composed inside a DOM renderer is a sentence no test can read. */
   const bv = benchmarkVersionStamp(state.data);
   if (bv) bits.push(bv);
   bits.push(`Site data generated: ${state.data.generated_at ? stampWithAge(state.data.generated_at) : "unknown"}`);
   const rig = rigStamp();
   if (rig) bits.push(rig);
-  hw.textContent = bits.join(" · ");
+
+  const hw = document.getElementById("hw-stamp");
+  if (hw) hw.textContent = bits.join(" · ");
+
+  // Populate Method 2-col spec cards cleanly.
+  const specHw = document.getElementById("spec-hw");
+  if (specHw && state.data.hardware) specHw.textContent = state.data.hardware;
+  const specLatest = document.getElementById("spec-latest");
+  if (specLatest) specLatest.textContent = state.data.latest_measured_at ? stampWithAge(state.data.latest_measured_at) : "Not recorded";
+  const specEngine = document.getElementById("spec-engine");
+  if (specEngine) {
+    const eng = state.data.benchmark_version;
+    specEngine.innerHTML = eng
+      ? `<a href="${esc(repo)}/tree/${esc(eng)}/engine" target="_blank" rel="noopener"><code>${esc(String(eng).slice(0, 12))}</code></a> (${(state.data.gateways || []).length} active entrants)`
+      : "Not recorded";
+  }
+  const specRig = document.getElementById("spec-rig");
+  if (specRig) specRig.textContent = rig ? rig.replace(/^Rig \(mock\):\s*/, "") : "Not recorded";
+
+  // Footer Line 1: Last run <date> UTC
+  const run = lastBenchmarkRun(state.data.gateways || []);
+  const footerLast = document.getElementById("footer-lastrun");
+  if (footerLast) {
+    footerLast.textContent = run
+      ? `Last run ${run.toISOString().slice(0, 16).replace("T", " ")} UTC`
+      : "Last run pending";
+  }
+
+  // Star snapshot disclosure consolidated onto Method -> Test environment & freshness
+  const asOf = (state.data.gateways || []).map((g) => g.stars_as_of).filter(Boolean).sort().pop();
+  const starsNote = document.getElementById("method-stars-note");
+  if (starsNote) {
+    starsNote.textContent = asOf
+      ? `GitHub star counts are a committed snapshot as of ${asOf}, refreshed with benchmark data rather than queried live.`
+      : "";
+  }
+
+  // Archived policy & inline summary list on Method
+  const archPolicyEl = document.getElementById("method-archived-policy");
+  if (archPolicyEl && state.data.archived_policy) archPolicyEl.textContent = state.data.archived_policy;
+  const archListEl = document.getElementById("method-archived-list");
+  const archGws = Array.isArray(state.data.archived_gateways) ? state.data.archived_gateways : [];
+  if (archListEl) {
+    archListEl.innerHTML = archGws.length
+      ? `<div class="table-scroll"><table><thead><tr><th>Gateway</th><th>Pinned version</th><th>Engine</th><th>Reason archived</th><th>Evidence</th></tr></thead><tbody>${
+          archGws.map((g) => {
+            const links = [
+              g.run_id ? `<a href="/gateways/runs/${encodeURIComponent(g.run_id)}">Run</a>` : "",
+              g.has_history === false ? "" : `<a href="/gateways/${encodeURIComponent(g.key)}/history">History</a>`,
+            ].filter(Boolean).join(" · ");
+            return `<tr class="archived-row">
+              <td>${gwLink(g)}</td>
+              <td><code>${esc(g.version || "n/a")}</code></td>
+              <td>${archivedPillHtml(g)}</td>
+              <td style="white-space:normal">${esc(g.reason || "")}</td>
+              <td>${links || "n/a"}</td>
+            </tr>`;
+          }).join("")
+        }</tbody></table></div>`
+      : `<p class="muted">No gateways are currently archived.</p>`;
+  }
+
+  // Wire copy button for reproduce command once
+  const copyBtn = document.getElementById("copy-repro-btn");
+  if (copyBtn && !copyBtn.dataset.wired) {
+    copyBtn.dataset.wired = "1";
+    copyBtn.addEventListener("click", () => {
+      const code = document.getElementById("repro-cmd")?.textContent || "";
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(code).then(
+          () => { copyBtn.textContent = "Copied"; setTimeout(() => { copyBtn.textContent = "Copy"; }, 1500); },
+          () => { copyBtn.textContent = "Copy failed"; setTimeout(() => { copyBtn.textContent = "Copy"; }, 2000); }
+        );
+      }
+    });
+  }
+
+  // Update archived counts across all Show archived toggles
+  const archCount = archGws.length;
+  document.querySelectorAll("[data-archived-count]").forEach((el) => { el.textContent = String(archCount); });
+  document.querySelectorAll("[data-archived-toggle-wrap]").forEach((el) => {
+    el.classList.toggle("hidden", archCount === 0);
+  });
+  document.querySelectorAll("[data-archived-toggle]").forEach((cb) => {
+    cb.checked = Boolean(state.showArchived);
+  });
 }
 
 function benchmarkVersionStamp(data) {
@@ -5468,7 +5755,8 @@ const ROSTER_KEY = {
   // Sorts on the SAME token the cell renders (versionToken), so a row whose column says "no version
   // published" sorts as the null it is rather than on a build path the column never showed.
   version: (g) => { const v = versionToken(g); return v ? v.toLowerCase() : null; },
-  lastrun: (g) => { const d = gatewayLastRun(g); return d ? d.getTime() : null; }, // newer = larger ms
+  releasedate: (g) => releaseDateMs(g), // newer = larger ms
+  lastrun: (g) => releaseDateMs(g),
   // An unparseable date is a missing one: NaN would break the null-sinks-last rule and the comparator.
   age: (g) => { const t = g.first_commit ? new Date(g.first_commit).getTime() : NaN; return Number.isFinite(t) ? t : null; }, // older = smaller ms
   stars: (g) => (g.stars == null ? null : g.stars),
@@ -5673,6 +5961,29 @@ function lastBenchmarkRun(gateways) {
    timestamp rides the tooltip. Null renders muted. */
 const fmtLastRun = (d) => (d ? d.toISOString().slice(0, 10) : null);
 
+/* Exact pinned release/tag date (YYYY-MM-DD) of the benchmarked version from gateways/release-dates.json. */
+const STALE_RELEASE_DAYS = 180;
+function releaseDateMs(g) {
+  const d = g && typeof g.release_date === "string" ? g.release_date.trim() : "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+  const ms = Date.parse(`${d}T00:00:00Z`);
+  return Number.isFinite(ms) ? ms : null;
+}
+function releaseDateCellHtml(g) {
+  const ms = releaseDateMs(g);
+  if (ms == null) return `<span class="muted">n/a</span>`;
+  const dateStr = g.release_date.trim();
+  const ageDays = Math.floor((Date.now() - ms) / 86400e3);
+  const isStale = ageDays > STALE_RELEASE_DAYS;
+  const ver = versionToken(g) || g.version || "";
+  const tip = `${ver ? `Release ${ver}` : "Pinned release"} (${dateStr})${isStale ? ` - ${ageDays}d old (> ${STALE_RELEASE_DAYS}d)` : ""}`;
+  const cls = isStale ? "release-date stale-release" : "release-date";
+  if (typeof g.release_url === "string" && /^https:\/\//.test(g.release_url)) {
+    return `<a class="${cls}" href="${esc(g.release_url)}" target="_blank" rel="noopener" title="${esc(tip)}">${esc(dateStr)}</a>`;
+  }
+  return `<span class="${cls}" title="${esc(tip)}">${esc(dateStr)}</span>`;
+}
+
 function renderGateways() {
   const tbody = document.querySelector("#gateways-table tbody");
   if (!tbody || !state.data) return;
@@ -5701,28 +6012,47 @@ function renderGateways() {
     });
   }
   const rows = rosterRows(state.data.gateways);
-  tbody.innerHTML = rows.map((g) => {
+  const starCellHtml = (g) => {
+    const stars = fmtStars(g.stars);
+    if (stars == null) return `<span class="muted">n/a</span>`;
+    const slug = repoSlug(g);
+    if (!slug) return esc(stars);
+    return `<a href="https://star-history.com/#${esc(slug)}" target="_blank" rel="noopener" title="View ${esc(g.display)} star history on star-history.com">${esc(stars)}</a>`;
+  };
+  let html = rows.map((g) => {
     const c = LANG_COLORS[g.lang] || LANG_COLORS.Other;
     const name = gwLink(g);
-    const stars = fmtStars(g.stars);
     const version = versionToken(g);
-    const age = fmtProjectAge(g.first_commit);
-    const lastRun = gatewayLastRun(g);
-    const lastRunTxt = fmtLastRun(lastRun);
     return `<tr data-gw="${esc(g.key)}" class="rowlink" tabindex="0">
-      <td class="name">${name}</td>
+      <td class="name"><div class="gw-identity"><span class="gw-name-row">${name}</span>${orgPresenceHtml(g)}</div></td>
       <td><span class="lang-chip" style="background:${c}">${esc(g.lang)}</span></td>
       <td class="build">${version
         ? `<span title="${esc(versionBasis(g))}">${esc(version)}</span>`
         : `<span class="muted" title="${esc(versionBasis(g))}">no version published</span>`}</td>
-      <td class="lastrun">${lastRunTxt ? `${runModeCell(g)}<span title="last benchmarked ${esc(lastRun.toISOString().slice(0, 16).replace("T", " "))} UTC">${esc(lastRunTxt)}</span>` : `<span class="muted">n/a</span>`}</td>
-      <td class="age">${age ? `<span title="first commit ${esc(g.first_commit)}">${esc(age)}</span>` : `<span class="muted">n/a</span>`}</td>
-      <td class="stars">${stars != null ? esc(stars) : `<span class="muted">n/a</span>`}</td>
+      <td class="releasedate">${releaseDateCellHtml(g)}</td>
+      <td class="stars">${starCellHtml(g)}</td>
       <td class="contrib">${contribCell(g)}</td>
     </tr>`;
   }).join("");
-  // Row click opens the per-gateway drawer (same as the perf tabs) — /gateways rows are clickable too.
-  // A click on the repo link (<a>) opens the repo, not the drawer.
+
+  const archRows = (state.showArchived && Array.isArray(state.data.archived_gateways) && state.data.archived_gateways.length)
+    ? rosterRows(state.data.archived_gateways)
+    : [];
+  if (archRows.length) {
+    html += `<tr class="archived-divider" id="archived"><td colspan="6">${esc(archivedDividerText(archRows))}</td></tr>`;
+    html += archRows.map((g) => {
+      const c = LANG_COLORS[g.lang] || LANG_COLORS.Other;
+      return `<tr class="archived-row" data-archived-gw="${esc(g.key)}" title="${esc(g.reason || "Archived entrant")}">
+        <td class="name"><div class="gw-identity"><span class="gw-name-row">${gwLink(g)}</span>${orgPresenceHtml(g)}</div></td>
+        <td><span class="lang-chip" style="background:${c}">${esc(g.lang || "Other")}</span></td>
+        <td class="build"><span title="${esc(g.build || g.version || "")}">${esc(g.version || "n/a")}</span></td>
+        <td class="releasedate">${releaseDateCellHtml(g)}</td>
+        <td class="stars">${starCellHtml(g)}</td>
+        <td class="contrib"><span class="muted">&mdash;</span></td>
+      </tr>`;
+    }).join("");
+  }
+  tbody.innerHTML = html;
   tbody.querySelectorAll("tr[data-gw]").forEach((tr) => {
     tr.addEventListener("click", (ev) => {
       if (ev.target.closest("a")) return;
@@ -5730,28 +6060,314 @@ function renderGateways() {
     });
     wireRowKeys(tr);
   });
-  // "as of" disclosure for the star snapshot: the newest snapshot date in the bundle.
-  const asOf = rows.map((g) => g.stars_as_of).filter(Boolean).sort().pop();
-  const note = document.getElementById("stars-asof");
-  if (note) note.textContent = asOf ? `Star counts are a GitHub snapshot as of ${asOf}, refreshed with the data, not live.` : "";
-  // When the field was last benchmarked (newest measured_at across all gateways), UTC.
-  const run = lastBenchmarkRun(rows);
-  const runNote = document.getElementById("lastrun");
-  if (runNote) {
-    runNote.textContent = run
-      ? `Benchmarks last run ${run.toISOString().slice(0, 16).replace("T", " ")} UTC.`
-      : "";
+}
+
+/* ---- Features capability matrix + cell detail drawer ------------------------ */
+const FEAT_STATUS_META = {
+  yes: { symbol: "&#10003;", label: "OSS yes (verified in tested build)", short: "OSS yes" },
+  ee: { symbol: "EE", label: "Paid / Enterprise (absent in tested OSS build)", short: "Paid / EE" },
+  no: { symbol: "&minus;", label: "Absent in tested OSS build", short: "Absent" },
+  unknown: { symbol: "?", label: "Unverified in tested build", short: "Unverified" },
+};
+
+function renderFeatures() {
+  const table = document.getElementById("features-table");
+  if (!table || !state.data) return;
+  const catalog = state.data.features_catalog;
+  const thead = table.querySelector("thead");
+  const tbody = table.querySelector("tbody");
+  if (!catalog || !Array.isArray(catalog.groups)) {
+    if (thead) thead.innerHTML = "";
+    if (tbody) tbody.innerHTML = `<tr><td class="na">Capability catalog not loaded.</td></tr>`;
+    return;
+  }
+
+  // Group filter segmented bar
+  const seg = document.getElementById("features-group-seg");
+  if (seg) {
+    const groupButtons = [{ id: "all", label: "All groups" }, ...catalog.groups.map((gr) => ({ id: gr.id, label: gr.label }))];
+    seg.innerHTML = groupButtons.map((b) =>
+      `<button type="button" class="seg-btn${state.featureGroup === b.id ? " active" : ""}" role="tab" aria-selected="${state.featureGroup === b.id}" data-fgroup="${esc(b.id)}">${esc(b.label)}</button>`
+    ).join("");
+    seg.querySelectorAll("button[data-fgroup]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.featureGroup = btn.dataset.fgroup;
+        renderFeatures();
+        syncUrl(true);
+      });
+    });
+  }
+
+  const visibleGroups = state.featureGroup && state.featureGroup !== "all"
+    ? catalog.groups.filter((gr) => gr.id === state.featureGroup)
+    : catalog.groups;
+
+  const q = (state.featureQ || "").trim().toLowerCase();
+  const allActive = (state.data.gateways || []).slice().sort((a, b) => a.display.localeCompare(b.display));
+  const allArchived = (state.showArchived && Array.isArray(state.data.archived_gateways))
+    ? state.data.archived_gateways.slice().sort((a, b) => a.display.localeCompare(b.display))
+    : [];
+
+  // Search matches either gateways (filters columns) or features (filters rows)
+  const matchingActive = q ? allActive.filter((g) => g.display.toLowerCase().includes(q) || g.key.toLowerCase().includes(q)) : allActive;
+  const matchingArchived = q ? allArchived.filter((g) => g.display.toLowerCase().includes(q) || g.key.toLowerCase().includes(q)) : allArchived;
+  const gwMatchesQ = q && (matchingActive.length > 0 || matchingArchived.length > 0);
+  const featMatchesQ = q && visibleGroups.some((gr) => gr.features.some((f) =>
+    f.label.toLowerCase().includes(q) || (f.short && f.short.toLowerCase().includes(q)) || (f.description && f.description.toLowerCase().includes(q))
+  ));
+
+  const colsActive = (q && gwMatchesQ && !featMatchesQ) ? matchingActive : allActive;
+  const colsArchived = (q && gwMatchesQ && !featMatchesQ) ? matchingArchived : allArchived;
+  const allCols = [
+    ...colsActive.map((g) => ({ g, isArchived: false, archStart: false })),
+    ...colsArchived.map((g, idx) => ({ g, isArchived: true, archStart: idx === 0 })),
+  ];
+
+  // Hide rows where every visible gateway is absent (all grey); as soon as any gateway
+  // ships the feature (yes or ee), the row appears automatically and OSS % updates.
+  const hasAnySupport = (f) => allCols.some(({ g }) => {
+    const st = (g.features && g.features.cells && g.features.cells[f.id] && g.features.cells[f.id].status) || "no";
+    return st === "yes" || st === "ee";
+  });
+  const filterGroupFeats = (gr) => {
+    const matched = (q && featMatchesQ)
+      ? gr.features.filter((f) => f.label.toLowerCase().includes(q) || (f.short && f.short.toLowerCase().includes(q)) || (f.description && f.description.toLowerCase().includes(q)))
+      : gr.features;
+    return matched.filter(hasAnySupport);
+  };
+
+  // Collect visible features for dynamic per-gateway OSS % badge under each rotated name
+  const visibleFeats = [];
+  for (const gr of visibleGroups) {
+    for (const f of filterGroupFeats(gr)) visibleFeats.push(f);
+  }
+  const gwCoverage = (g) => {
+    const cellsMap = (g.features && g.features.cells) || {};
+    let yes = 0, ee = 0;
+    const total = visibleFeats.length;
+    for (const f of visibleFeats) {
+      const st = (cellsMap[f.id] && cellsMap[f.id].status) || "unknown";
+      if (st === "yes") yes++;
+      else if (st === "ee") ee++;
+    }
+    const pct = total ? Math.round((yes / total) * 100) : 0;
+    return { yes, ee, total, pct };
+  };
+
+  // Rotated 45-degree gateway column headers (Features as grouped rows, Gateways as angled columns)
+  const shortGwHeader = (g) => g.display.replace(/\s+AI Gateway$/i, "").replace(/\s*\(api7\)$/i, "");
+  thead.innerHTML =
+    `<tr class="feat-rot-row">` +
+    `<th class="feat-label-th">Feature<span class="feat-pct-hint" title="Percentage of visible features supported in the tested OSS build">OSS %</span></th>` +
+    allCols.map(({ g, isArchived, archStart }, colIdx) => {
+      const cls = ["feat-rot-th", isArchived ? "is-archived" : "", archStart ? "arch-start" : ""].filter(Boolean).join(" ");
+      const cov = gwCoverage(g);
+      const eng = isArchived ? (g.engine_short || (g.engine_commit ? g.engine_commit.slice(0, 7) : "prior")) : "";
+      const tip = `${g.display}${isArchived ? ` (Archived · ${eng})` : ` (${versionToken(g) || ""})`}: ${cov.yes}/${cov.total} OSS yes (${cov.pct}%)${cov.ee ? `, ${cov.ee} Paid/EE` : ""}`;
+      return `<th class="${cls}" data-col-idx="${colIdx}" title="${esc(tip)}"><div class="rot-inner"><a href="#gw-${esc(g.key)}" class="rot-gw-link" data-open-gw="${esc(g.key)}">${esc(shortGwHeader(g))}${isArchived ? '<span class="rot-arch-tag">arch</span>' : ""}</a><span class="feat-gw-pct" title="${esc(tip)}">${cov.pct}%</span></div></th>`;
+    }).join("") +
+    `</tr>`;
+
+  const totalCols = allCols.length + 1;
+  let bodyHtml = "";
+  for (const gr of visibleGroups) {
+    const feats = filterGroupFeats(gr);
+    if (!feats.length) continue;
+    bodyHtml += `<tr class="feat-group-divider"><td colspan="${totalCols}">${esc(gr.label)}</td></tr>`;
+    for (const f of feats) {
+      const tds = allCols.map(({ g, isArchived, archStart }, colIdx) => {
+        const cellsMap = (g.features && g.features.cells) || {};
+        const rec = cellsMap[f.id] || { status: "unknown", tier: f.tier || "2", summary: "Not yet audited." };
+        const st = FEAT_STATUS_META[rec.status] ? rec.status : "unknown";
+        const meta = FEAT_STATUS_META[st];
+        const tip = `${g.display} · ${f.label}: ${meta.short}${rec.summary ? ` - ${rec.summary}` : ""}${rec.evidence_url ? " (Cmd+Click for proof)" : ""}`;
+        const tdCls = [isArchived ? "is-archived" : "", archStart ? "arch-start" : ""].filter(Boolean).join(" ");
+        const rawEv = (rec.evidence_url || "").trim();
+        const hasHref = /^https?:\/\//i.test(rawEv) || rawEv.startsWith("/");
+        const inner = `${meta.symbol}${rec.tier === "1A" ? '<span class="t1a-corner" aria-hidden="true"></span>' : ""}`;
+        const el = hasHref
+          ? `<a href="${esc(rawEv)}" target="_blank" rel="noopener noreferrer" class="feat-btn status-${esc(st)}" data-fgw="${esc(g.key)}" data-fid="${esc(f.id)}" data-farch="${isArchived ? "1" : "0"}" data-fev="${esc(rawEv)}" title="${esc(tip)}" aria-label="${esc(tip)}">${inner}</a>`
+          : `<button type="button" class="feat-btn status-${esc(st)}" data-fgw="${esc(g.key)}" data-fid="${esc(f.id)}" data-farch="${isArchived ? "1" : "0"}" data-fev="" title="${esc(tip)}" aria-label="${esc(tip)}">${inner}</button>`;
+        return `<td class="${tdCls}" data-col-idx="${colIdx}">${el}</td>`;
+      }).join("");
+      bodyHtml += `<tr class="feat-row" data-feat-id="${esc(f.id)}"><td class="feat-label-cell" title="${esc(f.description || f.label)}"><span class="feat-row-name">${esc(f.label)}</span>${f.tier === "1A" ? '<span class="col-t1a" title="Tier 1A harness-verified"></span>' : ""}</td>${tds}</tr>`;
+    }
+  }
+  if (!bodyHtml) {
+    bodyHtml = `<tr><td colspan="${totalCols}" class="na">No features or gateways match the current search.</td></tr>`;
+  }
+  tbody.innerHTML = bodyHtml;
+
+  thead.querySelectorAll("a.rot-gw-link").forEach((a) => {
+    a.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      openDrawer(a.dataset.openGw);
+    });
+  });
+  tbody.querySelectorAll(".feat-btn").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      const evUrl = btn.dataset.fev;
+      if ((ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) && evUrl) {
+        return; // native <a href> opens proof in a new tab with zero popup-blocker friction
+      }
+      ev.preventDefault();
+      openFeatureDrawer(btn.dataset.fgw, btn.dataset.fid, btn.dataset.farch === "1");
+    });
+  });
+
+  // Vertical column crosshair hover (highlights full column + angled gateway header).
+  // Use an expando property (never dataset) so SSR pre-rendering does not serialize a bound flag into HTML.
+  table._activeCol = null;
+  if (!table._colHoverBound) {
+    table._colHoverBound = true;
+    const setCol = (idx) => {
+      if (table._activeCol === idx) return;
+      if (table._activeCol !== null) {
+        table.querySelectorAll(`[data-col-idx="${table._activeCol}"]`).forEach((el) => el.classList.remove("col-hover"));
+      }
+      table._activeCol = idx;
+      if (table._activeCol !== null) {
+        table.querySelectorAll(`[data-col-idx="${table._activeCol}"]`).forEach((el) => el.classList.add("col-hover"));
+      }
+    };
+    table.addEventListener("mouseover", (ev) => {
+      const cell = ev.target && ev.target.closest ? ev.target.closest("[data-col-idx]") : null;
+      setCol(cell ? cell.dataset.colIdx : null);
+    });
+    table.addEventListener("mouseleave", () => setCol(null));
   }
 }
 
-function renderArchived() {
-  const tbody = document.querySelector("#archived-table tbody");
-  const policyEl = document.getElementById("archived-policy");
-  const emptyEl = document.getElementById("archived-empty");
-  if (!tbody || !state.data) return;
-  const rows = Array.isArray(state.data.archived_gateways) ? state.data.archived_gateways : [];
+function openFeatureDrawer(gwKey, featureId, isArchived = false) {
+  const catalog = state.data && state.data.features_catalog;
+  const g = isArchived
+    ? (state.data.archived_gateways || []).find((x) => x.key === gwKey)
+    : (state.data.gateways || []).find((x) => x.key === gwKey);
+  if (!g || !catalog) return;
+  let featDef = null, groupLabel = "";
+  for (const gr of catalog.groups || []) {
+    const found = gr.features.find((f) => f.id === featureId);
+    if (found) { featDef = found; groupLabel = gr.label; break; }
+  }
+  if (!featDef) return;
+  const fdoc = g.features || {};
+  const rec = (fdoc.cells && fdoc.cells[featureId]) || { status: "unknown", tier: featDef.tier || "2", summary: "Not yet audited." };
+  const st = FEAT_STATUS_META[rec.status] ? rec.status : "unknown";
+  const meta = FEAT_STATUS_META[st];
+  const tierLabel = rec.tier === "1A" ? "Tier 1A · Harness-verified" : "Tier 2 · Source-audited";
+  const repo = state.data.repo || BENCH_REPO;
+  const filePath = fdoc.file_path || (isArchived ? `gateways/archived/${g.key}/features.json` : `gateways/${g.key}/features.json`);
+  const editPrUrl = `${repo}/edit/main/${filePath}`;
+  const evidenceHref = rec.evidence_url || (g.repo || repo);
+  const evidenceIsExt = /^https?:\/\//i.test(evidenceHref);
+  const pinDisplay = fdoc.verified_pin || gatewayBuild(g) || g.build || g.version || "Not recorded";
+  const verDisplay = fdoc.verified_version || versionToken(g) || g.version || "Not recorded";
+
+  const drawerEl = document.getElementById("drawer");
+  const prev = document.activeElement;
+  if (prev && prev !== document.body && !drawerEl.contains(prev)) drawerReturnFocus = prev;
+  state.drawer = null; // Feature detail drawer is ephemeral so it does not collide with ?gw=
+
+  document.getElementById("drawer-body").innerHTML = `
+    <p class="feat-drawer-kicker">${esc(groupLabel)} · ${esc(g.display)}${isArchived ? " (Archived)" : ""}</p>
+    <h3 class="feat-drawer-title">${esc(featDef.label)}</h3>
+    <div class="feat-drawer-badges">
+      <span class="feat-status-pill status-${esc(st)}">${meta.symbol} ${esc(meta.label)}</span>
+      <span class="feat-tier-pill">${esc(tierLabel)}</span>
+    </div>
+    <p class="feat-drawer-summary">${esc(rec.summary || featDef.description || "")}</p>
+    <dl class="feat-meta-dl">
+      <dt>Pinned version</dt>
+      <dd><code>${esc(verDisplay)}</code></dd>
+      <dt>Verified pin</dt>
+      <dd><code>${esc(pinDisplay)}</code></dd>
+      <dt>Config surface</dt>
+      <dd>${rec.config_surface ? `<code>${esc(rec.config_surface)}</code>` : `<span class="muted">None / not applicable</span>`}</dd>
+      <dt>Evidence</dt>
+      <dd><a href="${esc(evidenceHref)}"${evidenceIsExt ? ' target="_blank" rel="noopener"' : ""}>${esc(rec.evidence_label || evidenceHref)}</a></dd>
+      ${fdoc.audited_at ? `<dt>Last audited</dt><dd>${esc(fdoc.audited_at)}</dd>` : ""}
+    </dl>
+    <div class="feat-drawer-actions">
+      <a class="feat-action-btn primary" href="${esc(editPrUrl)}" target="_blank" rel="noopener">Edit features.json on GitHub</a>
+      ${!isArchived ? `<button type="button" class="feat-action-btn" id="open-gw-bench-btn">View ${esc(g.display)} benchmarks</button>` : (g.run_id ? `<a class="feat-action-btn" href="/gateways/runs/${encodeURIComponent(g.run_id)}">View archived run evidence</a>` : "")}
+    </div>
+  `;
+  const benchBtn = document.getElementById("open-gw-bench-btn");
+  if (benchBtn) benchBtn.addEventListener("click", () => openDrawer(g.key, true));
+
+  drawerEl.classList.remove("hidden");
+  document.getElementById("backdrop").classList.remove("hidden");
+  const closeBtn = document.getElementById("drawer-close");
+  if (closeBtn) closeBtn.focus();
+}
+
+function initFeatureControls() {
+  const search = document.getElementById("features-search");
+  if (search && !search.dataset.wired) {
+    search.dataset.wired = "1";
+    search.value = state.featureQ || "";
+    search.addEventListener("input", () => {
+      state.featureQ = search.value;
+      renderFeatures();
+    });
+  }
+}
+
+function initArchivedToggles() {
+  document.querySelectorAll("[data-archived-toggle]").forEach((cb) => {
+    if (cb.dataset.wired) return;
+    cb.dataset.wired = "1";
+    cb.addEventListener("change", () => {
+      state.showArchived = cb.checked;
+      state.scrollToArchived = false;
+      document.querySelectorAll("[data-archived-toggle]").forEach((other) => { other.checked = state.showArchived; });
+      renderGateways();
+      renderFeatures();
+      if (TABLE_VIEWS.has(state.view) && state.data) renderTable();
+      renderMatrix();
+      syncUrl(true);
+    });
+  });
+}
+
+let methodTocObserver = null;
+function initMethodToc() {
+  const nav = document.getElementById("method-toc-nav");
+  if (!nav || nav.dataset.wired) return;
+  nav.dataset.wired = "1";
+  const links = [...nav.querySelectorAll(".toc-link")];
+  const setActive = (id) => {
+    links.forEach((a) => a.classList.toggle("active", a.dataset.toc === id));
+  };
+  links.forEach((a) => {
+    a.addEventListener("click", (ev) => {
+      const id = a.dataset.toc;
+      const target = document.getElementById(id);
+      if (target) {
+        ev.preventDefault();
+        setActive(id);
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  });
+  if (typeof IntersectionObserver !== "undefined") {
+    const sections = links.map((a) => document.getElementById(a.dataset.toc)).filter(Boolean);
+    methodTocObserver = new IntersectionObserver((entries) => {
+      const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+      if (visible.length) setActive(visible[0].target.id);
+    }, { rootMargin: "-90px 0px -65% 0px", threshold: 0 });
+    sections.forEach((s) => methodTocObserver.observe(s));
+  }
+}
+
+function renderArchived(data = state.data) {
+  if (!data) return "";
+  const rows = Array.isArray(data.archived_gateways) ? data.archived_gateways : [];
+  const tbody = typeof document !== "undefined" ? document.querySelector("#archived-table tbody") : null;
+  const policyEl = typeof document !== "undefined" ? document.getElementById("archived-policy") : null;
+  const emptyEl = typeof document !== "undefined" ? document.getElementById("archived-empty") : null;
   if (policyEl) {
-    policyEl.textContent = state.data.archived_policy
+    policyEl.textContent = data.archived_policy
       || "A gateway is moved to Archived Gateways when its upstream repository is archived on GitHub or has had no upstream commits for 365+ days.";
   }
   if (emptyEl) emptyEl.classList.toggle("hidden", rows.length > 0);
@@ -5767,7 +6383,7 @@ function renderArchived() {
     return `<td class="nw${cells.every((c) => c.na) ? " na" : ""}" title="${esc(said("note"))}">${esc(texts.length === 1 && cells[0].na ? texts[0] : cells.map((c) => c.text).join(" / "))}${
       said("why") ? ` <span class="zero-why">${esc(said("why"))}</span>` : ""}</td>`;
   };
-  tbody.innerHTML = rows.map((g) => {
+  const html = rows.map((g) => {
     const c = LANG_COLORS[g.lang] || LANG_COLORS.Other;
     const name = gwLink(g);
     const measuredDate = typeof g.measured_at === "string" && g.measured_at ? g.measured_at.slice(0, 10) : null;
@@ -5777,9 +6393,8 @@ function renderArchived() {
       : `<span class="muted">n/a</span>`;
     const oo = g.openai_to_openai || {};
     const withdrawnNote = g.withdrawn ? `Final run withdrawn: ${g.withdrawn.reason || "no reason recorded"}` : "";
-    const read = (c) => (withdrawnNote ? { v: null, text: "n/a", na: true, note: withdrawnNote } : c());
+    const read = (cFn) => (withdrawnNote ? { v: null, text: "n/a", na: true, note: withdrawnNote } : cFn());
     const p99 = read(() => metric(oo.added_latency_p99_us, fmtUs));
-    // A cell with no performance block at all has one reason, and the latency already carries it.
     const rate = (ms) => read(() => (p99.na && !frontierOf(oo).length ? p99 : frontierCell(oo, ms)));
     const pairsTxt = typeof g.served_pairs === "number" ? `${g.served_pairs}/36` : "n/a";
     const evidenceLinks = [
@@ -5800,6 +6415,8 @@ function renderArchived() {
       <td class="nw">${evidenceLinks}</td>
     </tr>`;
   }).join("");
+  if (tbody) tbody.innerHTML = html;
+  return html;
 }
 
 /* ---- home landing page ------------------------------------------------------
@@ -5858,116 +6475,171 @@ function initHomeLinks() {
   const repo = (state.data && state.data.repo) || "https://github.com/GetBusbar/benchmarking";
   const a = document.getElementById("home-repo");
   if (a) a.href = repo;
-  document.querySelectorAll(".home-links [data-nav]").forEach(wireNav);
+  document.querySelectorAll(".home-links [data-nav], footer [data-nav], #view-method [data-nav]").forEach(wireNav);
   const brand = document.getElementById("brand-link");
   if (brand) wireNav(brand);
 }
 
-/* ---- category nav + view tabs ----------------------------------------------- */
+/* ---- two-row contextual navigation ------------------------------------------ */
 function viewPath(category, view) {
+  if (category === DEFAULT_CATEGORY && ownValue(CANONICAL_VIEW_PATHS, view)) {
+    return CANONICAL_VIEW_PATHS[view];
+  }
   return view && view !== DEFAULT_VIEW ? `/${category}/${view}` : `/${category}`;
 }
 
-/* The category row above the tabs. One category today; new CATEGORIES entries
-   appear here automatically. The links are real anchors (open-in-new-tab works)
-   with the click intercepted into a pushState navigation. */
 function renderCatNav() {
-  const nav = document.getElementById("catnav");
-  if (!nav) return;
-  nav.innerHTML = `<span class="catnav-label">Benchmarking</span>` +
-    Object.values(CATEGORIES).map((c) =>
-      `<a class="cat${c.id === state.category ? " active" : ""}" data-cat="${esc(c.id)}" href="/${esc(c.id)}">${esc(c.label)}</a>`
-    ).join("");
-  nav.querySelectorAll("a.cat").forEach((a) => a.addEventListener("click", (ev) => {
-    if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return; /* let new-tab clicks through */
-    ev.preventDefault();
-    const fresh = newState();
-    fresh.category = a.dataset.cat;
-    applyState(fresh);
-    syncUrl(true);
-    ensureData().then(renderAll).catch(navFailed);
-  }));
   const tagline = document.getElementById("tagline");
   const cat = CATEGORIES[state.category] || CATEGORIES[DEFAULT_CATEGORY];
   if (tagline) tagline.textContent = cat.tagline;
 }
 
+function updateSubnavForPrimary(primaryId, { preview = false } = {}) {
+  const wrap = document.getElementById("subnav-wrap");
+  const nav = document.getElementById("subnav");
+  if (!wrap || !nav) return;
+  const section = PRIMARY_NAV.find((p) => p.id === primaryId);
+  const hasChildren = Boolean(section && Array.isArray(section.children) && section.children.length);
+  const activePrimary = primaryForView(state.view);
+  const persistent = Boolean(activePrimary && activePrimary.children && activePrimary.children.length && activePrimary.id === primaryId);
+  if (hasChildren) {
+    nav.setAttribute("aria-label", `${section.label} benchmark views`);
+    nav.innerHTML = section.children.map((ch) =>
+      `<a class="subtab${state.view === ch.id ? " active" : ""}" data-parent="${esc(section.id)}" data-view="${esc(ch.id)}" href="${esc(ch.href)}">${esc(ch.label)}</a>`
+    ).join("");
+    nav.querySelectorAll(".subtab").forEach((a) => {
+      a.addEventListener("click", (ev) => {
+        if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
+        ev.preventDefault();
+        wrap.setAttribute("data-preview", "false");
+        document.querySelectorAll(".primary-tabs .tab.previewing").forEach((el) => el.classList.remove("previewing"));
+        showView(a.dataset.view);
+        syncUrl(true);
+      });
+    });
+  }
+  wrap.setAttribute("data-open", persistent ? "true" : "false");
+  wrap.setAttribute("data-preview", preview && hasChildren && !persistent ? "true" : "false");
+}
+
 function showView(view) {
   document.getElementById("home-measurements")?.classList.toggle("hidden", view !== HOME_VIEW);
-  /* THE OUTGOING VIEW IS READ BEFORE state.view MOVES, and that ordering is the whole correctness of the
-     mode memo below. It used to read `modeFamily(state.view)` one line AFTER `state.view = view`, so
-     `leaving` was always the view being ARRIVED at: the two families always compared equal, the stash branch
-     was unreachable, and the memo was frozen at its newState defaults forever. What shipped was not a lossy
-     memo - it was `state.mode = resolveMode(modeMemo[family])` on every render, which silently threw away
-     the mode the URL had just decoded. `/gateways/performance?mode=same&d=openai` rendered Own cell WITH
-     "?mode=same" still in the address bar, i.e. a shared link showed different cells from the ones its own
-     URL named. */
   const leaving = modeFamily(state.view);
   state.view = view;
   const nx = modeOnArrival(leaving, view, state.mode, state.modeMemo);
   state.mode = nx.mode;
   state.modeMemo = nx.memo;
-  // Memory's data-derived Same default is seeded on ARRIVAL at memory, not once globally at boot, so
-  // the other tabs keep the dialect default they declare (see seedMemorySameDialect).
   seedMemorySameDialect();
-  // Home is the root above the category nav: the header's category row, tab bar
-  // and category tagline belong to the category view only, so a body class hides
-  // them (style.css) while the home hero carries the brand treatment instead.
   document.body.classList.toggle("home", view === HOME_VIEW);
-  // Performance/Streaming/Memory share one table container (#view-table); matrix/method
-  // have their own; home renders #view-home.
   const containerId = TABLE_VIEWS.has(view) ? "view-table" : `view-${view}`;
-  document.querySelectorAll(".tab").forEach((x) => {
-    x.classList.toggle("active", x.dataset.view === view);
-    x.setAttribute("href", viewPath(state.category, x.dataset.view));
+  const activePrimary = primaryForView(view);
+  document.querySelectorAll(".primary-tabs .tab").forEach((x) => {
+    const pid = x.dataset.primary;
+    x.classList.toggle("active", Boolean(activePrimary && pid === activePrimary.id && view !== HOME_VIEW));
+    x.classList.remove("previewing");
   });
+  updateSubnavForPrimary(activePrimary ? activePrimary.id : "llm", { preview: false });
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== containerId));
-  // The cell chooser belongs to every chooser-driven tab. On MEMORY it appears only once the bundle
-  // carries per-cell windows: offering Min | Max | Same | Custom over a run that measured one cell per
-  // gateway would be four controls that all show the same number.
   const chooser = document.getElementById("cell-chooser");
   if (chooser) chooser.classList.toggle("hidden",
     !CHOOSER_VIEWS.has(view) || (view === "memory" && !hasPerCellMemory(state.data)));
-  // The bound selector belongs only to the tabs whose numbers are READ AT a bound. Offering it over the
-  // streaming or memory columns would imply those figures had a tail-latency bound too, which is the exact
-  // class of claim - a surface implying a bound it did not use - that the frontier exists to end.
   const bound = document.getElementById("bound-chooser");
   if (bound) bound.classList.toggle("hidden", !BOUND_VIEWS.has(view));
-  // Switching between table tabs changes columns/caption/filtering, so re-render the table. The charts read
-  // the cell, bound and search chosen on those tabs, so arriving at Charts redraws them too.
   if (TABLE_VIEWS.has(view) && state.data) { renderFilters(); renderTable(); }
+  if (view === "features" && state.data) renderFeatures();
   if (view === "charts" && state.data) renderCharts();
+  if (view === "gateways" && state.scrollToArchived && !NODE) {
+    setTimeout(() => {
+      const target = document.getElementById("archived");
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      state.scrollToArchived = false;
+    }, 60);
+  }
   updateTitle();
 }
+
 function initTabs() {
-  document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", (ev) => {
-    if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
-    ev.preventDefault();
-    showView(t.dataset.view); syncUrl(true);
-  }));
+  const shell = document.getElementById("nav-shell");
+  const wrap = document.getElementById("subnav-wrap");
+  let enterTimer = null, leaveTimer = null;
+  const clearTimers = () => {
+    if (enterTimer) { clearTimeout(enterTimer); enterTimer = null; }
+    if (leaveTimer) { clearTimeout(leaveTimer); leaveTimer = null; }
+  };
+  const closePreview = () => {
+    clearTimers();
+    if (!wrap) return;
+    wrap.setAttribute("data-preview", "false");
+    document.querySelectorAll(".primary-tabs .tab.previewing").forEach((el) => el.classList.remove("previewing"));
+    const cur = primaryForView(state.view);
+    if (cur && cur.children) updateSubnavForPrimary(cur.id, { preview: false });
+  };
+  const schedulePreview = (tabEl, primaryId) => {
+    if (leaveTimer) { clearTimeout(leaveTimer); leaveTimer = null; }
+    const cur = primaryForView(state.view);
+    if (cur && cur.id === primaryId) return;
+    if (enterTimer) clearTimeout(enterTimer);
+    enterTimer = setTimeout(() => {
+      document.querySelectorAll(".primary-tabs .tab.previewing").forEach((el) => el.classList.remove("previewing"));
+      tabEl.classList.add("previewing");
+      updateSubnavForPrimary(primaryId, { preview: true });
+    }, 150);
+  };
+  const scheduleClose = () => {
+    if (enterTimer) { clearTimeout(enterTimer); enterTimer = null; }
+    if (leaveTimer) clearTimeout(leaveTimer);
+    leaveTimer = setTimeout(closePreview, 150);
+  };
+
+  document.querySelectorAll(".primary-tabs .tab").forEach((t) => {
+    if (t.dataset.wired) return;
+    t.dataset.wired = "1";
+    const pid = t.dataset.primary;
+    const section = PRIMARY_NAV.find((p) => p.id === pid);
+    t.addEventListener("click", (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
+      ev.preventDefault();
+      closePreview();
+      const targetView = t.dataset.view || (section && (section.defaultView || section.view)) || DEFAULT_VIEW;
+      showView(targetView);
+      syncUrl(true);
+    });
+    if (section && section.children && section.children.length) {
+      t.addEventListener("mouseenter", () => schedulePreview(t, pid));
+      t.addEventListener("focus", () => schedulePreview(t, pid));
+    } else {
+      t.addEventListener("mouseenter", scheduleClose);
+    }
+  });
+  if (wrap && !wrap.dataset.wired) {
+    wrap.dataset.wired = "1";
+    wrap.addEventListener("mouseenter", () => { if (leaveTimer) { clearTimeout(leaveTimer); leaveTimer = null; } });
+  }
+  if (shell && !shell.dataset.wired) {
+    shell.dataset.wired = "1";
+    shell.addEventListener("mouseleave", scheduleClose);
+    shell.addEventListener("focusout", (ev) => {
+      if (!shell.contains(ev.relatedTarget)) scheduleClose();
+    });
+  }
 }
 
 /* ---- boot ------------------------------------------------------------------- */
 function applyState(st) {
-  // The remembered modes come from a Charts address, so Back and a reload of it draw the same cells. No other
-  // address names the Memory tab's choice, so there a Min or Max stays remembered. Same and Custom do not: the
-  // dialects they name are replaced below.
   const chosen = state.view === "memory" ? state.mode : state.modeMemo.memory;
   const keep = st.view !== "charts" && (chosen === "min" || chosen === "max");
   Object.assign(state, {
     category: st.category, view: st.view, q: st.q, sortCol: st.sortCol, sortDesc: st.sortDesc,
     needStream: st.needStream, needXlate: st.needXlate,
-    // The bound travels with the rest of the shareable state; a decoded ?bound= that is missing leaves the
-    // default in place (newState), never undefined - selectedBound() would coerce it back anyway, but a
-    // state field that means "unbounded" when absent is exactly the confusion this board is removing.
     bound: st.bound === null || FRONTIER_BOUNDS_MS.includes(st.bound) ? st.bound : DEFAULT_BOUND_MS,
     mode: st.mode, modeMemo: keep ? { ...st.modeMemo, memory: chosen } : st.modeMemo, sameDialect: st.sameDialect, sameDialectPinned: st.sameDialectPinned,
     xlateIn: st.xlateIn, xlateOut: st.xlateOut,
     cmp: st.cmp, cmpOpen: st.cmpOpen, drawer: st.drawer,
-    // THE PINNED RUNG IS SHAREABLE STATE TOO. decodeUrl parses ?conc= and encodeUrl writes it; leaving it
-    // off this list dropped a pinned link on load and let a stale rung survive popstate/navigateTo, so the
-    // board ranked at a concurrency the address bar did not name.
     conc: st.conc ?? null,
+    showArchived: Boolean(st.showArchived),
+    scrollToArchived: Boolean(st.scrollToArchived),
+    featureGroup: st.featureGroup || "all",
+    featureQ: st.featureQ || "",
   });
 }
 
@@ -6008,9 +6680,8 @@ function renderAll() {
   showView(state.view);
   renderHome();
   renderGateways();
+  renderFeatures();
   renderArchived();
-  // showView() already rendered the table for a table view and the charts for the Charts view; rendering them
-  // again doubled the most expensive step of every renderAll (theme toggle, navigation, popstate).
   if (!(TABLE_VIEWS.has(state.view) && state.data)) { renderFilters(); renderTable(); }
   renderCompareBar();
   renderMatrix();
@@ -6062,6 +6733,9 @@ function boot() {
       syncUrl(false); /* normalize: legacy #hash URLs -> clean path form */
       initTabs();
       initFilterControls();
+      initFeatureControls();
+      initArchivedToggles();
+      initMethodToc();
       initThemeToggle();
       initHomeLinks();
       renderAll();
@@ -6070,11 +6744,11 @@ function boot() {
       document.getElementById("drawer-close").addEventListener("click", closeDrawer);
       document.getElementById("compare-close").addEventListener("click", () => closeCompare());
       document.addEventListener("keydown", trapDrawerTab);
-      document.addEventListener("keydown", (ev) => {
-        if (ev.key !== "Escape") return;
-        if (state.drawer) closeDrawer();
-        else if (state.cmpOpen) closeCompare();
-      });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    if (!document.getElementById("drawer")?.classList.contains("hidden")) closeDrawer();
+    else if (state.cmpOpen) closeCompare();
+  });
       window.addEventListener("popstate", () => {
         applyState(decodeUrl(location.pathname, location.search, location.hash));
         ensureData().then(() => {

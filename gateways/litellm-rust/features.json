@@ -1,0 +1,474 @@
+{
+  "schema_version": "1.0",
+  "gateway": "litellm-rust",
+  "verified_version": "v1.115.1",
+  "verified_pin": "https://github.com/BerriAI/litellm@e52bd401869cea105660e70d5232ea2a9219e33a",
+  "source_ref": "https://github.com/BerriAI/litellm/tree/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust",
+  "audited_at": "2026-12-29",
+  "features": {
+    "mcp": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Standalone litellm-gateway mounts no /mcp routes (crates/gateway/src/lib.rs) and explicitly refuses mcp_servers and mcp_tools config sections in admit/checks/config.rs.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
+      "evidence_label": "litellm-gateway admit/checks/config.rs"
+    },
+    "a2a": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A routes mounted; agents and agent_list sections are explicitly refused in admit/checks/config.rs.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
+      "evidence_label": "litellm-gateway admit/checks/config.rs"
+    },
+    "ag_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AG-UI protocol support in standalone litellm-gateway at e52bd401.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "litellm-gateway-inference lib.rs"
+    },
+    "vercel_ui_stream": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream codec in litellm/rust at v1.115.1.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "litellm/rust gateway-inference/src/lib.rs"
+    },
+    "acp_commerce": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout session or delegated payment routes in litellm-gateway-inference/src/lib.rs (mounts only /v1/messages and /ocr).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "litellm-gateway-inference lib.rs"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC routes in litellm-gateway-inference/src/lib.rs at commit e52bd401.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "litellm-gateway-inference lib.rs"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in litellm-gateway-inference/src/lib.rs at commit e52bd401.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "litellm-gateway-inference lib.rs"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification in litellm-gateway-inference/src/lib.rs at commit e52bd401.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "litellm-gateway-inference lib.rs"
+    },
+    "realtime_ws": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No WebSocket or /v1/realtime endpoints mounted; gateway-inference router serves only POST /v1/messages, /ocr, and /v1/ocr.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "litellm-gateway-inference lib.rs"
+    },
+    "webrtc_realtime": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No WebRTC realtime signaling or transport endpoints in standalone litellm-gateway.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "litellm-gateway-inference lib.rs"
+    },
+    "embeddings": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/embeddings route in standalone litellm-gateway (router mounts only /v1/messages, /ocr, and /v1/ocr).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "litellm-gateway-inference lib.rs"
+    },
+    "audio_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/audio/* endpoints mounted in standalone litellm-gateway.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "litellm-gateway-inference lib.rs"
+    },
+    "images_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/images/* endpoints mounted in standalone litellm-gateway.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "litellm-gateway-inference lib.rs"
+    },
+    "batch_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/batches or /v1/files endpoints in standalone litellm-gateway (files_settings is explicitly refused in admit/checks/config.rs).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
+      "evidence_label": "litellm-gateway admit/checks/config.rs"
+    },
+    "rerank_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/rerank or /rerank endpoints in standalone litellm-gateway.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "litellm-gateway-inference lib.rs"
+    },
+    "decisions_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Standalone litellm-gateway mounts only /v1/messages, /ocr, and /v1/ocr in gateway-inference/src/lib.rs (model-catalog vocabulary only carries pricing keys).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "LiteLLM Rust gateway-inference/lib.rs"
+    },
+    "prompt_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Honors litellm_params.cache_control_injection_points (admit/checks/model.rs) and parses and prices cache_read_input_tokens and cache_creation_input_tokens on /v1/messages.",
+      "config_surface": "litellm_params.cache_control_injection_points",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/inference-messages/src/usage.rs",
+      "evidence_label": "inference-messages usage.rs"
+    },
+    "raw_passthrough": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Standalone gateway-inference router mounts only fixed typed endpoints (/v1/messages, /ocr, /v1/ocr) with no arbitrary provider REST passthrough route.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "LiteLLM Rust gateway-inference/lib.rs"
+    },
+    "fallbacks_retries": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "litellm-router-core natively executes num_retries, retry_policy, model_group_retry_policy, retry_after, fallbacks, context_window_fallbacks, content_policy_fallbacks, and default_fallbacks.",
+      "config_surface": "router_settings.{fallbacks,num_retries,retry_policy}",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
+      "evidence_label": "litellm-gateway admit/checks/config.rs"
+    },
+    "load_balancing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "litellm-router-core supports simple-shuffle (weighted by weight/rpm/tpm), least-busy, usage-based-routing, usage-based-routing-v2, latency-based-routing, and cost-based-routing.",
+      "config_surface": "router_settings.routing_strategy, model_list",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/router-core/src/strategy.rs",
+      "evidence_label": "router-core strategy.rs"
+    },
+    "response_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native Redis exact response caching for /v1/messages via litellm-cache-response and litellm-cache-redis when litellm_settings.cache_params.type is redis.",
+      "config_surface": "litellm_settings.cache_params (type: redis)",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/redis.rs",
+      "evidence_label": "litellm-gateway redis.rs"
+    },
+    "semantic_caching": {
+      "status": "no",
+      "tier": "2",
+      "summary": "admit/checks/config.rs::response_cache refuses all non-Redis cache types (CacheSettings::Other); litellm-cache-qdrant-semantic is not linked into litellm-gateway.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
+      "evidence_label": "litellm-gateway admit/checks/config.rs"
+    },
+    "circuit_breakers": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Honors deployment failure cooldowns (allowed_fails, allowed_fails_policy, cooldown_time) in litellm-router-core plus litellm-circuit-breaker on Redis clients.",
+      "config_surface": "router_settings.{allowed_fails,cooldown_time}",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/redis.rs",
+      "evidence_label": "litellm-gateway redis.rs"
+    },
+    "data_residency": {
+      "status": "no",
+      "tier": "2",
+      "summary": "enable_tag_filtering and tag_routing_prefix are explicitly refused in admit/checks/config.rs; no region or tenant residency routing in standalone litellm-gateway.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
+      "evidence_label": "litellm-gateway admit/checks/config.rs"
+    },
+    "semantic_routing": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Auto-router / semantic routing settings (routing_strategy_args, member_auto_router) are refused in admit/checks/config.rs and admit/checks/model.rs.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/model.rs",
+      "evidence_label": "litellm-gateway admit/checks/model.rs"
+    },
+    "canary_shadow": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Honors per-deployment litellm_params.weight in litellm-router-core simple-shuffle for percentage traffic splitting across deployments in a model group (silent_model traffic shadowing is Python-only).",
+      "config_surface": "model_list[].litellm_params.weight",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/router-core/src/weights.rs",
+      "evidence_label": "router-core weights.rs"
+    },
+    "prompt_templates": {
+      "status": "no",
+      "tier": "2",
+      "summary": "prompts config section is explicitly refused in admit/checks/config.rs.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
+      "evidence_label": "litellm-gateway admit/checks/config.rs"
+    },
+    "rate_limits": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native per-key RPM/TPM rate limiting (parallel_request_limiter.rs, middleware/rate_limit.rs) and dynamic_rate_limiter_v3 model capacity limiting backed by memory or Redis.",
+      "config_surface": "rpm_limit, tpm_limit, callbacks: [dynamic_rate_limiter_v3]",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/callbacks/parallel_request_limiter.rs",
+      "evidence_label": "litellm-gateway parallel_request_limiter.rs"
+    },
+    "cost_budget_caps": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native token pricing (litellm-cost, bundled cost map), spend log writing, and hard pre-call budget refusal (callbacks/budget_check.rs, enforced when general_settings.disable_budget_reservation is true).",
+      "config_surface": "max_budget, general_settings.disable_budget_reservation",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/callbacks/budget_check.rs",
+      "evidence_label": "litellm-gateway budget_check.rs"
+    },
+    "guardrails_hooks": {
+      "status": "no",
+      "tier": "2",
+      "summary": "guardrails, policies, policy_attachments, plugins, and safeguards_classifier_model are explicitly refused in admit/checks/config.rs.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
+      "evidence_label": "litellm-gateway admit/checks/config.rs"
+    },
+    "pii_redaction": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No prompt/response PII detection or DLP in standalone litellm-gateway (guardrails are refused; litellm-redaction only scrubs API keys/secrets from internal logs).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
+      "evidence_label": "litellm-gateway admit/checks/config.rs"
+    },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No MCP gateway plane or MCP tool pinning in standalone litellm-gateway at commit e52bd401.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
+      "evidence_label": "litellm-gateway admit/checks/config.rs"
+    },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A protocol routes or Agent Card verification in standalone litellm-gateway at e52bd401.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway-inference/src/lib.rs",
+      "evidence_label": "LiteLLM Rust gateway-inference/lib.rs"
+    },
+    "virtual_keys_rbac": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Authenticates standalone Postgres virtual keys, but admit/checks/caller.rs refuses keys belonging to a team, user, org, or project, admit/checks/config.rs refuses enforce_rbac/role_permissions, and no key/team management routes are mounted.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/caller.rs",
+      "evidence_label": "litellm-gateway admit/checks/caller.rs"
+    },
+    "sso_oidc_jwt": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "host/auth/jwt_io.rs and gateway-auth-core implement JWKS, OIDC discovery, and UserInfo JWT authentication, gated strictly behind an Enterprise license (PremiumRequired::Jwt).",
+      "config_surface": "general_settings.{enable_jwt_auth,litellm_jwtauth} (Enterprise)",
+      "evidence_url": "https://docs.litellm.ai/docs/proxy/jwt_auth_reference",
+      "evidence_label": "LiteLLM JWT Auth docs"
+    },
+    "fapi_oauth21": {
+      "status": "no",
+      "tier": "2",
+      "summary": "enable_oauth2_auth and enable_oauth2_proxy_auth are refused in admit/checks/config.rs; no OAuth 2.1, PKCE, DPoP, PAR, or RFC 9728 endpoints in standalone litellm-gateway.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
+      "evidence_label": "litellm-gateway admit/checks/config.rs"
+    },
+    "scim_provisioning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No SCIM 2.0 provisioning routes in standalone litellm-gateway.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/lib.rs",
+      "evidence_label": "litellm-gateway lib.rs"
+    },
+    "mtls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Supports upstream HTTPS mTLS client certificates via litellm_settings.ssl_certificate and SSL_CERTIFICATE (crates/http/src/settings.rs and pool.rs); ingress listener is plain TCP.",
+      "config_surface": "litellm_settings.ssl_certificate, SSL_CERTIFICATE",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/http/src/settings.rs",
+      "evidence_label": "litellm-http settings.rs"
+    },
+    "pqc_tls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "litellm/rust/Cargo.toml compiles rustls 0.23.42 with aws_lc_rs, whose DEFAULT_KX_GROUPS includes hybrid post-quantum X25519MLKEM768.",
+      "config_surface": "rustls 0.23 aws_lc_rs (X25519MLKEM768)",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/Cargo.toml",
+      "evidence_label": "LiteLLM Rust Cargo.toml"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound caller AWS SigV4 authentication in standalone litellm-gateway at commit e52bd401 (auth-aws signs outbound upstream requests only).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
+      "evidence_label": "litellm-gateway admit/checks/config.rs"
+    },
+    "secrets_vault": {
+      "status": "no",
+      "tier": "2",
+      "summary": "crates/gateway/src/lib.rs::environment_secrets instantiates SecretManagerState::default() (env and OIDC web identity tokens only); USE_AWS_KMS is refused in admit/checks/config.rs and external Vault/cloud secret managers are not wired in litellm-gateway.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/lib.rs",
+      "evidence_label": "litellm-gateway lib.rs"
+    },
+    "audit_siem": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native callbacks: [s3_v2] exports batched structured StandardLoggingPayload records directly to Amazon S3 (crates/gateway/src/callbacks/s3_log.rs).",
+      "config_surface": "litellm_settings.callbacks: [s3_v2]",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/callbacks/s3_log.rs",
+      "evidence_label": "litellm-gateway callbacks/s3_log.rs"
+    },
+    "tamper_evident_audit": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Exports batched StandardLoggingPayload records to S3 (s3_v2) with no cryptographically hash-chained or signed tamper-evident audit chain.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/tree/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src",
+      "evidence_label": "LiteLLM Rust gateway/src"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No dynamic plugin loader or cryptographic plugin signature verification in standalone litellm-gateway.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/Cargo.toml",
+      "evidence_label": "LiteLLM Rust Cargo.toml"
+    },
+    "fips_140_3": {
+      "status": "no",
+      "tier": "2",
+      "summary": "crates/gateway/Cargo.toml only defines an optional --features fips build flag and does not publish an official OSS FIPS 140-3 release binary or container image.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/Cargo.toml",
+      "evidence_label": "litellm/rust gateway/Cargo.toml"
+    },
+    "otlp_tracing": {
+      "status": "no",
+      "tier": "2",
+      "summary": "LITELLM_OTEL_V2 is explicitly refused in admit/checks/config.rs, otel is not registered in callbacks/registration.rs, and crates/tracing emits JSON logs to stderr only.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/admit/checks/config.rs",
+      "evidence_label": "litellm-gateway admit/checks/config.rs"
+    },
+    "prometheus_metrics": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native Prometheus /metrics scrape endpoint mounted by crates/gateway/src/lib.rs when litellm_settings.callbacks includes prometheus.",
+      "config_surface": "litellm_settings.callbacks: [prometheus] (/metrics)",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/callbacks/prometheus.rs",
+      "evidence_label": "litellm-gateway callbacks/prometheus.rs"
+    },
+    "web_admin_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Headless standalone Rust binary; Admin UI is served only by the Python proxy.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/lib.rs",
+      "evidence_label": "litellm-gateway lib.rs"
+    },
+    "zero_db": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Runs as a single native Rust binary from YAML config (LITELLM_CONFIG) with no external Postgres or Redis required.",
+      "config_surface": "LITELLM_CONFIG (no companions required)",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/main.rs",
+      "evidence_label": "litellm-gateway main.rs"
+    },
+    "signed_sbom": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Built from source commit e52bd401 in BerriAI/litellm; no standalone signed Rust binary release or SBOM is published.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/Cargo.toml",
+      "evidence_label": "litellm-gateway Cargo.toml"
+    },
+    "hot_reload": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Zero-downtime live state swaps via ArcSwap polling stored DB config on proxy_config_reload_interval_seconds plus Redis pub/sub push (reload.rs, config_sync.rs).",
+      "config_surface": "general_settings.proxy_config_reload_interval_seconds, Redis config sync",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/reload.rs",
+      "evidence_label": "litellm-gateway reload.rs"
+    },
+    "admin_config_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Standalone litellm-gateway exposes inference, /health, and /metrics routes only (crates/gateway/src/lib.rs); programmatic key and model management requires the companion Python proxy API.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/lib.rs",
+      "evidence_label": "litellm/rust gateway/src/lib.rs"
+    },
+    "grpc_transport": {
+      "status": "no",
+      "tier": "2",
+      "summary": "HTTP/1.1 Axum listener only; no gRPC proxy, ingress listener, or gRPC plugin transport in standalone litellm-gateway.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/main.rs",
+      "evidence_label": "litellm-gateway main.rs"
+    },
+    "air_gapped": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Standalone native Rust binary runs completely air-gapped from local YAML or self-hosted Postgres/Redis with bundled offline cost map (LITELLM_LOCAL_MODEL_COST_MAP / LITELLM_OFFLINE_MODE) and zero vendor cloud control plane.",
+      "config_surface": "LITELLM_OFFLINE_MODE / LITELLM_LOCAL_MODEL_COST_MAP",
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/crates/gateway/src/cost_map.rs",
+      "evidence_label": "LiteLLM Rust cost_map.rs"
+    },
+    "linux_binary": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No standalone prebuilt Linux binary or standalone Rust container image is published at v1.115.1; standalone litellm-gateway must be compiled from source via Cargo.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/Cargo.toml",
+      "evidence_label": "litellm/rust Cargo.toml"
+    },
+    "macos_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No prebuilt native macOS binary release assets are published for standalone litellm-gateway at v1.115.1 (source-only Cargo workspace).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/Cargo.toml",
+      "evidence_label": "litellm/rust Cargo.toml"
+    },
+    "windows_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No prebuilt native Windows .exe release assets are published for standalone litellm-gateway at v1.115.1 (source-only Cargo workspace).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/blob/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust/Cargo.toml",
+      "evidence_label": "litellm/rust Cargo.toml"
+    },
+    "kubernetes_helm": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No standalone Helm chart or Kubernetes manifest exists for standalone litellm-gateway (litellm/deploy/helm/litellm deploys the Python proxy image).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/BerriAI/litellm/tree/e52bd401869cea105660e70d5232ea2a9219e33a/litellm/rust",
+      "evidence_label": "litellm/rust workspace"
+    }
+  }
+}

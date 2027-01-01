@@ -1,0 +1,474 @@
+{
+  "schema_version": "1.0",
+  "gateway": "bifrost",
+  "verified_version": "v2.9.2",
+  "verified_pin": "maximhq/bifrost:v2.9.2@sha256:172a28a83f1e9d3abfc85484a7a64f1532ee4cd8f9f5e660cc299068aec19a62",
+  "source_ref": "https://github.com/maximhq/bifrost/tree/transports/v2.9.2",
+  "audited_at": "2026-12-29",
+  "features": {
+    "mcp": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in MCP server and client gateway (/mcp), tool execution, OpenAPI-to-MCP generation, and OAuth 2.1 MCP protection.",
+      "config_surface": "mcp_config / /mcp (handlers/mcpserver.go)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/handlers/mcpserver.go",
+      "evidence_label": "Bifrost v2.9.2 handlers/mcpserver.go"
+    },
+    "a2a": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native Agent-to-Agent (A2A) Agent Gateway supporting HTTP/JSON-RPC and gRPC bindings, agent card discovery, task streaming, and push notifications.",
+      "config_surface": "handlers/agentgateway.go / core/agent",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/handlers/agentgateway.go",
+      "evidence_label": "Bifrost v2.9.2 handlers/agentgateway.go"
+    },
+    "ag_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AG-UI event stream protocol mediation in Bifrost transports/v2.9.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/tree/transports/v2.9.2/transports/bifrost-http/handlers",
+      "evidence_label": "Bifrost v2.9.2 handlers"
+    },
+    "vercel_ui_stream": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream handler in Bifrost v2.9.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/tree/transports/v2.9.2/transports/bifrost-http/handlers",
+      "evidence_label": "Bifrost v2.9.2 handlers/"
+    },
+    "acp_commerce": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout session or delegated payment handler in transports/bifrost-http/handlers at transports/v2.9.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/tree/transports/v2.9.2/transports/bifrost-http/handlers",
+      "evidence_label": "Bifrost v2.9.2 handlers"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC handler in transports/bifrost-http/handlers at transports/v2.9.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/tree/transports/v2.9.2/transports/bifrost-http/handlers",
+      "evidence_label": "Bifrost v2.9.2 handlers"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in transports/bifrost-http/handlers at transports/v2.9.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/tree/transports/v2.9.2/transports/bifrost-http/handlers",
+      "evidence_label": "Bifrost v2.9.2 handlers"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification middleware in transports/bifrost-http/handlers at transports/v2.9.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/tree/transports/v2.9.2/transports/bifrost-http/handlers",
+      "evidence_label": "Bifrost v2.9.2 handlers"
+    },
+    "realtime_ws": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native bidirectional WebSocket proxying for OpenAI /v1/realtime, Gemini Live, ElevenLabs, and Responses WebSocket sessions.",
+      "config_surface": "/v1/realtime WebSocket (WSRealtimeHandler / WSLiveHandler)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/handlers/wsrealtime.go",
+      "evidence_label": "Bifrost v2.9.2 handlers/wsrealtime.go"
+    },
+    "webrtc_realtime": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native WebRTC Realtime and Live session signaling (/v1/realtime/calls, SDP exchange, and media relay) in OSS v2.9.2.",
+      "config_surface": "POST /v1/realtime/calls (WebRTCRealtimeHandler / WebRTCLiveHandler)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/handlers/webrtcrealtime.go",
+      "evidence_label": "Bifrost v2.9.2 handlers/webrtcrealtime.go"
+    },
+    "embeddings": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "First-class POST /v1/embeddings across OpenAI, Cohere, Gemini, Azure, Vertex, Bedrock, and additional providers.",
+      "config_surface": "POST /v1/embeddings",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/handlers/inference.go",
+      "evidence_label": "Bifrost v2.9.2 handlers/inference.go"
+    },
+    "audio_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "First-class POST /v1/audio/speech and POST /v1/audio/transcriptions endpoints plus streaming speech sessions.",
+      "config_surface": "POST /v1/audio/{speech,transcriptions}",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/handlers/inference.go",
+      "evidence_label": "Bifrost v2.9.2 handlers/inference.go"
+    },
+    "images_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "First-class POST /v1/images/generations, /v1/images/edits, and /v1/images/variations endpoints.",
+      "config_surface": "POST /v1/images/{generations,edits,variations}",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/handlers/inference.go",
+      "evidence_label": "Bifrost v2.9.2 handlers/inference.go"
+    },
+    "batch_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "First-class asynchronous batch inference (/v1/batches) and file management (/v1/files) endpoints.",
+      "config_surface": "/v1/batches, /v1/files",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/handlers/inference.go",
+      "evidence_label": "Bifrost v2.9.2 handlers/inference.go"
+    },
+    "rerank_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "First-class POST /v1/rerank document reranking across Cohere, Baseten, Fireworks, and OpenAI-compatible providers.",
+      "config_surface": "POST /v1/rerank",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/handlers/inference.go",
+      "evidence_label": "Bifrost v2.9.2 handlers/inference.go"
+    },
+    "decisions_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native POST /v1/decisions and /openai/v1/decisions evaluation endpoints wired in transports/bifrost-http/handlers/inference.go.",
+      "config_surface": "/v1/decisions, /openai/v1/decisions",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/handlers/inference.go",
+      "evidence_label": "Bifrost v2.9.2 handlers/inference.go"
+    },
+    "prompt_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native Auto Prompt Caching (prompt_cache.auto_inject breakpoint injection) plus provider cache-read and cache-write token accounting.",
+      "config_surface": "prompt_cache.auto_inject (core/providers/utils/promptcache.go)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/core/providers/utils/promptcache.go",
+      "evidence_label": "Bifrost v2.9.2 utils/promptcache.go"
+    },
+    "raw_passthrough": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in PassthroughRouter (transports/bifrost-http/integrations/passthrough.go) forwards provider-native REST paths for OpenAI, GenAI, and ChatGPT under Bifrost auth and logging.",
+      "config_surface": "PassthroughRouter (/openai/*, /genai/*)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/integrations/passthrough.go",
+      "evidence_label": "Bifrost v2.9.2 integrations/passthrough.go"
+    },
+    "fallbacks_retries": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Automatic retries with exponential backoff, failure-class key rotation, and cross-provider fallback chains.",
+      "config_surface": "fallbacks[] / network_config.max_retries",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/core/bifrost.go",
+      "evidence_label": "Bifrost v2.9.2 core/bifrost.go"
+    },
+    "load_balancing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Weighted API key and multi-provider load balancing in OSS (adaptive/predictive load balancing is in Bifrost Enterprise).",
+      "config_surface": "providers.<name>.keys[].weight / plugins/governance",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/plugins/governance/main.go",
+      "evidence_label": "Bifrost v2.9.2 plugins/governance/main.go"
+    },
+    "response_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in direct exact-match response caching (CacheTypeDirect) inside plugins/semanticcache backed by Redis, Qdrant, Weaviate, or in-memory store.",
+      "config_surface": "plugins.semantic_cache (cache_type: direct)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/plugins/semanticcache/main.go",
+      "evidence_label": "Bifrost v2.9.2 plugins/semanticcache/main.go"
+    },
+    "semantic_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in vector-similarity semantic response caching (CacheTypeSemantic) via plugins/semanticcache and framework/vectorstore.",
+      "config_surface": "plugins.semantic_cache (cache_type: semantic)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/plugins/semanticcache/main.go",
+      "evidence_label": "Bifrost v2.9.2 plugins/semanticcache/main.go"
+    },
+    "circuit_breakers": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Not shipped in OSS transports/v2.9.2; header-driven Circuit Breaker with automatic failover and dynamic cooldown is a Bifrost Enterprise feature.",
+      "config_surface": "Bifrost Enterprise Circuit Breaker",
+      "evidence_url": "https://docs.getbifrost.ai/enterprise/circuit-breaker",
+      "evidence_label": "Bifrost Enterprise circuit breaker docs"
+    },
+    "data_residency": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No dedicated geographic residency policy module in OSS v2.9.2 (operators can write custom CEL routing rules or restrict provider keys manually; in-VPC deployment is Enterprise).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/plugins/routing/main.go",
+      "evidence_label": "Bifrost v2.9.2 plugins/routing/main.go"
+    },
+    "semantic_routing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Routers and Complexity Router (plugins/routing, handlers/modelrouters.go) classifying prompts into tiers via decision model, semantic reference-phrase embeddings, or LLM classifier plus CEL routing rules.",
+      "config_surface": "plugins/routing / handlers/modelrouters.go",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/plugins/routing/main.go",
+      "evidence_label": "Bifrost v2.9.2 plugins/routing/main.go"
+    },
+    "canary_shadow": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Weighted percentage traffic splitting across multiple models per tier in Routers and weighted provider/key splits (no async request mirroring/shadowing).",
+      "config_surface": "handlers/modelrouters.go (weighted tier targets)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/handlers/modelrouters.go",
+      "evidence_label": "Bifrost v2.9.2 handlers/modelrouters.go"
+    },
+    "prompt_templates": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Prompt Repository and Prompts plugin (plugins/prompts, handlers/prompts.go) for reusable versioned prompt templates.",
+      "config_surface": "plugins/prompts / /api/prompts",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/plugins/prompts/main.go",
+      "evidence_label": "Bifrost v2.9.2 plugins/prompts/main.go"
+    },
+    "rate_limits": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in virtual key, user, team, and model RPM and TPM rate limits via the governance plugin.",
+      "config_surface": "governance.rate_limits (plugins/governance)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/plugins/governance/main.go",
+      "evidence_label": "Bifrost v2.9.2 plugins/governance/main.go"
+    },
+    "cost_budget_caps": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in real-time model pricing catalog (framework/modelcatalog) and hard USD budget caps per virtual key, team, and customer.",
+      "config_surface": "governance.budgets (plugins/governance)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/plugins/governance/main.go",
+      "evidence_label": "Bifrost v2.9.2 plugins/governance/main.go"
+    },
+    "guardrails_hooks": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Extensible Go plugin hook interfaces (HTTPTransportPlugin and LLMPlugin PreRequestHook/PreLLMHook/PostLLMHook) in OSS; managed content-safety Guardrails (Bedrock, Azure, Prompt Judge, CrowdStrike) are Bifrost Enterprise.",
+      "config_surface": "core/schemas/plugin.go (LLMPlugin / HTTPTransportPlugin)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/core/schemas/plugin.go",
+      "evidence_label": "Bifrost v2.9.2 schemas/plugin.go"
+    },
+    "pii_redaction": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Not shipped in OSS transports/v2.9.2; built-in PII detection/redaction (regex PII template, Microsoft Presidio, Azure AI Language PII, Gitleaks secrets detection) is part of Bifrost Enterprise Guardrails.",
+      "config_surface": "Bifrost Enterprise Guardrails (Presidio / Azure PII / Gitleaks)",
+      "evidence_url": "https://docs.getbifrost.ai/enterprise/guardrails",
+      "evidence_label": "Bifrost Enterprise guardrails docs"
+    },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No MCP tool pinning or drift quarantine in Bifrost transports/v2.9.2 (computeDiscoveryHash in core/mcp/clientmanager.go only gates redundant discovery-change callbacks).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/core/mcp/clientmanager.go",
+      "evidence_label": "Bifrost v2.9.2 core/mcp/clientmanager.go"
+    },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "core/agent/manager.go reads SignatureCount and strips card.Signatures when rewriting cards; performs no AgentCardSignature JWS verification or card digest pinning.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/core/agent/manager.go",
+      "evidence_label": "Bifrost v2.9.2 core/agent/manager.go"
+    },
+    "virtual_keys_rbac": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in scoped Virtual API Keys, Teams, and Customers in OSS governance (fine-grained user RBAC roles and access profiles are Bifrost Enterprise).",
+      "config_surface": "governance.virtual_keys / teams / customers",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/plugins/governance/main.go",
+      "evidence_label": "Bifrost v2.9.2 plugins/governance/main.go"
+    },
+    "sso_oidc_jwt": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS supports Basic Auth and MCP OAuth 2.1 tokens; Enterprise SSO/OIDC IdP login (Okta, Entra ID, Keycloak, Zitadel, Google Workspace) with JWKS validation is gated to Bifrost Enterprise.",
+      "config_surface": "Bifrost Enterprise OAuth 2.0 / OIDC SSO",
+      "evidence_url": "https://docs.getbifrost.ai/enterprise/user-provisioning",
+      "evidence_label": "Bifrost Enterprise SSO & provisioning docs"
+    },
+    "fapi_oauth21": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in OAuth 2.1 protected resource discovery serving RFC 9728 (/.well-known/oauth-protected-resource), RFC 8414 AS metadata, and PKCE S256 for /mcp.",
+      "config_surface": "/.well-known/oauth-protected-resource (handlers/mcpoauth2discovery.go)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/handlers/mcpoauth2discovery.go",
+      "evidence_label": "Bifrost v2.9.2 mcpoauth2discovery.go"
+    },
+    "scim_provisioning": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Absent in OSS transports/v2.9.2; inbound SCIM 2.0 user and group lifecycle provisioning (/scim/v2) is a Bifrost Enterprise feature.",
+      "config_surface": "Bifrost Enterprise SCIM 2.0 (/scim/v2)",
+      "evidence_url": "https://docs.getbifrost.ai/enterprise/user-provisioning",
+      "evidence_label": "Bifrost Enterprise SCIM docs"
+    },
+    "mtls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in upstream mTLS client certificate authentication (UpstreamTLSConfig: client_cert_pem, client_key_pem, ca_cert_pem) for HTTP and gRPC upstream agents in OSS v2.9.2.",
+      "config_surface": "UpstreamTLSConfig (client_cert_pem, client_key_pem, ca_cert_pem)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/core/schemas/agent.go",
+      "evidence_label": "Bifrost v2.9.2 core/schemas/agent.go"
+    },
+    "pqc_tls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built with Go 1.27.4 (transports/go.mod, core/go.mod) with no CurvePreferences override disabling Go 1.24+'s default TLS 1.3 X25519MLKEM768 hybrid key exchange.",
+      "config_surface": "Go 1.27.4 crypto/tls default X25519MLKEM768",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/go.mod",
+      "evidence_label": "Bifrost v2.9.2 transports/go.mod"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound caller AWS SigV4 verification in Bifrost transports/v2.9.2 (core/mcp/utils/awssigv4.go and core/providers/utils/awsauth sign outbound requests only).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/docs/mcp/auth/aws-sigv4.mdx",
+      "evidence_label": "Bifrost v2.9.2 docs/mcp/auth/aws-sigv4.mdx"
+    },
+    "secrets_vault": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "OSS defines vault reference hooks (core/schemas/vault.go) that remain inactive without an enterprise resolver; HashiCorp Vault, AWS Secrets Manager, GCP Secret Manager, and Azure Key Vault are Bifrost Enterprise.",
+      "config_surface": "Bifrost Enterprise Secret Management (vault.<path>)",
+      "evidence_url": "https://docs.getbifrost.ai/enterprise/secret-management",
+      "evidence_label": "Bifrost Enterprise secret management docs"
+    },
+    "audit_siem": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Signed immutable Audit Logs, SIEM connectors (Splunk HEC, Sumo Logic, Amazon Security Lake), S3/GCS log exports, and Datadog/Kafka/Splunk/BigQuery plugins are Bifrost Enterprise features.",
+      "config_surface": "Bifrost Enterprise Audit Logs & SIEM connectors",
+      "evidence_url": "https://docs.getbifrost.ai/enterprise/audit-logs",
+      "evidence_label": "Bifrost Enterprise audit logs docs"
+    },
+    "tamper_evident_audit": {
+      "status": "ee",
+      "tier": "2",
+      "summary": "Absent in OSS transports/v2.9.2; Bifrost Enterprise adds HMAC-signed enterprise_audit_logs with v2 signatures and audit_logs.hmac_keys rotation.",
+      "config_surface": "audit_logs.hmac_keys (Enterprise)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/docs/changelogs/ent-v2.4.0.mdx",
+      "evidence_label": "Bifrost Enterprise ent-v2.4.0 changelog"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Loads dynamic Go .so plugins from configured paths without Ed25519, Cosign, or publisher-key cryptographic signature verification in OSS v2.9.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/tree/transports/v2.9.2/plugins",
+      "evidence_label": "Bifrost v2.9.2 plugins/"
+    },
+    "fips_140_3": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Only checks Go's crypto/fips140.Enabled() in framework/encrypt/encrypt.go and does not publish an official FIPS 140-3 release binary or container image at v2.9.2.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/framework/encrypt/encrypt.go",
+      "evidence_label": "Bifrost v2.9.2 encrypt.go"
+    },
+    "otlp_tracing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in OpenTelemetry OTLP gRPC and HTTP trace and metrics export via plugins/otel.",
+      "config_surface": "plugins.otel (OTLP gRPC/HTTP)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/plugins/otel/main.go",
+      "evidence_label": "Bifrost v2.9.2 plugins/otel/main.go"
+    },
+    "prometheus_metrics": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Prometheus /metrics scrape endpoint enabled by default via plugins/telemetry.",
+      "config_surface": "/metrics (plugins/telemetry)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/plugins/telemetry/main.go",
+      "evidence_label": "Bifrost v2.9.2 plugins/telemetry/main.go"
+    },
+    "web_admin_ui": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Bundled React + Vite web management UI embedded directly in the Go binary (UIContent embed.FS).",
+      "config_surface": "http://<host>:8080/ (handlers/ui.go)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/handlers/ui.go",
+      "evidence_label": "Bifrost v2.9.2 handlers/ui.go"
+    },
+    "zero_db": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Runs as a single Go binary with embedded SQLite and config.json store without requiring external Postgres, MySQL, etcd, or Redis.",
+      "config_surface": "bfdata/config.json + embedded SQLite",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/framework/configstore/sqlite.go",
+      "evidence_label": "Bifrost v2.9.2 configstore/sqlite.go"
+    },
+    "signed_sbom": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Pinned maximhq/bifrost:v2.9.2 Docker Hub image has no Cosign/GPG signature and no SBOM or SLSA provenance attestation in its OCI manifest index.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/.github/workflows/scripts/create-docker-manifest.sh",
+      "evidence_label": "Bifrost v2.9.2 create-docker-manifest.sh"
+    },
+    "hot_reload": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Live zero-downtime configuration, pricing, and plugin reload via the Management API (ReloadClientConfigFromConfigStore, ReloadPlugin, ForceReloadPricing).",
+      "config_surface": "handlers/config.go (live config & plugin reload)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/handlers/config.go",
+      "evidence_label": "Bifrost v2.9.2 handlers/config.go"
+    },
+    "admin_config_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in HTTP Management and Config REST API (transports/bifrost-http/handlers/config.go and governance handlers) for live provider, model, virtual key, budget, and plugin management without restarts.",
+      "config_surface": "HTTP Management API (/api/config, /api/governance/*)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/handlers/config.go",
+      "evidence_label": "Bifrost v2.9.2 handlers/config.go"
+    },
+    "grpc_transport": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in A2A gRPC front-door server (AgentGatewayGRPCServer) with authority-based routing, upstream gRPC agent support, and OTLP/gRPC telemetry.",
+      "config_surface": "server_config.a2a_grpc_port (handlers/agentgatewaygrpc.go)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/transports/bifrost-http/handlers/agentgatewaygrpc.go",
+      "evidence_label": "Bifrost v2.9.2 handlers/agentgatewaygrpc.go"
+    },
+    "air_gapped": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Single Go binary with embedded SQLite config store, embedded Admin UI, virtual keys, budgets, rate limits, and observability running completely on-prem/air-gapped with zero required vendor cloud control plane.",
+      "config_surface": "config.json + embedded SQLite (or local Postgres)",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/framework/configstore/sqlite.go",
+      "evidence_label": "Bifrost v2.9.2 sqlite.go"
+    },
+    "linux_binary": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official multi-arch Linux x86_64 and ARM64 container image maximhq/bifrost:v2.9.2 plus prebuilt linux/amd64 and linux/arm64 bifrost-http binaries on downloads.getmaxim.ai.",
+      "config_surface": "maximhq/bifrost:v2.9.2, downloads.getmaxim.ai/bifrost/v2.9.2/linux/{amd64,arm64}/bifrost-http",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/.github/workflows/scripts/create-docker-manifest.sh",
+      "evidence_label": "Bifrost v2.9.2 Docker manifest script"
+    },
+    "macos_native": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official prebuilt native macOS binaries (darwin/arm64 and darwin/amd64 bifrost-http) published for v2.9.2 on downloads.getmaxim.ai and launched via npx @maximhq/bifrost.",
+      "config_surface": "downloads.getmaxim.ai/bifrost/v2.9.2/darwin/{arm64,amd64}/bifrost-http",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/npx/bifrost/bin.js",
+      "evidence_label": "Bifrost v2.9.2 npx/bifrost/bin.js"
+    },
+    "windows_native": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official prebuilt native Windows x64 binary (windows/amd64/bifrost-http.exe) published for v2.9.2 on downloads.getmaxim.ai and launched via npx @maximhq/bifrost.",
+      "config_surface": "downloads.getmaxim.ai/bifrost/v2.9.2/windows/amd64/bifrost-http.exe",
+      "evidence_url": "https://github.com/maximhq/bifrost/blob/transports/v2.9.2/npx/bifrost/bin.js",
+      "evidence_label": "Bifrost v2.9.2 npx/bifrost/bin.js"
+    },
+    "kubernetes_helm": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official Kubernetes Helm chart bundled in helm-charts/bifrost/ (Deployment, Ingress, ServiceMonitor).",
+      "config_surface": "helm-charts/bifrost",
+      "evidence_url": "https://github.com/maximhq/bifrost/tree/transports/v2.9.2/helm-charts/bifrost",
+      "evidence_label": "Bifrost v2.9.2 Helm chart"
+    }
+  }
+}

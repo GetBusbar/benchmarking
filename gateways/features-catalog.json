@@ -1,0 +1,479 @@
+{
+  "schema_version": "1.0",
+  "tiers": {
+    "1A": {
+      "label": "Tier 1A \u00b7 Harness-verified",
+      "description": "Auto-derived from committed benchmark snapshot matrices on the tested image or build."
+    },
+    "2": {
+      "label": "Tier 2 \u00b7 Source-audited",
+      "description": "Audited against the pinned OSS image, tag, or commit config surface and documentation. Unverified cells stay marked '?' rather than guessed."
+    }
+  },
+  "groups": [
+    {
+      "id": "protocols",
+      "label": "Protocols & Agent Surfaces",
+      "features": [
+        {
+          "id": "sse_streaming",
+          "label": "SSE Streaming",
+          "short": "SSE",
+          "tier": "1A",
+          "description": "Server-Sent Events streaming verified by the benchmark harness across at least one served protocol cell."
+        },
+        {
+          "id": "openai_responses",
+          "label": "OpenAI Responses API",
+          "short": "Responses API",
+          "tier": "1A",
+          "description": "OpenAI /v1/responses ingress or egress verified by the benchmark harness."
+        },
+        {
+          "id": "mcp",
+          "label": "MCP Gateway / Proxy",
+          "short": "MCP",
+          "tier": "2",
+          "description": "Model Context Protocol (MCP) server proxy, gateway, or tool governance in the tested build."
+        },
+        {
+          "id": "a2a",
+          "label": "A2A Protocol",
+          "short": "A2A",
+          "tier": "2",
+          "description": "Agent-to-Agent (A2A) protocol routing, agent card discovery, or task mediation in the tested build."
+        },
+        {
+          "id": "ag_ui",
+          "label": "AG-UI Protocol",
+          "short": "AG-UI",
+          "tier": "2",
+          "description": "Agent-User Interaction (AG-UI) event stream protocol mediation in the tested build."
+        },
+        {
+          "id": "vercel_ui_stream",
+          "label": "Vercel AI SDK Stream",
+          "short": "Vercel Stream",
+          "tier": "2",
+          "description": "Native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream protocol emission in the tested build."
+        },
+        {
+          "id": "acp_commerce",
+          "label": "ACP Commerce",
+          "short": "ACP Commerce",
+          "tier": "2",
+          "description": "OpenAI / Stripe Agentic Commerce Protocol (ACP) checkout sessions and delegated payment mediation in the tested build."
+        },
+        {
+          "id": "acp_client",
+          "label": "ACP Client",
+          "short": "ACP Client",
+          "tier": "2",
+          "description": "Zed / IBM Agent Client Protocol (ACP) IDE-to-agent JSON-RPC session mediation in the tested build."
+        },
+        {
+          "id": "ap2",
+          "label": "AP2 Payments",
+          "short": "AP2",
+          "tier": "2",
+          "description": "Google Agent Payments Protocol (AP2) SD-JWT / mandate-based agent payment mediation over A2A in the tested build."
+        },
+        {
+          "id": "x402",
+          "label": "x402 Payments",
+          "short": "x402",
+          "tier": "2",
+          "description": "HTTP 402 (x402) pay-per-request payment challenge and facilitator verification protocol in the tested build."
+        },
+        {
+          "id": "realtime_ws",
+          "label": "Realtime WebSocket",
+          "short": "Realtime WS",
+          "tier": "2",
+          "description": "OpenAI /v1/realtime or native bidirectional WebSocket AI session proxying in the tested build."
+        },
+        {
+          "id": "webrtc_realtime",
+          "label": "WebRTC Realtime",
+          "short": "WebRTC",
+          "tier": "2",
+          "description": "WebRTC realtime media or data-channel AI session transport/signaling in the tested build."
+        },
+        {
+          "id": "embeddings",
+          "label": "Embeddings API",
+          "short": "Embeddings",
+          "tier": "2",
+          "description": "Text/vector embeddings endpoint (/v1/embeddings or provider equivalent) in the tested build."
+        },
+        {
+          "id": "audio_api",
+          "label": "Audio TTS / STT",
+          "short": "Audio API",
+          "tier": "2",
+          "description": "Audio speech-to-text transcription and/or text-to-speech endpoints (/v1/audio/*) in the tested build."
+        },
+        {
+          "id": "images_api",
+          "label": "Images API",
+          "short": "Images API",
+          "tier": "2",
+          "description": "Image generation or editing endpoints (/v1/images/*) in the tested build."
+        },
+        {
+          "id": "batch_api",
+          "label": "Batch API",
+          "short": "Batch API",
+          "tier": "2",
+          "description": "Asynchronous bulk inference batching and file staging endpoints (/v1/batches and /v1/files) in the tested build."
+        },
+        {
+          "id": "rerank_api",
+          "label": "Rerank API",
+          "short": "Rerank API",
+          "tier": "2",
+          "description": "Document/RAG reranking endpoint (/v1/rerank or /rerank) in the tested build."
+        },
+        {
+          "id": "decisions_api",
+          "label": "Decisions API",
+          "short": "Decisions API",
+          "tier": "2",
+          "description": "Structured decision or classification inference endpoints (/v1/decisions, /v1/systemone, or /v1beta/decisions) in the tested build."
+        },
+        {
+          "id": "prompt_caching",
+          "label": "Prompt Caching",
+          "short": "Prompt Cache",
+          "tier": "2",
+          "description": "Provider-side prompt cache control, cache breakpoints, or cache-read token accounting/passthrough in the tested build."
+        },
+        {
+          "id": "raw_passthrough",
+          "label": "Raw Provider Passthrough",
+          "short": "Passthrough",
+          "tier": "2",
+          "description": "Forwards arbitrary provider-native REST endpoints transparently under gateway auth, logging, or governance without requiring a typed protocol codec."
+        }
+      ]
+    },
+    {
+      "id": "routing",
+      "label": "Routing & Reliability",
+      "features": [
+        {
+          "id": "cross_provider_translation",
+          "label": "Cross-Provider Translation",
+          "short": "Translation",
+          "tier": "1A",
+          "description": "Non-passthrough protocol translation verified against mock upstream receipts on at least one off-diagonal cell."
+        },
+        {
+          "id": "multi_provider_egress",
+          "label": "Multi-Provider Egress",
+          "short": "Multi-Egress",
+          "tier": "1A",
+          "description": "Routing to two or more distinct upstream provider dialects verified from one unified configuration."
+        },
+        {
+          "id": "fallbacks_retries",
+          "label": "Fallbacks & Retries",
+          "short": "Fallbacks",
+          "tier": "2",
+          "description": "Automated upstream retries with backoff and cross-model or cross-provider fallback chains in the tested build."
+        },
+        {
+          "id": "load_balancing",
+          "label": "Load Balancing",
+          "short": "Load Balance",
+          "tier": "2",
+          "description": "Weighted, round-robin, latency-aware, or multi-deployment upstream load balancing in the tested build."
+        },
+        {
+          "id": "response_caching",
+          "label": "Exact Response Cache",
+          "short": "Exact Cache",
+          "tier": "2",
+          "description": "Deterministic exact-match response caching built into the tested build (in-memory or Redis/Valkey)."
+        },
+        {
+          "id": "semantic_caching",
+          "label": "Semantic Caching",
+          "short": "Semantic Cache",
+          "tier": "2",
+          "description": "Embedding or vector-similarity semantic response caching built into the tested build."
+        },
+        {
+          "id": "circuit_breakers",
+          "label": "Circuit Breakers",
+          "short": "Circuit Break",
+          "tier": "2",
+          "description": "Automatic unhealthy-upstream cooldown, outlier ejection, or circuit-breaker trip/recovery logic."
+        },
+        {
+          "id": "data_residency",
+          "label": "Data Residency / Regions",
+          "short": "Residency",
+          "tier": "2",
+          "description": "Region pinning, geographic routing constraints, or tenant data-residency enforcement."
+        },
+        {
+          "id": "semantic_routing",
+          "label": "Semantic / Smart Routing",
+          "short": "Smart Routing",
+          "tier": "2",
+          "description": "Automatic prompt-content, intent, complexity, or classifier-driven model routing."
+        },
+        {
+          "id": "canary_shadow",
+          "label": "Canary / Shadow Routing",
+          "short": "Canary/Shadow",
+          "tier": "2",
+          "description": "Percentage traffic splitting, A/B experimentation, or asynchronous request shadowing/mirroring."
+        },
+        {
+          "id": "prompt_templates",
+          "label": "Prompt Templates",
+          "short": "Prompt Tmpl",
+          "tier": "2",
+          "description": "Server-side reusable prompt templates, prompt decoration, or versioned system prompts."
+        }
+      ]
+    },
+    {
+      "id": "governance",
+      "label": "Governance & Security",
+      "features": [
+        {
+          "id": "rate_limits",
+          "label": "Rate Limits (RPM/TPM)",
+          "short": "Rate Limits",
+          "tier": "2",
+          "description": "Request-per-minute (RPM) and/or token-per-minute (TPM) rate limiting in the tested build."
+        },
+        {
+          "id": "cost_budget_caps",
+          "label": "Cost / Budget Caps",
+          "short": "Budget Caps",
+          "tier": "2",
+          "description": "Real-time token cost calculation and hard dollar or token budget enforcement in the tested build."
+        },
+        {
+          "id": "guardrails_hooks",
+          "label": "Guardrails / Policy Hooks",
+          "short": "Guardrails",
+          "tier": "2",
+          "description": "Pre/post-request content safety guardrails, prompt-injection checks, or custom policy hooks/plugins."
+        },
+        {
+          "id": "pii_redaction",
+          "label": "PII Redaction / DLP",
+          "short": "PII / DLP",
+          "tier": "2",
+          "description": "Built-in or natively integrated PII detection, masking, or redaction on prompts and responses."
+        },
+        {
+          "id": "mcp_tool_pinning",
+          "label": "MCP Tool Pinning",
+          "short": "MCP Pinning",
+          "tier": "2",
+          "description": "Cryptographic or catalog-snapshot pinning of MCP tool definitions with drift detection, freeze, or quarantine before dispatch to the LLM."
+        },
+        {
+          "id": "agent_card_pinning",
+          "label": "A2A Agent Card Pinning",
+          "short": "Card Pinning",
+          "tier": "2",
+          "description": "Cryptographic signature verification (A2A AgentCardSignature JWS / RFC 8785 JCS) or SPKI/digest pinning of remote A2A Agent Cards to prevent agent spoofing or rug-pulls."
+        },
+        {
+          "id": "virtual_keys_rbac",
+          "label": "Virtual Keys & RBAC",
+          "short": "Keys & RBAC",
+          "tier": "2",
+          "description": "Scoped virtual API keys, multi-tenant teams/orgs, and role-based access control."
+        },
+        {
+          "id": "sso_oidc_jwt",
+          "label": "SSO / OIDC / SAML",
+          "short": "SSO / OIDC",
+          "tier": "2",
+          "description": "JWT/JWKS, OIDC, or SAML single sign-on authentication for callers or operators."
+        },
+        {
+          "id": "fapi_oauth21",
+          "label": "FAPI 2.0 / OAuth 2.1",
+          "short": "FAPI / OAuth",
+          "tier": "2",
+          "description": "OAuth 2.1 or FAPI 2.0 security profile support (DPoP, PAR, PKCE, or RFC 9728 protected resource metadata)."
+        },
+        {
+          "id": "scim_provisioning",
+          "label": "SCIM 2.0 Provisioning",
+          "short": "SCIM 2.0",
+          "tier": "2",
+          "description": "Automated user and group lifecycle provisioning via SCIM 2.0."
+        },
+        {
+          "id": "mtls",
+          "label": "mTLS (Client Certs)",
+          "short": "mTLS",
+          "tier": "2",
+          "description": "Mutual TLS client-certificate authentication on ingress listeners and/or upstream connections."
+        },
+        {
+          "id": "pqc_tls",
+          "label": "Post-Quantum TLS",
+          "short": "PQ TLS",
+          "tier": "2",
+          "description": "Hybrid post-quantum TLS key exchange (e.g. X25519MLKEM768 or SecP256r1MLKEM768) supported in TLS handshakes on the pinned release."
+        },
+        {
+          "id": "inbound_sigv4",
+          "label": "Inbound AWS SigV4 Auth",
+          "short": "Inbound SigV4",
+          "tier": "2",
+          "description": "Verifies callers authenticating to the gateway with AWS IAM Signature Version 4 (AWS4-HMAC-SHA256) and payload digest integrity (excludes outbound-only Bedrock/MCP signing)."
+        },
+        {
+          "id": "secrets_vault",
+          "label": "Secrets Manager / Vault",
+          "short": "Vault / KMS",
+          "tier": "2",
+          "description": "Native external secret resolution (HashiCorp Vault, OpenBao, or cloud KMS/Secrets Manager) instead of plaintext API keys."
+        },
+        {
+          "id": "audit_siem",
+          "label": "Audit Log / SIEM Export",
+          "short": "Audit / SIEM",
+          "tier": "2",
+          "description": "Structured immutable audit logging or streaming export to SIEM / S3 / Splunk / Datadog / Kafka."
+        },
+        {
+          "id": "tamper_evident_audit",
+          "label": "Tamper-Evident Audit Chain",
+          "short": "Audit Chain",
+          "tier": "2",
+          "description": "Cryptographically hash-chained or signed audit log entries enabling verifiable tamper and deletion detection (distinct from plain structured log/SIEM export)."
+        },
+        {
+          "id": "signed_plugins",
+          "label": "Signed Plugins",
+          "short": "Signed Plugins",
+          "tier": "2",
+          "description": "Cryptographic signature verification (Ed25519, Cosign/Sigstore, or pinned publisher keys) of dynamically loaded plugins, hooks, or Wasm extensions before execution."
+        },
+        {
+          "id": "fips_140_3",
+          "label": "FIPS 140-3 Crypto",
+          "short": "FIPS 140-3",
+          "tier": "2",
+          "description": "Published FIPS 140-3 release binary or container image (DIY build flags or runtime toggles without a published FIPS artifact do not qualify)."
+        }
+      ]
+    },
+    {
+      "id": "ops",
+      "label": "Ops & Runtime",
+      "features": [
+        {
+          "id": "otlp_tracing",
+          "label": "OpenTelemetry (OTLP)",
+          "short": "OTLP",
+          "tier": "2",
+          "description": "Native OpenTelemetry (OTLP) trace export in the tested build."
+        },
+        {
+          "id": "prometheus_metrics",
+          "label": "Prometheus /metrics",
+          "short": "Prometheus",
+          "tier": "2",
+          "description": "Built-in Prometheus /metrics scrape endpoint in the tested build."
+        },
+        {
+          "id": "web_admin_ui",
+          "label": "Web Admin UI",
+          "short": "Admin UI",
+          "tier": "2",
+          "description": "Bundled web management or operator dashboard in the tested build."
+        },
+        {
+          "id": "zero_db",
+          "label": "Zero-DB / Single Binary",
+          "short": "Zero-DB",
+          "tier": "2",
+          "description": "Runs the full benchmarked gateway with no required external Postgres, MySQL, etcd, or Redis database."
+        },
+        {
+          "id": "signed_sbom",
+          "label": "Signed Releases & SBOM",
+          "short": "Signed / SBOM",
+          "tier": "2",
+          "description": "Cryptographically signed release artifacts (Cosign / Sigstore / GPG) plus published SBOM or SLSA provenance on the pinned release."
+        },
+        {
+          "id": "hot_reload",
+          "label": "Hot Reload / Declarative",
+          "short": "Hot Reload",
+          "tier": "2",
+          "description": "Declarative config file or CRD with zero-downtime live hot reload (SIGHUP, file watch, or dynamic config push)."
+        },
+        {
+          "id": "admin_config_api",
+          "label": "Admin / Config API",
+          "short": "Admin API",
+          "tier": "2",
+          "description": "Programmatic runtime control plane (REST/gRPC Admin API or declarative K8s CRD controller) to manage routes, keys, models, and policies without restarts."
+        },
+        {
+          "id": "grpc_transport",
+          "label": "gRPC Support",
+          "short": "gRPC",
+          "tier": "2",
+          "description": "Native gRPC proxy, ingress listener, or gRPC AI/plugin transport support in the tested build."
+        },
+        {
+          "id": "air_gapped",
+          "label": "Air-Gapped / Self-Hosted",
+          "short": "Air-Gapped",
+          "tier": "2",
+          "description": "Runs full documented feature set (proxy, config, and governance/admin where present) completely on-prem / air-gapped with zero required vendor cloud control plane or phone-home license server."
+        }
+      ]
+    },
+    {
+      "id": "platforms",
+      "label": "Platforms & Deployment",
+      "features": [
+        {
+          "id": "linux_binary",
+          "label": "Linux (x64 / ARM64)",
+          "short": "Linux x64/ARM64",
+          "tier": "2",
+          "description": "Official multi-arch Linux x86_64 and ARM64 release binary or container image published for the pinned version (x86_64-only or source-only builds do not qualify)."
+        },
+        {
+          "id": "macos_native",
+          "label": "macOS Native Binary",
+          "short": "macOS Binary",
+          "tier": "2",
+          "description": "Official prebuilt native macOS gateway binary or Homebrew release asset for the pinned version (excludes Docker Desktop, CLI-only tools, or compile-from-source)."
+        },
+        {
+          "id": "windows_native",
+          "label": "Windows Native Binary",
+          "short": "Windows Binary",
+          "tier": "2",
+          "description": "Official prebuilt native Windows gateway binary (.exe) or Scoop release asset for the pinned version (excludes WSL, Docker, CLI-only tools, or compile-from-source)."
+        },
+        {
+          "id": "kubernetes_helm",
+          "label": "Kubernetes / Helm",
+          "short": "K8s / Helm",
+          "tier": "2",
+          "description": "Official Kubernetes Helm chart or maintained Kubernetes deployment manifests for deploying the gateway."
+        }
+      ]
+    }
+  ]
+}

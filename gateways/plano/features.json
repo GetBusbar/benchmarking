@@ -1,0 +1,474 @@
+{
+  "schema_version": "1.0",
+  "gateway": "plano",
+  "verified_version": "0.4.40",
+  "verified_pin": "katanemo/plano:0.4.40@sha256:9eb6643b281771703083715c747b591beb71838e2cbad3e31a033d11dcb9479c",
+  "source_ref": "https://github.com/katanemo/plano/tree/0.4.40",
+  "audited_at": "2026-12-29",
+  "features": {
+    "mcp": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Exposes no /mcp server proxy, federation gateway, or tool governance plane in Plano 0.4.40 (filters[].type: mcp in pipeline.rs only acts as an outbound MCP client invoking filter webhooks via tools/call).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/handlers/agents/pipeline.rs",
+      "evidence_label": "Plano 0.4.40 agents/pipeline.rs"
+    },
+    "a2a": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Agent listeners orchestrate HTTP OpenAI-compatible agent servers via Plano-Orchestrator, not the A2A protocol (no /.well-known/agent.json discovery or A2A task mediation in 0.4.40).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/main.rs",
+      "evidence_label": "Plano 0.4.40 brightstaff/src/main.rs"
+    },
+    "ag_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No AG-UI event stream protocol mediation in Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/main.rs",
+      "evidence_label": "Plano 0.4.40 brightstaff/src/main.rs"
+    },
+    "vercel_ui_stream": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream codec in Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/main.rs",
+      "evidence_label": "Plano 0.4.40 brightstaff/src/main.rs"
+    },
+    "acp_commerce": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agentic Commerce Protocol (ACP) checkout session or delegated payment mediation in crates/brightstaff/src/main.rs at Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/main.rs",
+      "evidence_label": "Plano 0.4.40 brightstaff/src/main.rs"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Agent Client Protocol (ACP) IDE-to-agent JSON-RPC mediation in crates/brightstaff/src/main.rs at Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/main.rs",
+      "evidence_label": "Plano 0.4.40 brightstaff/src/main.rs"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in crates/brightstaff/src/main.rs at Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/main.rs",
+      "evidence_label": "Plano 0.4.40 brightstaff/src/main.rs"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No HTTP 402 (x402) pay-per-request challenge or facilitator verification in crates/brightstaff/src/main.rs at Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/main.rs",
+      "evidence_label": "Plano 0.4.40 brightstaff/src/main.rs"
+    },
+    "realtime_ws": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No WebSocket upgrade configuration in config/envoy.template.yaml and brightstaff serves HTTP/1.1 REST inference routes only.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/hermesllm/src/clients/endpoints.rs",
+      "evidence_label": "Plano 0.4.40 hermesllm endpoints.rs"
+    },
+    "webrtc_realtime": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No WebRTC realtime media or signaling AI session transport in Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/hermesllm/src/clients/endpoints.rs",
+      "evidence_label": "Plano 0.4.40 hermesllm endpoints.rs"
+    },
+    "embeddings": {
+      "status": "no",
+      "tier": "2",
+      "summary": "hermesllm SupportedAPIsFromClient and brightstaff dispatch accept only Chat Completions, Anthropic Messages, and OpenAI Responses API (no /v1/embeddings).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/hermesllm/src/clients/endpoints.rs",
+      "evidence_label": "Plano 0.4.40 hermesllm endpoints.rs"
+    },
+    "audio_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/audio/speech or /v1/audio/transcriptions endpoints in Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/hermesllm/src/clients/endpoints.rs",
+      "evidence_label": "Plano 0.4.40 hermesllm endpoints.rs"
+    },
+    "images_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/images/* endpoints in Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/hermesllm/src/clients/endpoints.rs",
+      "evidence_label": "Plano 0.4.40 hermesllm endpoints.rs"
+    },
+    "batch_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/batches or /v1/files endpoints in Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/hermesllm/src/clients/endpoints.rs",
+      "evidence_label": "Plano 0.4.40 hermesllm endpoints.rs"
+    },
+    "rerank_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/rerank or /rerank endpoints in Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/hermesllm/src/clients/endpoints.rs",
+      "evidence_label": "Plano 0.4.40 hermesllm endpoints.rs"
+    },
+    "decisions_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/decisions or /v1/systemone structured decision endpoint in Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/main.rs",
+      "evidence_label": "Plano 0.4.40 brightstaff/src/main.rs"
+    },
+    "prompt_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in automatic provider prompt caching (prompt_caching) with prefix-derived session affinity and automatic ephemeral cache_control breakpoint injection for Anthropic and OpenAI-compatible upstreams.",
+      "config_surface": "prompt_caching.{enabled,inject_cache_control,session_affinity}",
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/handlers/llm/prompt_caching.rs",
+      "evidence_label": "Plano 0.4.40 prompt_caching.rs"
+    },
+    "raw_passthrough": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Brightstaff and hermesllm handle typed Chat Completions, Anthropic Messages, and Responses endpoints without an arbitrary raw provider REST passthrough route.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/main.rs",
+      "evidence_label": "Plano 0.4.40 brightstaff/src/main.rs"
+    },
+    "fallbacks_retries": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Envoy retry_policy (listeners[].max_retries) retries only the same upstream cluster and brightstaff/handlers/llm/mod.rs dispatches a single resolved model with no cross-model or cross-provider error fallback chain in Plano 0.4.40 (model_providers[].default only selects a default when no model matches).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/handlers/llm/mod.rs",
+      "evidence_label": "Plano 0.4.40 handlers/llm/mod.rs"
+    },
+    "load_balancing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Envoy ROUND_ROBIN and RING_HASH consistent-hash replica affinity (endpoints[].prefix_affinity) plus routing_preferences selection_policy (cheapest/fastest) across model deployments.",
+      "config_surface": "endpoints[].prefix_affinity, routing_preferences[].selection_policy",
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/envoy.template.yaml",
+      "evidence_label": "Plano 0.4.40 envoy.template.yaml"
+    },
+    "response_caching": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No exact-match LLM response cache in Plano 0.4.40 (session_cache in memory/Redis stores routing and model-affinity bindings, not cached LLM responses).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/session_cache/mod.rs",
+      "evidence_label": "Plano 0.4.40 session_cache/mod.rs"
+    },
+    "semantic_caching": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No embedding or vector-similarity semantic response caching in Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/plano_config_schema.yaml",
+      "evidence_label": "Plano 0.4.40 plano_config_schema.yaml"
+    },
+    "circuit_breakers": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Neither config/envoy.template.yaml nor plano_config_schema.yaml configures Envoy circuit_breakers or outlier_detection in Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/envoy.template.yaml",
+      "evidence_label": "Plano 0.4.40 envoy.template.yaml"
+    },
+    "data_residency": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No geographic routing constraints or tenant data-residency enforcement in plano_config_schema.yaml or brightstaff.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/plano_config_schema.yaml",
+      "evidence_label": "Plano 0.4.40 plano_config_schema.yaml"
+    },
+    "semantic_routing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in preference and intent-based semantic LLM and agent routing driven by Plano-Orchestrator (routing_preferences and listeners[].router).",
+      "config_surface": "routing_preferences, listeners[].router",
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/router/orchestrator.rs",
+      "evidence_label": "Plano 0.4.40 router/orchestrator.rs"
+    },
+    "canary_shadow": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No weighted traffic splitting or request shadowing in Plano 0.4.40 (record_counterfactual only records span telemetry without dispatching shadow traffic).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/plano_config_schema.yaml",
+      "evidence_label": "Plano 0.4.40 plano_config_schema.yaml"
+    },
+    "prompt_templates": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Server-side system_prompt injection and prompt_targets with per-target system_prompt and typed parameter extraction.",
+      "config_surface": "system_prompt, prompt_targets[].system_prompt",
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/plano_config_schema.yaml",
+      "evidence_label": "Plano 0.4.40 plano_config_schema.yaml"
+    },
+    "rate_limits": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in token rate limiting per model and HTTP header selector via governor inside the llm_gateway WASM filter (ratelimits[].limit.{tokens,unit}).",
+      "config_surface": "ratelimits[] (plano_config.yaml)",
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/common/src/ratelimit.rs",
+      "evidence_label": "Plano 0.4.40 common/src/ratelimit.rs"
+    },
+    "cost_budget_caps": {
+      "status": "no",
+      "tier": "2",
+      "summary": "routing.routing_budget (max_switch_spend_pct) only gates cache-warming model switches; Plano 0.4.40 has no hard dollar/token spend ledger that blocks requests over budget.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/plano_config_schema.yaml",
+      "evidence_label": "Plano 0.4.40 plano_config_schema.yaml"
+    },
+    "guardrails_hooks": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in prompt_guards (jailbreak/toxicity checks) and composable input_filters/output_filters (HTTP and MCP filter chains).",
+      "config_surface": "prompt_guards, filters, input_filters, output_filters",
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/common/src/api/prompt_guard.rs",
+      "evidence_label": "Plano 0.4.40 common/src/api/prompt_guard.rs"
+    },
+    "pii_redaction": {
+      "status": "no",
+      "tier": "2",
+      "summary": "crates/common/src/pii.rs only obfuscates the Authorization HTTP header; no built-in prompt or response PII detection/redaction in Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/common/src/pii.rs",
+      "evidence_label": "Plano 0.4.40 common/src/pii.rs"
+    },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No MCP gateway plane or MCP tool pinning in Plano 0.4.40 (crates/brightstaff/src/handlers/agents/pipeline.rs).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/handlers/agents/pipeline.rs",
+      "evidence_label": "Plano 0.4.40 agents/pipeline.rs"
+    },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A protocol plane or Agent Card signature verification in Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/handlers/agents/orchestrator.rs",
+      "evidence_label": "Plano 0.4.40 orchestrator.rs"
+    },
+    "virtual_keys_rbac": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No virtual API key store, multi-tenant teams/orgs, or RBAC in Plano 0.4.40 (supports only passthrough_auth forwarding to upstream gateways).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/plano_config_schema.yaml",
+      "evidence_label": "Plano 0.4.40 plano_config_schema.yaml"
+    },
+    "sso_oidc_jwt": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No JWT/JWKS, OIDC, or SAML caller or operator authentication in Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/plano_config_schema.yaml",
+      "evidence_label": "Plano 0.4.40 plano_config_schema.yaml"
+    },
+    "fapi_oauth21": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No OAuth 2.1 or FAPI 2.0 (DPoP, PAR, PKCE, RFC 9728) server profile in Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/plano_config_schema.yaml",
+      "evidence_label": "Plano 0.4.40 plano_config_schema.yaml"
+    },
+    "scim_provisioning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No SCIM 2.0 user or group provisioning in Plano 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/plano_config_schema.yaml",
+      "evidence_label": "Plano 0.4.40 plano_config_schema.yaml"
+    },
+    "mtls": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Envoy template configures one-way server-verified upstream TLS (validation_context.trusted_ca) and plain HTTP ingress listeners with no client certificate mTLS configuration.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/envoy.template.yaml",
+      "evidence_label": "Plano 0.4.40 envoy.template.yaml"
+    },
+    "pqc_tls": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Dockerfile pins envoyproxy/envoy:v1.37.8 (prior to Envoy 1.39's default X25519MLKEM768), envoy.template.yaml sets no ecdh_curves, and Rust brightstaff links ring.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/Dockerfile",
+      "evidence_label": "Plano 0.4.40 Dockerfile"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No inbound caller AWS SigV4 authentication in Plano 0.4.40 (config/plano_config_schema.yaml).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/plano_config_schema.yaml",
+      "evidence_label": "Plano 0.4.40 plano_config_schema.yaml"
+    },
+    "secrets_vault": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Resolves secrets only via environment variables and .env substitution (envsubst in config/supervisord.conf); no HashiCorp Vault or cloud KMS/Secrets Manager backend.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/supervisord.conf",
+      "evidence_label": "Plano 0.4.40 supervisord.conf"
+    },
+    "audit_siem": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Writes local Envoy file access logs (/var/log/access_*.log) and optional PostHog/OTel spans; no immutable audit log or SIEM/S3/Splunk/Kafka streaming exporter.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/envoy.template.yaml",
+      "evidence_label": "Plano 0.4.40 envoy.template.yaml"
+    },
+    "tamper_evident_audit": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Writes local Envoy access logs and optional OTel spans with no cryptographically hash-chained or signed tamper-evident audit log.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/envoy.template.yaml",
+      "evidence_label": "Plano 0.4.40 envoy.template.yaml"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Bundles local Envoy Wasm filters inside the container image without runtime cryptographic plugin signature verification.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/Dockerfile",
+      "evidence_label": "Plano 0.4.40 Dockerfile"
+    },
+    "fips_140_3": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Builds on standard envoyproxy/envoy:v1.37.8, python:3.14-slim, and standard Rust targets with no validated FIPS 140-3 crypto module option.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/Dockerfile",
+      "evidence_label": "Plano 0.4.40 Dockerfile"
+    },
+    "otlp_tracing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native OpenTelemetry OTLP/gRPC tracing built into both Envoy (envoy.tracers.opentelemetry) and Brightstaff (crates/brightstaff/src/tracing/init.rs).",
+      "config_surface": "tracing.{opentracing_grpc_endpoint,random_sampling}",
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/tracing/init.rs",
+      "evidence_label": "Plano 0.4.40 tracing/init.rs"
+    },
+    "prometheus_metrics": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Prometheus metrics endpoints exposed by both Envoy Admin (/stats/prometheus on port 9901) and Brightstaff (/metrics HTTP listener).",
+      "config_surface": "Envoy :9901/stats/prometheus, Brightstaff /metrics",
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/metrics/mod.rs",
+      "evidence_label": "Plano 0.4.40 metrics/mod.rs"
+    },
+    "web_admin_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Headless CLI and YAML configured proxy with no bundled web admin UI.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/Dockerfile",
+      "evidence_label": "Plano 0.4.40 Dockerfile"
+    },
+    "zero_db": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Runs from declarative plano_config.yaml with in-memory defaults and no required external database (Postgres state_storage and Redis session_cache are optional).",
+      "config_surface": "plano_config.yaml (no companions required)",
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/plano_config_schema.yaml",
+      "evidence_label": "Plano 0.4.40 plano_config_schema.yaml"
+    },
+    "signed_sbom": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Release workflows (.github/workflows/docker-push-release.yml and publish-binaries.yml) do not sign container images or binaries with Cosign/Sigstore/GPG or publish SBOMs.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/.github/workflows/docker-push-release.yml",
+      "evidence_label": "Plano 0.4.40 docker-push-release.yml"
+    },
+    "hot_reload": {
+      "status": "no",
+      "tier": "2",
+      "summary": "config/supervisord.conf renders plano_config.yaml and envoy.yaml once at container boot and brightstaff loads config once at startup with no file watcher, SIGHUP reload, or dynamic xDS push.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/supervisord.conf",
+      "evidence_label": "Plano 0.4.40 supervisord.conf"
+    },
+    "admin_config_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Configured statically via plano_config.yaml rendered once at startup (supervisord.conf); exposes no runtime Admin REST/gRPC API or K8s CRD controller in 0.4.40.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/crates/brightstaff/src/main.rs",
+      "evidence_label": "Plano 0.4.40 brightstaff/src/main.rs"
+    },
+    "grpc_transport": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Envoy listeners and Brightstaff proxy HTTP/1.1 LLM and agent traffic only; gRPC is used solely for outbound OTLP collector export.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/config/envoy.template.yaml",
+      "evidence_label": "Plano 0.4.40 envoy.template.yaml"
+    },
+    "air_gapped": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Apache-2.0 self-hosted Envoy and brightstaff runtime runs completely air-gapped from local plano_config.yaml (optional local Postgres/Redis) with zero vendor cloud control plane or license server.",
+      "config_surface": "plano_config.yaml (local Envoy + brightstaff)",
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/Dockerfile",
+      "evidence_label": "Plano 0.4.40 Dockerfile"
+    },
+    "linux_binary": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official multi-arch Linux x86_64 and ARM64 container image katanemo/plano:0.4.40 plus precompiled brightstaff-linux-amd64.gz and brightstaff-linux-arm64.gz release binaries.",
+      "config_surface": "katanemo/plano:0.4.40, brightstaff-linux-{amd64,arm64}.gz",
+      "evidence_url": "https://github.com/katanemo/plano/releases/tag/0.4.40",
+      "evidence_label": "Plano 0.4.40 release"
+    },
+    "macos_native": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official native macOS Apple Silicon deployment (default mode via planoai up) downloading precompiled brightstaff-darwin-arm64.gz, WASM plugins, and Envoy binaries.",
+      "config_surface": "brightstaff-darwin-arm64.gz + planoai up (macOS arm64)",
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/docs/source/resources/deployment.rst",
+      "evidence_label": "Plano 0.4.40 deployment.rst"
+    },
+    "windows_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Release 0.4.40 publishes no native Windows .exe gateway binaries (native mode supports Linux x86_64/arm64 and macOS Apple Silicon only).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/releases/tag/0.4.40",
+      "evidence_label": "Plano 0.4.40 release"
+    },
+    "kubernetes_helm": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No official Helm chart or maintained Kubernetes deployment package in Plano 0.4.40 (docs instruct writing a custom Deployment + ConfigMap manifest).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/katanemo/plano/blob/0.4.40/docs/source/resources/deployment.rst",
+      "evidence_label": "Plano 0.4.40 deployment.rst"
+    }
+  }
+}

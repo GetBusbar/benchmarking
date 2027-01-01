@@ -1,0 +1,474 @@
+{
+  "schema_version": "1.0",
+  "gateway": "tensorzero",
+  "verified_version": "2026.6.0",
+  "verified_pin": "tensorzero/gateway:2026.6.0@sha256:9133135ccdaa23c0fffc2965f20b2a89b077ea3ad9a86a6f15b2a641bff67c89",
+  "source_ref": "https://github.com/tensorzero/tensorzero/tree/2026.6.0",
+  "audited_at": "2026-12-29",
+  "features": {
+    "mcp": {
+      "status": "no",
+      "tier": "2",
+      "summary": "crates/tensorzero-mcp exposes TensorZero's own internal autopilot/observability tools at /mcp, not an MCP proxy or gateway for upstream MCP servers.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-mcp/src/handler.rs",
+      "evidence_label": "crates/tensorzero-mcp/src/handler.rs"
+    },
+    "a2a": {
+      "status": "no",
+      "tier": "2",
+      "summary": "routes/external.rs registers no A2A protocol routing, agent card discovery, or task mediation endpoints in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "crates/gateway/src/routes/external.rs"
+    },
+    "ag_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "routes/external.rs registers no AG-UI event stream protocol mediation endpoints in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "crates/gateway/src/routes/external.rs"
+    },
+    "vercel_ui_stream": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No native Vercel AI SDK UI Message Stream (x-vercel-ai-ui-message-stream: v1) or Data Stream codec in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/tree/2026.6.0/crates/tensorzero-core/src/endpoints",
+      "evidence_label": "TensorZero 2026.6.0 endpoints/"
+    },
+    "acp_commerce": {
+      "status": "no",
+      "tier": "2",
+      "summary": "routes/external.rs registers no Agentic Commerce Protocol (ACP) checkout or delegated payment routes in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "crates/gateway/src/routes/external.rs"
+    },
+    "acp_client": {
+      "status": "no",
+      "tier": "2",
+      "summary": "routes/external.rs registers no Agent Client Protocol (ACP) IDE-to-agent JSON-RPC routes in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "crates/gateway/src/routes/external.rs"
+    },
+    "ap2": {
+      "status": "no",
+      "tier": "2",
+      "summary": "routes/external.rs registers no Google Agent Payments Protocol (AP2) SD-JWT or mandate mediation in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "crates/gateway/src/routes/external.rs"
+    },
+    "x402": {
+      "status": "no",
+      "tier": "2",
+      "summary": "routes/external.rs registers no HTTP 402 (x402) pay-per-request challenge or facilitator verification in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "crates/gateway/src/routes/external.rs"
+    },
+    "realtime_ws": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No OpenAI /v1/realtime or bidirectional WebSocket session proxy in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "crates/gateway/src/routes/external.rs"
+    },
+    "webrtc_realtime": {
+      "status": "no",
+      "tier": "2",
+      "summary": "routes/external.rs serves HTTP JSON/SSE routes only with no WebRTC realtime transport or signaling in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "crates/gateway/src/routes/external.rs"
+    },
+    "embeddings": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Dedicated [embedding_models.*] routing and OpenAI-compatible POST /openai/v1/embeddings endpoint.",
+      "config_surface": "[embedding_models.*], POST /openai/v1/embeddings",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/endpoints/openai_compatible/mod.rs",
+      "evidence_label": "crates/tensorzero-core/src/endpoints/openai_compatible/mod.rs"
+    },
+    "audio_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Accepts audio file inputs inside multimodal chat completions, but exposes no /v1/audio/* TTS or STT endpoints in 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/endpoints/openai_compatible/mod.rs",
+      "evidence_label": "crates/tensorzero-core/src/endpoints/openai_compatible/mod.rs"
+    },
+    "images_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Accepts image inputs inside multimodal chat completions, but exposes no /v1/images/* image generation or editing endpoints in 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/endpoints/openai_compatible/mod.rs",
+      "evidence_label": "crates/tensorzero-core/src/endpoints/openai_compatible/mod.rs"
+    },
+    "batch_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native asynchronous batch inference endpoints (POST /batch_inference, GET /batch_inference/{batch_id}) backed by provider batch APIs.",
+      "config_surface": "POST /batch_inference, GET /batch_inference/{batch_id}",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/endpoints/batch_inference.rs",
+      "evidence_label": "crates/tensorzero-core/src/endpoints/batch_inference.rs"
+    },
+    "rerank_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No /v1/rerank or /rerank endpoint in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "crates/gateway/src/routes/external.rs"
+    },
+    "decisions_api": {
+      "status": "no",
+      "tier": "2",
+      "summary": "crates/gateway/src/routes/external.rs registers no /v1/decisions or /v1/systemone structured decision endpoint in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "TensorZero 2026.6.0 routes/external.rs"
+    },
+    "prompt_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Normalized provider_cache_read_input_tokens and provider_cache_write_input_tokens accounting across Anthropic, AWS Bedrock, OpenAI, Azure, Gemini, OpenRouter, Mistral, Fireworks, and vLLM, with cached-token cost discounts.",
+      "config_surface": "usage.provider_cache_read_input_tokens / cost pointers",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/providers/anthropic.rs",
+      "evidence_label": "crates/tensorzero-core/src/providers/anthropic.rs"
+    },
+    "raw_passthrough": {
+      "status": "no",
+      "tier": "2",
+      "summary": "crates/gateway/src/routes/external.rs serves typed TensorZero and OpenAI-compatible inference, batch, and feedback endpoints only with no arbitrary raw provider REST passthrough.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "TensorZero 2026.6.0 routes/external.rs"
+    },
+    "fallbacks_retries": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Ordered multi-provider fallback routing ([models.*.routing]) and configurable variant-level retries with exponential backoff.",
+      "config_surface": "[models.*.routing], [functions.*.variants.*.retries]",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/model.rs",
+      "evidence_label": "crates/tensorzero-core/src/model.rs"
+    },
+    "load_balancing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Weighted multi-model and variant traffic distribution via [functions.*.experimentation] (static, uniform, and adaptive track_and_stop).",
+      "config_surface": "[functions.*.experimentation]",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/experimentation/mod.rs",
+      "evidence_label": "crates/tensorzero-core/src/experimentation/mod.rs"
+    },
+    "response_caching": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Deterministic BLAKE3 exact-match inference caching backed by ClickHouse or Valkey/Redis.",
+      "config_surface": "cache_options.enabled, [gateway.model_inference_cache]",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/cache.rs",
+      "evidence_label": "crates/tensorzero-core/src/cache.rs"
+    },
+    "semantic_caching": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Only deterministic BLAKE3 exact-match response caching in 2026.6.0; no embedding/vector semantic response cache.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/cache.rs",
+      "evidence_label": "crates/tensorzero-core/src/cache.rs"
+    },
+    "circuit_breakers": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Uses ordered fallback lists and per-request timeouts without automatic unhealthy-upstream cooldown or circuit-breaker ejection logic in 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/model.rs",
+      "evidence_label": "crates/tensorzero-core/src/model.rs"
+    },
+    "data_residency": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Supports cloud-provider region configuration (AWS Bedrock/SageMaker, GCP Vertex AI) in model routing without tenant data-residency policy enforcement in 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/model.rs",
+      "evidence_label": "crates/tensorzero-core/src/model.rs"
+    },
+    "semantic_routing": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Experimentation routes via static weights or feedback-driven bandits (track_and_stop), not prompt-content or classifier-based smart routing.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/experimentation/mod.rs",
+      "evidence_label": "crates/tensorzero-core/src/experimentation/mod.rs"
+    },
+    "canary_shadow": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in weighted percentage traffic splitting (static experimentation) and adaptive A/B experimentation (track_and_stop) with namespace scoping.",
+      "config_surface": "[functions.*.experimentation] (static / track_and_stop)",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/experimentation/static_experimentation.rs",
+      "evidence_label": "crates/tensorzero-core/src/experimentation/static_experimentation.rs"
+    },
+    "prompt_templates": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Server-side MiniJinja prompt templates (system_template, user_template, assistant_template) with JSON Schema variable validation.",
+      "config_surface": "system_template / user_template / assistant_template",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/minijinja_util.rs",
+      "evidence_label": "crates/tensorzero-core/src/minijinja_util.rs"
+    },
+    "rate_limits": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Token-bucket rate limiting for requests (model_inferences_per_*), tokens (tokens_per_*), and cost scoped by tags or API key, backed by Valkey or Postgres.",
+      "config_surface": "[[rate_limiting.rules]] (tensorzero.toml)",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/config/rate_limiting.rs",
+      "evidence_label": "crates/tensorzero-core/src/config/rate_limiting.rs"
+    },
+    "cost_budget_caps": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Real-time JSON-Pointer token/unit cost calculation (cost.rs) integrated with hard dollar budget rate-limiting rules (cost_per_*, CostBucketConfig).",
+      "config_surface": "[models.*.providers.*.cost] + [[rate_limiting.rules]] cost_per_*",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/cost.rs",
+      "evidence_label": "crates/tensorzero-core/src/cost.rs"
+    },
+    "guardrails_hooks": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No built-in content safety guardrail engine or policy hooks in 2026.6.0 (confirmed in docs/comparison/portkey.mdx and docs/comparison/kong.mdx).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/docs/comparison/portkey.mdx",
+      "evidence_label": "docs/comparison/portkey.mdx"
+    },
+    "pii_redaction": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No built-in PII detection, masking, or redaction middleware in the Axum gateway router at TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/router.rs",
+      "evidence_label": "crates/gateway/src/router.rs"
+    },
+    "mcp_tool_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No MCP proxy gateway or MCP tool pinning in crates/tensorzero-mcp/src/handler.rs at TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-mcp/src/handler.rs",
+      "evidence_label": "crates/tensorzero-mcp/src/handler.rs"
+    },
+    "agent_card_pinning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No A2A protocol routing or Agent Card verification in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "TensorZero 2026.6.0 routes/external.rs"
+    },
+    "virtual_keys_rbac": {
+      "status": "no",
+      "tier": "2",
+      "summary": "tensorzero-auth issues Postgres-backed sk-t0-* gateway API keys with expiration and per-key rate-limit scoping, but lacks RBAC roles/permissions and TensorZero has no commercial Enterprise tier.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-auth/src/postgres/mod.rs",
+      "evidence_label": "crates/tensorzero-auth/src/postgres/mod.rs"
+    },
+    "sso_oidc_jwt": {
+      "status": "no",
+      "tier": "2",
+      "summary": "No JWT/JWKS, OIDC, or SAML SSO authentication in tensorzero/gateway:2026.6.0, and no commercial Enterprise tier exists (Apache-2.0 OSS only).",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/docs/faq.mdx",
+      "evidence_label": "docs/faq.mdx"
+    },
+    "fapi_oauth21": {
+      "status": "no",
+      "tier": "2",
+      "summary": "tensorzero-auth validates Postgres-backed sk-t0-* bearer API keys only with no OAuth 2.1 or FAPI 2.0 (DPoP, PAR, PKCE, RFC 9728) support in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-auth/src/middleware.rs",
+      "evidence_label": "crates/tensorzero-auth/src/middleware.rs"
+    },
+    "scim_provisioning": {
+      "status": "no",
+      "tier": "2",
+      "summary": "tensorzero-auth manages API keys only with no SCIM 2.0 user or group provisioning in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-auth/src/middleware.rs",
+      "evidence_label": "crates/tensorzero-auth/src/middleware.rs"
+    },
+    "mtls": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Axum HTTP gateway listener has no mTLS client-certificate authentication or upstream mTLS config in 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/main.rs",
+      "evidence_label": "crates/gateway/src/main.rs"
+    },
+    "pqc_tls": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "crates/Cargo.toml compiles rustls 0.23 with aws_lc_rs, whose DEFAULT_KX_GROUPS includes hybrid post-quantum X25519MLKEM768 key exchange.",
+      "config_surface": "rustls 0.23 aws_lc_rs (X25519MLKEM768)",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/Cargo.toml",
+      "evidence_label": "TensorZero 2026.6.0 crates/Cargo.toml"
+    },
+    "inbound_sigv4": {
+      "status": "no",
+      "tier": "2",
+      "summary": "crates/tensorzero-auth/src/middleware.rs supports Bearer API keys only with no inbound AWS SigV4 verification in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-auth/src/middleware.rs",
+      "evidence_label": "crates/tensorzero-auth/src/middleware.rs"
+    },
+    "secrets_vault": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Reads provider API keys from env vars, mounted files, or request dynamic credentials; no HashiCorp Vault or cloud KMS backend in 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/model.rs",
+      "evidence_label": "crates/tensorzero-core/src/model.rs"
+    },
+    "audit_siem": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Logs inferences and feedback to ClickHouse/Postgres with no immutable admin audit log or SIEM streaming export (S3/Splunk/Datadog/Kafka) in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/db/clickhouse/mod.rs",
+      "evidence_label": "crates/tensorzero-core/src/db/clickhouse/mod.rs"
+    },
+    "tamper_evident_audit": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Logs inferences and feedback to ClickHouse/PostgreSQL without cryptographic hash-chaining or per-record signatures.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "TensorZero 2026.6.0 routes/external.rs"
+    },
+    "signed_plugins": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Ships as a statically compiled Rust gateway binary with no dynamic plugin loader or cryptographic plugin signature verification.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/Cargo.toml",
+      "evidence_label": "TensorZero 2026.6.0 gateway/Cargo.toml"
+    },
+    "fips_140_3": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Builds standard Rust gateway binary on Debian slim with no published FIPS 140-3 validated crypto artifact in TensorZero 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/Dockerfile",
+      "evidence_label": "crates/gateway/Dockerfile"
+    },
+    "otlp_tracing": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Native OpenTelemetry OTLP gRPC trace export built into crates/tensorzero-otel.",
+      "config_surface": "[gateway.export.otlp.traces], OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-otel/src/lib.rs",
+      "evidence_label": "crates/tensorzero-otel/src/lib.rs"
+    },
+    "prometheus_metrics": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Prometheus /metrics scrape endpoint powered by metrics-exporter-prometheus.",
+      "config_surface": "GET /metrics",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/routes/external.rs",
+      "evidence_label": "crates/gateway/src/routes/external.rs"
+    },
+    "web_admin_ui": {
+      "status": "no",
+      "tier": "2",
+      "summary": "TensorZero UI (ui/) ships as a separate container image (tensorzero/ui), not bundled inside tensorzero/gateway:2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/Dockerfile",
+      "evidence_label": "crates/gateway/Dockerfile"
+    },
+    "zero_db": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Gateway runs statelessly from tensorzero.toml or --default-config with ClickHouse, Postgres, and Valkey all optional.",
+      "config_surface": "tensorzero.toml / --default-config (DBs optional)",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/cli.rs",
+      "evidence_label": "crates/gateway/src/cli.rs"
+    },
+    "signed_sbom": {
+      "status": "no",
+      "tier": "2",
+      "summary": "docker-hub-publish.yml attaches BuildKit sbom: true and provenance: mode=max to gateway images, but does not cryptographically sign container images with Cosign/Sigstore/GPG or actions/attest on 2026.6.0.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/.github/workflows/docker-hub-publish.yml",
+      "evidence_label": ".github/workflows/docker-hub-publish.yml"
+    },
+    "hot_reload": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Zero-downtime live declarative TOML config hot-swap via POST /internal/config_toml/apply and SwappableAppStateData when TENSORZERO_INTERNAL_FLAG_ENABLE_CONFIG_IN_DATABASE=true is set with Postgres (file-only mode requires restart; SIGHUP shuts down).",
+      "config_surface": "POST /internal/config_toml/apply (TENSORZERO_INTERNAL_FLAG_ENABLE_CONFIG_IN_DATABASE=true)",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/endpoints/internal/config_toml.rs",
+      "evidence_label": "crates/tensorzero-core/src/endpoints/internal/config_toml.rs"
+    },
+    "admin_config_api": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Built-in Config and Control REST API (POST /internal/config_toml/apply with compare-and-swap live hot-swap when TENSORZERO_INTERNAL_FLAG_ENABLE_CONFIG_IN_DATABASE=true is set with Postgres) plus dataset and feedback management endpoints.",
+      "config_surface": "POST /internal/config_toml/apply (TENSORZERO_INTERNAL_FLAG_ENABLE_CONFIG_IN_DATABASE=true)",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/tensorzero-core/src/endpoints/internal/config_toml.rs",
+      "evidence_label": "TensorZero 2026.6.0 config_toml.rs"
+    },
+    "grpc_transport": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Uses tonic only for outbound OTLP trace export; gateway ingress is HTTP/Axum only with no gRPC inference proxy.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/router.rs",
+      "evidence_label": "crates/gateway/src/router.rs"
+    },
+    "air_gapped": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Apache-2.0 Rust gateway runs completely air-gapped from tensorzero.toml (with optional self-hosted ClickHouse, Postgres, Valkey, and UI containers) with zero vendor cloud control plane or commercial license server.",
+      "config_surface": "tensorzero.toml (self-hosted stack)",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/crates/gateway/src/cli.rs",
+      "evidence_label": "TensorZero 2026.6.0 cli.rs"
+    },
+    "linux_binary": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official multi-arch Linux x86_64 and ARM64 container image tensorzero/gateway:2026.6.0.",
+      "config_surface": "tensorzero/gateway:2026.6.0 (linux/amd64, linux/arm64)",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/blob/2026.6.0/.github/workflows/docker-hub-publish.yml",
+      "evidence_label": "TensorZero 2026.6.0 docker-hub-publish.yml"
+    },
+    "macos_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Release 2026.6.0 publishes Linux container images and Cargo source only with no prebuilt native macOS binary.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/releases/tag/2026.6.0",
+      "evidence_label": "TensorZero 2026.6.0 release"
+    },
+    "windows_native": {
+      "status": "no",
+      "tier": "2",
+      "summary": "Release 2026.6.0 publishes Linux container images and Cargo source only with no prebuilt native Windows .exe binary.",
+      "config_surface": null,
+      "evidence_url": "https://github.com/tensorzero/tensorzero/releases/tag/2026.6.0",
+      "evidence_label": "TensorZero 2026.6.0 release"
+    },
+    "kubernetes_helm": {
+      "status": "yes",
+      "tier": "2",
+      "summary": "Official Kubernetes Helm chart bundled in examples/production-deployment-k8s-helm/ (Chart.yaml, values.schema.json, templates).",
+      "config_surface": "examples/production-deployment-k8s-helm",
+      "evidence_url": "https://github.com/tensorzero/tensorzero/tree/2026.6.0/examples/production-deployment-k8s-helm",
+      "evidence_label": "TensorZero 2026.6.0 Helm chart"
+    }
+  }
+}
