@@ -75,3 +75,38 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           OTB_BUILD_ROOT: ${{ runner.temp }}
         run: node --max-old-space-size=2048 site/publish.mjs
+      - name: Record published Busbar version and optional post-publish notify
+        env:
+          POST_PUBLISH_WEBHOOK_URL: ${{ secrets.BUSBAR_POST_PUBLISH_WEBHOOK_URL }}
+          POST_PUBLISH_WEBHOOK_TOKEN: ${{ secrets.BUSBAR_POST_PUBLISH_WEBHOOK_TOKEN }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync("site/data.json", "utf8"));
+            const bb = (data.gateways || []).find((g) => g && g.key === "busbar");
+            const payload = {
+              event: "onthebench_published",
+              generated_at: data.generated_at || null,
+              busbar_version: bb ? bb.version : null,
+              busbar_measured_at: bb ? bb.measured_at : null,
+            };
+            console.log("Published onthebench.ai:", JSON.stringify(payload));
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### onthebench.ai published\n\n- Busbar version: \`${payload.busbar_version}\`\n- Measured at: \`${payload.busbar_measured_at}\`\n`);
+            }
+            const hook = (process.env.POST_PUBLISH_WEBHOOK_URL || "").trim();
+            if (!hook) process.exit(0);
+            fetch(hook, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                ...(process.env.POST_PUBLISH_WEBHOOK_TOKEN ? { authorization: `Bearer ${process.env.POST_PUBLISH_WEBHOOK_TOKEN}` } : {}),
+              },
+              body: JSON.stringify(payload),
+              signal: AbortSignal.timeout(15000),
+            }).then((r) => {
+              if (!r.ok) console.warn(`::warning::post-publish webhook returned HTTP ${r.status}`);
+            }).catch((err) => {
+              console.warn(`::warning::post-publish webhook failed: ${err.message}`);
+            });
+          '
